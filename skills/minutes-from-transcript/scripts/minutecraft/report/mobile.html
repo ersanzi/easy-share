@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>手机会议纪要</title>
+<!-- MINUTECRAFT_THEME -->
+<style>
+* { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; }
+body { width: var(--report-width, 750px); background: var(--page); color: var(--ink); font-family: var(--font-sans); }
+.sheet { width: 100%; background: var(--page); padding: var(--space-6); overflow-wrap: anywhere; }
+.sheet[hidden] { display: none; }
+.kicker { margin: 0 0 var(--space-3); font-size: var(--type-mobile-small); line-height: var(--leading-body); color: var(--accent); }
+h1 { margin: 0 0 var(--space-3); font-size: var(--type-mobile-h1); line-height: var(--leading-heading); font-weight: var(--weight-title); }
+.meeting { margin: 0 0 var(--space-3); font-size: var(--type-mobile-small); line-height: var(--leading-body); color: var(--muted); }
+.info { margin: 0; padding-bottom: var(--space-5); border-bottom: 2px solid var(--line); font-size: var(--type-mobile-small); line-height: var(--leading-body); color: var(--muted); }
+.content { padding-top: var(--space-5); }
+.card { margin-bottom: var(--space-4); padding: var(--space-5); border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--card); }
+.card:last-child { margin-bottom: 0; }
+.card.analysis { background: var(--warm-bg); }
+.card.focus { background: var(--focus-bg); }
+.label { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); margin: 0 0 var(--space-2); color: var(--accent); font-size: var(--type-mobile-small); line-height: var(--leading-body); font-weight: var(--weight-strong); }
+.analysis .label { color: var(--warm); }
+.label .status-badge { font-size: var(--type-mobile-small); }
+.title { margin: 0 0 var(--space-3); font-size: var(--type-mobile-h2); line-height: var(--leading-heading); font-weight: var(--weight-strong); }
+.text { margin: 0 0 var(--space-3); font-size: var(--type-mobile-body); line-height: var(--leading-body); white-space: pre-wrap; color: var(--ink-2); }
+.text:last-child { margin-bottom: 0; }
+.meta { margin: var(--space-4) 0 0; padding-top: var(--space-3); border-top: 1px solid var(--line); font-size: var(--type-mobile-small); line-height: var(--leading-body); color: var(--muted); }
+.meta-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-4); margin: var(--space-4) 0 0; padding-top: var(--space-3); border-top: 1px solid var(--line); font-size: var(--type-mobile-small); line-height: var(--leading-body); }
+.meta-fields dt { margin: 0; color: var(--muted); }
+.meta-fields dd { margin: 0; color: var(--ink); font-weight: var(--weight-strong); }
+.foot { display: flex; gap: var(--space-4); justify-content: space-between; margin-top: var(--space-5); padding-top: var(--space-4); border-top: 1px solid var(--line); font-size: 21px; line-height: var(--leading-body); color: var(--muted); }
+.count { flex-shrink: 0; font-variant-numeric: tabular-nums; }
+</style></head><body id="root"><script>
+const esc = s => String(s ?? '').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const data = window.__REPORT__;
+const root = document.getElementById('root');
+const plan = [];
+const segmenter = new Intl.Segmenter('zh-CN',{granularity:'grapheme'});
+const graphemes = text => Array.from(segmenter.segment(text),value=>value.segment);
+function sheet(document) {
+  const node = window.document.createElement('article');node.className='sheet';
+  const topicPalettes = window.__STYLE__?.topic_palettes || [];
+  const topicIndex = Number(/^topic-(\d+)$/.exec(document.id)?.[1] || 0) - 1;
+  if (topicIndex >= 0 && topicPalettes.length) node.dataset.palette = topicPalettes[topicIndex % topicPalettes.length];
+  node.innerHTML=`<header><p class="kicker">${esc(document.label)}</p><h1>${esc(document.title)}</h1>${document.meeting!==document.title?`<p class="meeting">${esc(document.meeting)}</p>`:''}${document.meta?`<p class="info">${esc(document.meta)}</p>`:''}</header><main class="content"></main><footer class="foot"><span>${esc(document.note || '完整纪要 · 按序接续阅读')}</span><span class="count">000 / 000</span></footer>`;
+  root.appendChild(node);
+  if(node.getBoundingClientRect().height>data.max_height)throw new Error('手机图页头超过图高，请增大 --image-height 或缩短会议标题');
+  return node;
+}
+function card(block) {
+  const node=document.createElement('section');node.className='card';
+  node.classList.toggle('analysis',block.label.startsWith('AI 分析'));
+  node.classList.toggle('focus',block.label==='讨论聚焦');
+  node.fragments=block.paragraphs;
+  node.innerHTML=`${block.label?`<p class="label">${esc(block.label)}${block.status?`<span class="status-badge" data-status="${esc(block.status)}">${esc(block.status)}</span>`:''}</p>`:''}${block.title?`<h2 class="title">${esc(block.title)}</h2>`:''}${block.paragraphs.map(p=>`<p class="text">${esc(p.text)}</p>`).join('')}${block.meta?`<p class="meta">${esc(block.meta)}</p>`:''}${Object.keys(block.details||{}).length?`<dl class="meta-fields">${Object.entries(block.details).map(([label,value])=>`<div><dt>${esc(label)}</dt><dd>${esc(value)}</dd></div>`).join('')}</dl>`:''}`;
+  return node;
+}
+try {
+  if(!data)throw new Error('缺少手机图数据');
+  for(const document of data.documents) {
+    const pages=[];
+    let current=sheet(document);
+    const finish=()=>{pages.push({node:current,document:document.id});};
+    const fresh=()=>{finish();current=sheet(document);};
+    const append=block=>{
+      let node=card(block);current.querySelector('main').appendChild(node);
+      if(current.getBoundingClientRect().height<=data.max_height)return;
+      node.remove();
+      if(current.querySelector('main').children.length){fresh();append(block);return;}
+      if(block.paragraphs.length>1){for(const p of block.paragraphs)append({...block,paragraphs:[p]});return;}
+      const original=block.paragraphs[0];
+      if(!original)throw new Error('标题或元信息超过可用图高，请增大 --image-height');
+      const chars=graphemes(original.text);
+      let low=1,high=chars.length,best=0;
+      node=card({...block,paragraphs:[{...original,text:''}]});current.querySelector('main').appendChild(node);
+      while(low<=high){const middle=Math.floor((low+high)/2);node.querySelector('.text').textContent=chars.slice(0,middle).join('');if(current.getBoundingClientRect().height<=data.max_height){best=middle;low=middle+1;}else high=middle-1;}
+      node.remove();
+      if(!best)throw new Error('单个文字也无法排入手机图，请增大 --image-height');
+      const prefix=chars.slice(0,best).join('');
+      // 优先在句末继续下一张；至少用掉一半空间，避免极短残片。
+      const boundary=Math.max(prefix.lastIndexOf('。'),prefix.lastIndexOf('；'),prefix.lastIndexOf('！'),prefix.lastIndexOf('？'),prefix.lastIndexOf('. '));
+      if(boundary>prefix.length/2)best=graphemes(prefix.slice(0,boundary+1)).length;
+      append({...block,paragraphs:[{...original,text:chars.slice(0,best).join('')}]});
+      fresh();append({...block,paragraphs:[{...original,text:chars.slice(best).join('')}]});
+    };
+    for(const block of document.blocks)append(block);
+    finish();
+    // 把上一张末尾的完整内容块移到短续图，避免单独转发一张几乎为空的尾图。
+    if(pages.length>1){
+      const last=pages[pages.length-1],previous=pages[pages.length-2];
+      while(last.node.getBoundingClientRect().height<Math.min(1200,data.max_height/2)&&previous.node.querySelector('main').children.length>1){
+        const block=previous.node.querySelector('main').lastElementChild;
+        last.node.querySelector('main').prepend(block);
+        if(last.node.getBoundingClientRect().height>data.max_height){previous.node.querySelector('main').appendChild(block);break;}
+      }
+    }
+    for(let index=0;index<pages.length;index++){
+      const page=pages[index];page.node.querySelector('.count').textContent=`${String(index+1).padStart(2,'0')} / ${String(pages.length).padStart(2,'0')}`;
+      plan.push({document:page.document,part:index+1,parts:pages.length,height:Math.ceil(page.node.getBoundingClientRect().height),fragments:Array.from(page.node.querySelector('main').children).flatMap(node=>node.fragments)});
+    }
+  }
+  root.setAttribute('data-mobile-plan',JSON.stringify(plan));
+  const selected=Number(location.hash.slice(1));
+  if(selected)document.querySelectorAll('.sheet').forEach((node,index)=>node.hidden=index!==selected-1);
+}catch(error){root.setAttribute('data-mobile-error',error.message);root.textContent=error.message;}
+</script></body></html>

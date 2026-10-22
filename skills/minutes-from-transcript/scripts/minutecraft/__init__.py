@@ -1,10 +1,9 @@
 """minutecraft —— 转写文本 → 会议纪要的通用引擎（EasyShare 听记与外部 Agent 共用）。
 
-设计边界（重要）：
-  **本引擎只吃「已经转写好的文本」，不做音频转写。** 语音识别（FunASR / whisper / 云端 ASR）
-  属于采集端的职责，留在 EasyShare 知识服务的 `app/meetings/engine.py`；仓库里替它保留了一个
-  可选的 `asr` 模块（`pip install minutecraft[asr]`），只是给「手上就是一段 wav」的人行个方便，
-  内核不依赖它。
+设计边界：
+  MinuteEngine 和 prepare/run 处理已有 TXT、FunASR 转写 JSON 与字幕，不导入 torch。
+  原始 FunASR JSON 直接解析为 Transcript，不安装或加载语音模型。
+  audio / asr / transcribe 保留为独立兼容工具，当前 Skill 的纪要流程不调用。
 
 三层能力，彼此解耦、可单独调用：
   1. 转写规范化  —— segments/纯文本 → 统一的 turns 结构（带说话人、时间戳）

@@ -20,6 +20,45 @@ _MERGE_GAP_SECONDS = 1.0
 _HAS_TEXT = re.compile(r"[\w\u4e00-\u9fff]")
 
 
+def aligned_sentences(data: dict, speaker_enabled: bool = True) -> list[dict] | None:
+    """按词级时间戳重建句段，规避上游分句正文与时间错位。
+
+    Paraformer 中文按字、英文按词输出时间戳。只有数量严格一致才使用映射；
+    无法一一对应时由调用者保留全文，避免伪造逐句时间。
+    """
+    text = str(data.get("text") or "").strip()
+    timestamps = data.get("timestamp") or []
+    if not text or not timestamps:
+        return None
+    units = list(re.finditer(r"[\u3400-\u9fff]|[A-Za-z0-9]+(?:['’-][A-Za-z0-9]+)*|[^\W\d_]", text))
+    if len(units) != len(timestamps):
+        units = list(re.finditer(r"[\u3400-\u9fff]|[A-Za-z]+(?:['’-][A-Za-z]+)*|\d|[^\W\d_]", text))
+    if len(units) != len(timestamps):
+        return None
+    if any(not isinstance(stamp, (list, tuple)) or len(stamp) < 2 or stamp[1] < stamp[0] for stamp in timestamps):
+        return None
+    segments = []
+    first, cursor = 0, 0
+    for index, unit in enumerate(units):
+        stop = units[index + 1].start() if index + 1 < len(units) else len(text)
+        separator = text[unit.end():stop]
+        if (re.search(r"[。！？!?；;]", separator) or index == len(units) - 1
+                or timestamps[index][1] - timestamps[first][0] >= 60000):
+            start, end = float(timestamps[first][0]), float(timestamps[index][1])
+            weights: dict[str, float] = {}
+            if speaker_enabled:
+                for sentence in data.get("sentence_info") or []:
+                    overlap = min(end, float(sentence.get("end") or 0)) - max(start, float(sentence.get("start") or 0))
+                    if overlap > 0:
+                        speaker = str(sentence.get("spk", 0))
+                        weights[speaker] = weights.get(speaker, 0) + overlap
+            segments.append({"start": start / 1000, "end": end / 1000,
+                             "text": text[cursor:stop].strip(),
+                             "speaker": max(weights, key=weights.get) if weights else "0"})
+            first, cursor = index + 1, stop
+    return segments
+
+
 class TranscriptionUnavailable(Exception):
     """funasr 未安装或模型加载失败。"""
 
@@ -34,10 +73,14 @@ def funasr_importable() -> bool:
 class MeetingTranscriber:
     """懒加载的转写引擎；spk_enabled=False 时只出转写不出发言人。"""
 
-    def __init__(self, speaker_enabled: bool = True) -> None:
+    def __init__(self, speaker_enabled: bool = True, *, model: str = "paraformer-zh",
+                 device: str = "cpu", batch_size_s: int = 60) -> None:
         self._speaker_enabled = speaker_enabled
         self._lock = threading.Lock()
         self._model = None
+        self.model_name = model
+        self.device = device
+        self.batch_size_s = batch_size_s
 
     def _ensure_model(self):
         if self._model is not None:
@@ -48,16 +91,21 @@ class MeetingTranscriber:
             try:
                 from funasr import AutoModel
             except ImportError as exc:  # pragma: no cover - 环境缺依赖
-                raise TranscriptionUnavailable("funasr 未安装（pip install -r requirements-asr.txt）") from exc
+                raise TranscriptionUnavailable("FunASR 不可用；安装 python -m pip install 'minutecraft[asr]'，或用 --asr-python 指定独立环境") from exc
             kwargs: dict = {
-                "model": "paraformer-zh",
+                "model": self.model_name,
+                "device": self.device,
+                "ncpu": 4,
                 "vad_model": "fsmn-vad",
                 "vad_kwargs": {"max_single_segment_time": 30000},
                 "punc_model": "ct-punc",
                 "disable_update": True,
+                "disable_pbar": True,
             }
             if self._speaker_enabled:
                 kwargs["spk_model"] = "cam++"
+                # cam++ 每段声纹窗口仅 1.5 秒；批量计算，避免长录音逐窗口调用。
+                kwargs["spk_kwargs"] = {"batch_size": 16, "disable_pbar": True}
             logger.info("加载 FunASR 模型（首次转写触发）: %s", sorted(kwargs))
             self._model = AutoModel(**kwargs)
             return self._model
@@ -69,16 +117,25 @@ class MeetingTranscriber:
         只接受字符串，传 list 会在 os.path.isfile 处 TypeError。
         """
         model = self._ensure_model()
-        kwargs: dict = {"input": str(wav_path), "batch_size_s": 300}
+        kwargs: dict = {"input": str(wav_path), "batch_size_s": self.batch_size_s,
+                        "sentence_timestamp": True, "disable_pbar": True}
         if hotword.strip():
             kwargs["hotword"] = hotword.strip()
         result = model.generate(**kwargs)
         if not result:
             return []
         data = result[0]
+        if data.get("text") and not _HAS_TEXT.search(str(data["text"])):
+            return []
+        aligned = aligned_sentences(data, self._speaker_enabled)
+        if aligned is not None:
+            return merge_turns(aligned)
+        if data.get("text") and data.get("timestamp"):
+            logger.warning("FunASR 正文与词级时间戳数量不一致，保留完整原文，不使用不可靠的逐句时间")
+            return [{"start": 0.0, "end": audio_duration(wav_path), "text": str(data["text"]).strip(), "speaker": "0"}]
         raw: list[dict] = []
         for sentence in data.get("sentence_info") or []:
-            text = (sentence.get("text") or "").strip()
+            text = (sentence.get("text") or sentence.get("sentence") or "").strip()
             if not text or not _HAS_TEXT.search(text):
                 # 空文本或纯标点碎片（聚类/VAD 偶发产物）直接丢弃
                 continue
@@ -87,7 +144,7 @@ class MeetingTranscriber:
                     "start": (sentence.get("start") or 0) / 1000.0,
                     "end": (sentence.get("end") or 0) / 1000.0,
                     "text": text,
-                    "speaker": str(sentence.get("spk", 0)),
+                    "speaker": str(sentence.get("spk", 0)) if self._speaker_enabled else "0",
                 }
             )
         if not raw and (data.get("text") or "").strip():
@@ -109,8 +166,8 @@ def audio_duration(wav_path: str | Path) -> float:
         return 0.0
 
 
-def merge_turns(segments: list[dict], max_gap: float = _MERGE_GAP_SECONDS) -> list[dict]:
-    """相邻同说话人且间隔不大的分段合并为一条发言轮次。"""
+def merge_turns(segments: list[dict], max_gap: float = _MERGE_GAP_SECONDS, max_duration: float = 60) -> list[dict]:
+    """同说话人短句合并，最多一分钟，避免独白丢失可用于章节定位的时间锚点。"""
     merged: list[dict] = []
     for segment in segments:
         previous = merged[-1] if merged else None
@@ -118,6 +175,7 @@ def merge_turns(segments: list[dict], max_gap: float = _MERGE_GAP_SECONDS) -> li
             previous
             and previous["speaker"] == segment["speaker"]
             and segment["start"] - previous["end"] <= max_gap
+            and segment["end"] - previous["start"] <= max_duration
         ):
             previous["text"] += segment["text"]
             previous["end"] = segment["end"]
