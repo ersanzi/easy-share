@@ -1,0 +1,85 @@
+/* 视觉规范唯一来源。长报告与手机图在导出时内嵌；色卡由 sync_theme.py 同步。 */
+:root {
+  --font-sans: 'Microsoft YaHei', 'PingFang SC', 'Noto Sans CJK SC', system-ui, sans-serif;
+  --page: #f6f8f5;
+  --card: #ffffff;
+  --ink: #24332b;
+  --ink-2: #445349;
+  --muted: #637168;
+  --line: #dce4dd;
+  --accent: #3f6a50;
+  --accent-soft: #e8f0e9;
+  --focus-bg: #eef4ee;
+  --focus-ink: #334b3a;
+  --warm: #765b2f;
+  --warm-bg: #f7f2e8;
+  --status-neutral: #526259;
+  --status-neutral-bg: #f1f4f1;
+  --status-success: #2f6a4b;
+  --status-success-bg: #e9f3ed;
+  --status-pending: #865f1f;
+  --status-pending-bg: #fbf4e6;
+  --status-risk: #9e3b41;
+  --status-risk-bg: #fbeff0;
+  --status-info: #345e88;
+  --status-info-bg: #edf3fa;
+  --palette-rose: #915565;
+  --palette-blue: #345e88;
+  --palette-teal: #33716e;
+  --palette-amber: #865f1f;
+  --palette-green: #3f6a50;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --space-7: 48px;
+  --radius-sm: 6px;
+  --radius-md: 12px;
+  --weight-body: 400;
+  --weight-strong: 600;
+  --weight-title: 700;
+  --leading-body: 1.65;
+  --leading-heading: 1.4;
+  --leading-table: 1.55;
+  --type-report-body: 16px;
+  --type-report-small: 13px;
+  --type-report-h1: 44px;
+  --type-report-h2: 30px;
+  --type-mobile-body: 28px;
+  --type-mobile-small: 23px;
+  --type-mobile-h1: 39px;
+  --type-mobile-h2: 29px;
+  --type-card-body: 12.5px;
+  --type-card-small: 11px;
+  --type-card-h2: 14px;
+  --type-print-body: 11pt;
+  --type-print-small: 9pt;
+  --type-print-table: 10pt;
+  --print-margin: 18mm;
+  --print-step: 2mm;
+}
+.status-badge {
+  display: inline-block;
+  padding: 0.1em 0.55em;
+  border: 1px solid currentColor;
+  border-radius: var(--radius-sm);
+  font-weight: var(--weight-strong);
+  line-height: 1.5;
+  color: var(--status-neutral);
+  background: var(--status-neutral-bg);
+  vertical-align: middle;
+}
+.status-badge[data-status='已解决'], .status-badge[data-status='已确认'] {
+  color: var(--status-success); background: var(--status-success-bg);
+}
+.status-badge[data-status='待明确'], .status-badge[data-status='待确认'] {
+  color: var(--status-pending); background: var(--status-pending-bg);
+}
+.status-badge[data-status='风险'] {
+  color: var(--status-risk); background: var(--status-risk-bg);
+}
+.status-badge[data-status='新规'], .status-badge[data-status='行动项'] {
+  color: var(--status-info); background: var(--status-info-bg);
+}

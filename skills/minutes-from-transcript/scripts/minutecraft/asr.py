@@ -1,8 +1,9 @@
-"""`minutecraft.asr` —— **可选**附赠：手上有 wav 时顺带转写。
+"""`minutecraft.asr` —— 保留兼容的标准 WAV 转写接口。
 
 内核（`minutecraft.engine`）只吃转写文本，不依赖本模块；只有显式
 `pip install 'minutecraft[asr]'` 并调用它时才需要 FunASR。产品侧的转写仍在 EasyShare 知识服务里，
-这里是为了让 Agent 在「手上只有一个录音文件」的场景也能一条命令跑通。
+独立录音工具的入口为 minutecraft.audio.transcribe_audio 或 CLI transcribe；prepare/run 仅接收已有转写。
+它们会自动解码、补齐时长与匿名说话人，并支持独立 ASR Python 环境。
 
 用法：
     from minutecraft.asr import transcribe_wav
