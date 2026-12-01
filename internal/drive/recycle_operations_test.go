@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"easyshare/internal/ruoyi"
 )
 
 const recycleTestFileID int64 = 2110992378747158530
@@ -33,7 +35,7 @@ func writeRecycleTestResult(t *testing.T, w http.ResponseWriter, result RecycleO
 func newRecycleOperationTestClient(t *testing.T, handler http.HandlerFunc) *Client {
 	t.Helper()
 	client, closeFn := newTestClient(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "Bearer operation-token" || r.Header.Get("clientid") != pcClientID {
+		if r.Header.Get("Authorization") != "Bearer operation-token" || r.Header.Get("clientid") != ruoyi.PCClientID {
 			t.Errorf("回收协议请求缺少鉴权：%v", r.Header)
 		}
 		if r.URL.Path == "/easyshare/drive/capabilities" {

@@ -53,14 +53,32 @@ func (client *Client) slowRequest(ctx context.Context, method, path string, inpu
 	return client.do(ctx, client.slowHTTP, method, path, input, output)
 }
 
+// applyAuthHeaders 写入 Core API 鉴权头与可选的发起者账号令牌头。
+func (client *Client) applyAuthHeaders(header http.Header) {
+	header.Set("Authorization", "Bearer "+client.token)
+	header.Set("X-EasyShare-Account-Token", client.accountToken)
+}
+
+// decodeCoreError 解析 Core API 的非 2xx 错误响应体。
+func decodeCoreError(response *http.Response, fallbackWithStatus bool) error {
+	var apiError api.ErrorResponse
+	_ = json.NewDecoder(response.Body).Decode(&apiError)
+	if apiError.Message != "" {
+		return fmt.Errorf("%s", apiError.Message)
+	}
+	if fallbackWithStatus {
+		return fmt.Errorf("core 返回状态 %d", response.StatusCode)
+	}
+	return fmt.Errorf("%s", apiError.Message)
+}
+
 // slowRequestRaw 推原始字节体（实时 PCM 分片），不能走 do()——那会把 []byte 再 JSON 编码成 base64 字符串。
 func (client *Client) slowRequestRaw(ctx context.Context, method, path string, payload []byte, output any) error {
 	request, err := http.NewRequestWithContext(ctx, method, client.baseURL+path, bytes.NewReader(payload))
 	if err != nil {
 		return err
 	}
-	request.Header.Set("Authorization", "Bearer "+client.token)
-	request.Header.Set("X-EasyShare-Account-Token", client.accountToken)
+	client.applyAuthHeaders(request.Header)
 	request.Header.Set("Content-Type", "application/octet-stream")
 	response, err := client.slowHTTP.Do(request)
 	if err != nil {
@@ -68,12 +86,7 @@ func (client *Client) slowRequestRaw(ctx context.Context, method, path string, p
 	}
 	defer response.Body.Close()
 	if response.StatusCode >= 300 {
-		var apiError api.ErrorResponse
-		_ = json.NewDecoder(response.Body).Decode(&apiError)
-		if apiError.Message != "" {
-			return fmt.Errorf("%s", apiError.Message)
-		}
-		return fmt.Errorf("core 返回状态 %d", response.StatusCode)
+		return decodeCoreError(response, true)
 	}
 	if output == nil {
 		return nil
@@ -96,8 +109,7 @@ func (client *Client) do(ctx context.Context, httpClient *http.Client, method, p
 	if err != nil {
 		return err
 	}
-	request.Header.Set("Authorization", "Bearer "+client.token)
-	request.Header.Set("X-EasyShare-Account-Token", client.accountToken)
+	client.applyAuthHeaders(request.Header)
 	request.Header.Set("Content-Type", "application/json")
 	response, err := httpClient.Do(request)
 	if err != nil {
@@ -105,9 +117,7 @@ func (client *Client) do(ctx context.Context, httpClient *http.Client, method, p
 	}
 	defer response.Body.Close()
 	if response.StatusCode >= 300 {
-		var apiError api.ErrorResponse
-		_ = json.NewDecoder(response.Body).Decode(&apiError)
-		return fmt.Errorf("%s", apiError.Message)
+		return decodeCoreError(response, false)
 	}
 	if output != nil {
 		return json.NewDecoder(response.Body).Decode(output)
@@ -243,20 +253,14 @@ func (client *Client) KnowledgeDocumentSource(ctx context.Context, fileID, versi
 	if err != nil {
 		return nil, err
 	}
-	request.Header.Set("Authorization", "Bearer "+client.token)
-	request.Header.Set("X-EasyShare-Account-Token", client.accountToken)
+	client.applyAuthHeaders(request.Header)
 	response, err := client.slowHTTP.Do(request)
 	if err != nil {
 		return nil, err
 	}
 	if response.StatusCode >= 300 {
 		defer response.Body.Close()
-		var apiError api.ErrorResponse
-		_ = json.NewDecoder(response.Body).Decode(&apiError)
-		if apiError.Message != "" {
-			return nil, fmt.Errorf("%s", apiError.Message)
-		}
-		return nil, fmt.Errorf("core 返回状态 %d", response.StatusCode)
+		return nil, decodeCoreError(response, true)
 	}
 	return response, nil
 }
@@ -517,8 +521,7 @@ func (client *Client) MeetingUpload(ctx context.Context, contentType string, bod
 	if err != nil {
 		return err
 	}
-	request.Header.Set("Authorization", "Bearer "+client.token)
-	request.Header.Set("X-EasyShare-Account-Token", client.accountToken)
+	client.applyAuthHeaders(request.Header)
 	request.Header.Set("Content-Type", contentType)
 	response, err := client.slowHTTP.Do(request)
 	if err != nil {
@@ -526,9 +529,7 @@ func (client *Client) MeetingUpload(ctx context.Context, contentType string, bod
 	}
 	defer response.Body.Close()
 	if response.StatusCode >= 300 {
-		var apiError api.ErrorResponse
-		_ = json.NewDecoder(response.Body).Decode(&apiError)
-		return fmt.Errorf("%s", apiError.Message)
+		return decodeCoreError(response, false)
 	}
 	return json.NewDecoder(response.Body).Decode(out)
 }
@@ -539,17 +540,14 @@ func (client *Client) MeetingAudioStream(ctx context.Context, id string, writer 
 	if err != nil {
 		return err
 	}
-	request.Header.Set("Authorization", "Bearer "+client.token)
-	request.Header.Set("X-EasyShare-Account-Token", client.accountToken)
+	client.applyAuthHeaders(request.Header)
 	response, err := client.slowHTTP.Do(request)
 	if err != nil {
 		return err
 	}
 	defer response.Body.Close()
 	if response.StatusCode >= 300 {
-		var apiError api.ErrorResponse
-		_ = json.NewDecoder(response.Body).Decode(&apiError)
-		return fmt.Errorf("%s", apiError.Message)
+		return decodeCoreError(response, false)
 	}
 	writer.Header().Set("Content-Type", "audio/wav")
 	if response.ContentLength > 0 {
@@ -567,17 +565,14 @@ func (client *Client) MeetingExportStream(ctx context.Context, id, format string
 	if err != nil {
 		return err
 	}
-	request.Header.Set("Authorization", "Bearer "+client.token)
-	request.Header.Set("X-EasyShare-Account-Token", client.accountToken)
+	client.applyAuthHeaders(request.Header)
 	response, err := client.slowHTTP.Do(request)
 	if err != nil {
 		return err
 	}
 	defer response.Body.Close()
 	if response.StatusCode >= 300 {
-		var apiError api.ErrorResponse
-		_ = json.NewDecoder(response.Body).Decode(&apiError)
-		return fmt.Errorf("%s", apiError.Message)
+		return decodeCoreError(response, false)
 	}
 	if contentType := response.Header.Get("Content-Type"); contentType != "" {
 		writer.Header().Set("Content-Type", contentType)
@@ -600,8 +595,7 @@ func (client *Client) SubscribeEvents(ctx context.Context, onEvent func(raw []by
 	// http://127.0.0.1:19080 → ws://127.0.0.1:19080/api/events
 	wsURL := strings.Replace(client.baseURL, "http://", "ws://", 1) + "/api/events"
 	header := http.Header{}
-	header.Set("Authorization", "Bearer "+client.token)
-	header.Set("X-EasyShare-Account-Token", client.accountToken)
+	client.applyAuthHeaders(header)
 
 	connection, _, err := websocket.Dial(ctx, wsURL, &websocket.DialOptions{HTTPHeader: header})
 	if err != nil {

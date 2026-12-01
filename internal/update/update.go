@@ -5,12 +5,13 @@ package update
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
+
+	"easyshare/internal/ruoyi"
 )
 
 // Asset 是一个可下载的发布资产（安装包/DMG/zip）。
@@ -110,13 +111,6 @@ func (c *Client) DownloadURL(ctx context.Context, assetID string) (string, error
 // errNoData 表示控制面返回 data 为 null（如该平台从未发布）。
 var errNoData = fmt.Errorf("响应 data 为空")
 
-// ruoyiEnvelope 是 RuoYi 统一响应包装。
-type ruoyiEnvelope struct {
-	Code int             `json:"code"`
-	Msg  string          `json:"msg"`
-	Data json.RawMessage `json:"data"`
-}
-
 // getJSON 请求控制面并解包 RuoYi 包装，data 为 null 时返回 errNoData。
 func (c *Client) getJSON(ctx context.Context, path string, out any) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+path, nil)
@@ -131,17 +125,17 @@ func (c *Client) getJSON(ctx context.Context, path string, out any) error {
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("控制面返回 HTTP %d", resp.StatusCode)
 	}
-	var envelope ruoyiEnvelope
-	if err := json.NewDecoder(resp.Body).Decode(&envelope); err != nil {
+	envelope, err := ruoyi.DecodeEnvelope(resp.Body, 4<<20)
+	if err != nil {
 		return fmt.Errorf("解析响应: %w", err)
 	}
 	if envelope.Code != 200 {
 		return fmt.Errorf("控制面错误: %s", envelope.Msg)
 	}
-	if len(envelope.Data) == 0 || string(envelope.Data) == "null" {
+	if !envelope.HasData() {
 		return errNoData
 	}
-	if err := json.Unmarshal(envelope.Data, out); err != nil {
+	if err := envelope.UnmarshalData(out); err != nil {
 		return fmt.Errorf("解析数据: %w", err)
 	}
 	return nil

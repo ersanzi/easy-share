@@ -8,6 +8,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"easyshare/internal/ruoyi"
 )
 
 // newTestClient 建一个指向测试服务器的客户端。
@@ -53,7 +55,7 @@ func TestObjectsUnwrapsEnvelope(t *testing.T) {
 		if got := r.Header.Get("Authorization"); got != "Bearer tok" {
 			t.Errorf("鉴权头错误：%q", got)
 		}
-		if got := r.Header.Get("clientid"); got != pcClientID {
+		if got := r.Header.Get("clientid"); got != ruoyi.PCClientID {
 			t.Errorf("clientid 头错误：%q", got)
 		}
 		w.Write([]byte(`{"code":200,"msg":"ok","data":[

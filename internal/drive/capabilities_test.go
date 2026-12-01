@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+
+	"easyshare/internal/ruoyi"
 )
 
 // 能力只能由专用接口显式声明，不能从对象列表或空响应推断。
@@ -20,7 +22,7 @@ func TestCapabilitiesUnwrapsEnvelope(t *testing.T) {
 		if got := r.Header.Get("Authorization"); got != "Bearer capability-token" {
 			t.Errorf("鉴权头错误：%q", got)
 		}
-		if got := r.Header.Get("clientid"); got != pcClientID {
+		if got := r.Header.Get("clientid"); got != ruoyi.PCClientID {
 			t.Errorf("clientid 头错误：%q", got)
 		}
 		w.Write([]byte(`{"code":200,"msg":"ok","data":{"persistentDirectories":true,"protocolVersion":1}}`))

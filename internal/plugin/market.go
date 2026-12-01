@@ -2,11 +2,12 @@ package plugin
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"time"
+
+	"easyshare/internal/ruoyi"
 )
 
 // MarketClient 是插件商城（RuoYi 控制面 /easyshare/plugins）的匿名 HTTP 客户端。
@@ -111,13 +112,6 @@ func (c *MarketClient) Download(ctx context.Context, asset MarketAsset) ([]byte,
 	return data, nil
 }
 
-// ruoyiEnvelope 是 RuoYi 统一响应包装 {code, msg, data}。
-type ruoyiEnvelope struct {
-	Code int             `json:"code"`
-	Msg  string          `json:"msg"`
-	Data json.RawMessage `json:"data"`
-}
-
 func (c *MarketClient) getJSON(ctx context.Context, path string, out any) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+path, nil)
 	if err != nil {
@@ -131,17 +125,17 @@ func (c *MarketClient) getJSON(ctx context.Context, path string, out any) error 
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("访问商城: HTTP %d", resp.StatusCode)
 	}
-	var envelope ruoyiEnvelope
-	if err := json.NewDecoder(resp.Body).Decode(&envelope); err != nil {
+	envelope, err := ruoyi.DecodeEnvelope(resp.Body, 4<<20)
+	if err != nil {
 		return fmt.Errorf("解析商城响应: %w", err)
 	}
 	if envelope.Code != 200 {
 		return fmt.Errorf("商城接口错误：%s", envelope.Msg)
 	}
-	if len(envelope.Data) == 0 || string(envelope.Data) == "null" {
+	if !envelope.HasData() {
 		return nil // data=null：商城为空/该插件从未发布，调用方按零值处理
 	}
-	if err := json.Unmarshal(envelope.Data, out); err != nil {
+	if err := envelope.UnmarshalData(out); err != nil {
 		return fmt.Errorf("解析商城数据: %w", err)
 	}
 	return nil

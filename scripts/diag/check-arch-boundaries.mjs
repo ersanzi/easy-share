@@ -60,13 +60,9 @@ const RATCHET_ALLOWLIST = {
   frontendDuplicateByteFormatter: [],
   frontendDuplicateDateFormatter: [],
   frontendDuplicateFileMeta: [],
-  // T-06 完成后收紧为唯一权威实现
-  goDuplicateRuoyiEnvelope: [
-    'internal/account/client.go',
-    'internal/drive/client.go',
-    'internal/plugin/market.go',
-    'internal/update/update.go',
-  ],
+  // 已清零（T-06）：RuoYi 控制面协议层统一收口到 internal/ruoyi
+  goDuplicateRuoyiEnvelope: [],
+  goDuplicatePCClientID: [],
   // 含中文的 .ps1 必须带 UTF-8 BOM（AGENTS 关键坑：PS 5.1 按 GBK 读无 BOM 脚本）
   ps1MissingUtf8Bom: [
     'skills/minutes-from-transcript/scripts/install.ps1',
@@ -152,7 +148,14 @@ function scanRepo() {
     .sort();
 
   const goDuplicateRuoyiEnvelope = listFiles(goInternal, (f) => f.endsWith('.go') && !f.endsWith('_test.go'))
+    .filter((f) => !relPath(f).startsWith('internal/ruoyi/'))
     .filter((f) => /\btype\s+(?:ruoyiResp|ruoyiEnvelope)\s+struct\b/.test(fs.readFileSync(f, 'utf8')))
+    .map(relPath)
+    .sort();
+
+  const goDuplicatePCClientID = listFiles(goInternal, (f) => f.endsWith('.go') && !f.endsWith('_test.go'))
+    .filter((f) => !relPath(f).startsWith('internal/ruoyi/'))
+    .filter((f) => /\bpcClientID\b|e5cd7e4891bf95d1d19206ce24a7b32e/.test(fs.readFileSync(f, 'utf8')))
     .map(relPath)
     .sort();
 
@@ -179,6 +182,7 @@ function scanRepo() {
     frontendDuplicateDateFormatter,
     frontendDuplicateFileMeta,
     goDuplicateRuoyiEnvelope,
+    goDuplicatePCClientID,
     ps1MissingUtf8Bom,
   };
 }

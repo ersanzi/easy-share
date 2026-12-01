@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"sync/atomic"
 	"testing"
+
+	"easyshare/internal/ruoyi"
 )
 
 // PUT/Complete 的成功不能替代 HEAD 核验；启用后缺失/虚假成功必须向上传者报错。
@@ -77,7 +79,7 @@ func TestUploadFileCommitVerification(t *testing.T) {
 					}
 				case "/easyshare/drive/upload-commit":
 					commits.Add(1)
-					if r.Method != http.MethodPost || r.Header.Get("Authorization") != "Bearer tok" || r.Header.Get("clientid") != pcClientID {
+					if r.Method != http.MethodPost || r.Header.Get("Authorization") != "Bearer tok" || r.Header.Get("clientid") != ruoyi.PCClientID {
 						t.Error("commit lost method/login headers")
 					}
 					var body struct {

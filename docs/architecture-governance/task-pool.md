@@ -47,11 +47,11 @@
 
 ## 第三梯队：Go 核心层降熵与模块深化（HTTP 基础设施 / 代理样板 / `app.go` 拆解）
 
-- [ ] **T-06（Go RuoYi 控制面 HTTP 协议层 Canonical Implementation）**
-  - 引入深度内部包 `internal/ruoyi`（或 `internal/platformclient`）：唯一持有 `PCClientID`、统一 `Envelope` 解码、`SetAuthHeaders`、JSON 请求执行与统一状态码/业务码错误映射。
-  - 迁移 `internal/account/client.go`、`internal/drive/client.go`、`internal/plugin/market.go`、`internal/update/update.go`，彻底删除 4 处平行信封与重复常量/鉴权头代码。
-  - 同步收口 `internal/desktop/client.go` 中 7 处重复请求头设置至单一 `applyHeaders`。
-  - 激活 T-02 Go 重复控制面客户端守卫。
+- [x] **T-06（Go RuoYi 控制面 HTTP 协议层 Canonical Implementation）**
+  - 新增权威内部包 `internal/ruoyi`（唯一 `PCClientID`、`Envelope`、`SetAuthHeaders`、`DecodeEnvelope`、`HasData`、`UnmarshalData` 及单元测试）。
+  - 全量迁移 `internal/account/client.go`、`internal/drive/client.go`、`internal/plugin/market.go`、`internal/update/update.go`，彻底删除 4 套平行信封与重复 `pcClientID`/鉴权头代码。
+  - 收口 `internal/desktop/client.go` 中 7 处重复请求头设置与 6 处错误响应解码至 `applyAuthHeaders` / `decodeCoreError`。
+  - 在 `check-arch-boundaries.mjs` 将 `goDuplicateRuoyiEnvelope` 与 `goDuplicatePCClientID` 棘轮归零。
 
 - [ ] **T-07（Go 知识网关与 Core 代理层降熵）**
   - 整理 `internal/knowledge/client.go`（916 行）：抽取统一 `doJSON` / `doRequest` / `newAuthRequest` 消除 7+ 处重复鉴权/错误读取样板。

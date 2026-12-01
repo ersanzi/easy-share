@@ -16,10 +16,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
-)
 
-// pcClientID 是 RuoYi 内置 PC 客户端标识，与 internal/account 保持一致。
-const pcClientID = "e5cd7e4891bf95d1d19206ce24a7b32e"
+	"easyshare/internal/ruoyi"
+)
 
 // 空间类型。客户端只能指定「个人还是共享」，真实的对象键前缀由控制面按权限产出——
 // 客户端拼不出前缀，也就跨不到别的空间。
@@ -140,13 +139,6 @@ func New(baseURL string) *Client {
 		http:     &http.Client{Timeout: 15 * time.Second},
 		transfer: &http.Client{Timeout: 30 * time.Minute},
 	}
-}
-
-// ruoyiResp 是 RuoYi 统一响应包装。
-type ruoyiResp struct {
-	Code int             `json:"code"`
-	Msg  string          `json:"msg"`
-	Data json.RawMessage `json:"data"`
 }
 
 // presignData 是预签名接口的返回体。
@@ -663,10 +655,7 @@ func (c *Client) call(ctx context.Context, method, path, token string, body []by
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	if token != "" {
-		req.Header.Set("Authorization", "Bearer "+token)
-	}
-	req.Header.Set("clientid", pcClientID)
+	ruoyi.SetAuthHeaders(req, token)
 
 	control := c.http
 	if path == "/easyshare/drive/object" && method == http.MethodDelete ||
@@ -681,12 +670,8 @@ func (c *Client) call(ctx context.Context, method, path, token string, body []by
 		return fmt.Errorf("连接云盘服务失败：%w", err)
 	}
 	defer resp.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	wrapped, err := ruoyi.DecodeEnvelope(resp.Body, 8<<20)
 	if err != nil {
-		return err
-	}
-	var wrapped ruoyiResp
-	if err := json.Unmarshal(raw, &wrapped); err != nil {
 		return fmt.Errorf("云盘服务响应异常(HTTP %d)", resp.StatusCode)
 	}
 	// RuoYi 把业务错误也放在 HTTP 200 的 body 里，故必须看 code 而非 HTTP 状态。
@@ -697,10 +682,8 @@ func (c *Client) call(ctx context.Context, method, path, token string, body []by
 		}
 		return fmt.Errorf("%s", msg)
 	}
-	if out != nil && len(wrapped.Data) > 0 {
-		if err := json.Unmarshal(wrapped.Data, out); err != nil {
-			return fmt.Errorf("解析云盘数据失败：%w", err)
-		}
+	if err := wrapped.UnmarshalData(out); err != nil {
+		return fmt.Errorf("解析云盘数据失败：%w", err)
 	}
 	return nil
 }

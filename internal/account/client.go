@@ -15,12 +15,12 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"easyshare/internal/ruoyi"
 )
 
 const (
-	// pcClientID 是 RuoYi 内置 PC 客户端标识（sys_client 表，grant_type 含 password）。
-	pcClientID = "e5cd7e4891bf95d1d19206ce24a7b32e"
-	grantType  = "password"
+	grantType = "password"
 	// adminRoleKey / allPermissions 是 RuoYi 超级管理员的两个标志（sys_role.role_key 与通配权限）。
 	adminRoleKey   = "superadmin"
 	allPermissions = "*:*:*"
@@ -98,20 +98,13 @@ func New(baseURL string) *Client {
 	}
 }
 
-// ruoyiResp 是 RuoYi 统一响应包装。
-type ruoyiResp struct {
-	Code int             `json:"code"`
-	Msg  string          `json:"msg"`
-	Data json.RawMessage `json:"data"`
-}
-
 // Login 用用户名密码登录，成功后返回带 JWT 与用户信息的 Session。
 //
 // 注意：控制面生产开启接口加密（api-decrypt），届时登录报文需加密；当前 P1 面向
 // dev（加密关闭）走明文。加密适配在后续阶段处理。
 func (c *Client) Login(ctx context.Context, username, password string) (*Session, error) {
 	body, _ := json.Marshal(map[string]string{
-		"clientId":  pcClientID,
+		"clientId":  ruoyi.PCClientID,
 		"grantType": grantType,
 		"username":  username,
 		"password":  password,
@@ -247,10 +240,7 @@ func (c *Client) getJSON(ctx context.Context, path, token string, out any) error
 
 // setAuth 设置鉴权头。RuoYi(Sa-Token) 接受 Authorization: Bearer；clientid 头用于客户端识别。
 func (c *Client) setAuth(req *http.Request, token string) {
-	if token != "" {
-		req.Header.Set("Authorization", "Bearer "+token)
-	}
-	req.Header.Set("clientid", pcClientID)
+	ruoyi.SetAuthHeaders(req, token)
 }
 
 // do 执行请求并解析 RuoYi 统一响应；code != 200 视为业务错误，返回其 msg。
@@ -265,12 +255,8 @@ func (c *Client) do(req *http.Request, token string, out any) error {
 	if resp.StatusCode == http.StatusUnauthorized && token != "" {
 		return fmt.Errorf("%w：账号服务未授权", ErrUnauthorized)
 	}
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	wrapped, err := ruoyi.DecodeEnvelope(resp.Body, 1<<20)
 	if err != nil {
-		return err
-	}
-	var wrapped ruoyiResp
-	if err := json.Unmarshal(raw, &wrapped); err != nil {
 		return fmt.Errorf("账号服务响应异常(HTTP %d)", resp.StatusCode)
 	}
 	if wrapped.Code != 200 {
@@ -283,10 +269,8 @@ func (c *Client) do(req *http.Request, token string, out any) error {
 		}
 		return fmt.Errorf("%s", msg)
 	}
-	if out != nil && len(wrapped.Data) > 0 {
-		if err := json.Unmarshal(wrapped.Data, out); err != nil {
-			return fmt.Errorf("解析账号数据失败：%w", err)
-		}
+	if err := wrapped.UnmarshalData(out); err != nil {
+		return fmt.Errorf("解析账号数据失败：%w", err)
 	}
 	return nil
 }
