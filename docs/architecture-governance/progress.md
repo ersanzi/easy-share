@@ -22,4 +22,5 @@
 
 | 轮次 | 任务 | 改动摘要 | 验证结果 | Commit |
 | --- | --- | --- | --- | --- |
-| Round 1–2 | 基线测绘与治理建账 | 建立隔离 worktree、跑通四栈基线测试、完成四栈架构审计并落地治理文档 | 四栈全绿（见上表） | 待提交 |
+| Round 1–2 | 基线测绘与治理建账 | 建立隔离 worktree、跑通四栈基线测试、完成四栈架构审计并落地治理文档 | 四栈全绿（见上表） | `2a7360b` |
+| Round 2 | T-01 + T-02（SQL/配置 SSOT + 架构守卫 + Go CI） | 新增 `deploy/ruoyi-db/migrations.txt` 补齐 `easyshare-recycle-snapshot.sql`；修复 `easyshare-drive.yml` 遗漏 `/easyshare/profile/avatars/*`；新增控制面配置守卫、跨栈架构边界棘轮守卫（8 条规则）与 `quality-gates.yml` Go 静态检查 | 控制面守卫 6/6 自检+21 SQL/6 路由通过；架构守卫 3/3 自检+8 规则通过；PS1 BOM/语法 0 错；`go vet` 0 错；文档引用 157/0 | 本轮提交 |

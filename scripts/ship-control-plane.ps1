@@ -70,19 +70,16 @@ foreach ($f in @("postgres_ry_vue.sql", "postgres_ry_workflow.sql", "postgres_ry
     if (-not (Test-Path $p)) { Write-Fail "缺 RuoYi 基础 SQL：$p（platform/ 工程不完整）"; exit 1 }
     $sqlSources += $p
 }
-# EasyShare 业务表 DDL：全部 IF NOT EXISTS 幂等，每次投递都重放——
-# 新服务器建表，存量服务器随 ship 自动补新表（es_file/上传会话/部门授权等），无需手工灌增量
-$easyshareSql = @("easyshare-space.sql", "easyshare-file.sql", "easyshare-file-visibility.sql",
-    "easyshare-space-member-type.sql", "easyshare-upload-session.sql",
-    "easyshare-app-release.sql", "easyshare-plugin.sql", "easyshare-file-recycle.sql",
-    "easyshare-content-hash.sql", "easyshare-incremental-list.sql",
-    "easyshare-file-mark.sql", "easyshare-share.sql", "easyshare-file-version.sql",
-    "easyshare-client-session.sql", "easyshare-directory.sql",
-    "easyshare-user-permission.sql", "easyshare-user-profile.sql",
-    "easyshare-permission-role.sql", "easyshare-file-member.sql", "easyshare-permission-hardening.sql")
+# EasyShare 业务表 DDL：全部 IF NOT EXISTS 幂等，唯一顺序清单在 deploy/ruoyi-db/migrations.txt
+$manifestPath = Join-Path $repoRoot "deploy\ruoyi-db\migrations.txt"
+if (-not (Test-Path $manifestPath)) { Write-Fail "缺业务迁移清单：$manifestPath"; exit 1 }
+$easyshareSql = @(Get-Content -LiteralPath $manifestPath -Encoding UTF8 |
+    ForEach-Object { $_.Trim() } |
+    Where-Object { $_ -and -not $_.StartsWith("#") })
 foreach ($f in $easyshareSql) {
     $p = Join-Path $repoRoot "deploy\ruoyi-db\$f"
-    if (Test-Path $p) { $sqlSources += $p } else { Write-Host "    跳过不存在的 $f" -ForegroundColor DarkGray }
+    if (-not (Test-Path $p)) { Write-Fail "清单中登记的 SQL 文件不存在：$p"; exit 1 }
+    $sqlSources += $p
 }
 foreach ($p in $sqlSources) { scp -q $p "${SshTarget}:$cpRemote/sql/" }
 scp -q $jarLocal "${SshTarget}:$cpRemote/ruoyi-admin.jar.new"

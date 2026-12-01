@@ -41,6 +41,8 @@ easyshare:
 #   /easyshare/plugins               商城列表（精确路径）
 #   /easyshare/plugins/*/latest      单插件最新清单
 #   /easyshare/plugins/assets/*/url  插件包下载 URL 现取
+# 用户头像只读静态字节（<img> 无法携带 Authorization 头）：
+#   /easyshare/profile/avatars/*     头像字节读取
 #   admin 接口不在白名单（Ant * 不跨段，/admin/uploads 多段不命中），
 #   且 @SaCheckRole 注解独立于路由级 checkLogin，双重保护。
 security:
@@ -61,4 +63,5 @@ security:
     - /easyshare/plugins
     - /easyshare/plugins/*/latest
     - /easyshare/plugins/assets/*/url
+    - /easyshare/profile/avatars/*
 

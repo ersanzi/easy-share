@@ -57,6 +57,16 @@ jobs:
       - name: 文档「文件 · 符号」证据全部可解析
         run: node scripts/diag/check-doc-refs.mjs docs
 
+      - name: 控制面迁移清单与匿名路由白名单守卫
+        run: |
+          node scripts/diag/check-control-plane-config.mjs --self-test
+          node scripts/diag/check-control-plane-config.mjs
+
+      - name: 跨栈架构边界与防回归守卫
+        run: |
+          node scripts/diag/check-arch-boundaries.mjs --self-test
+          node scripts/diag/check-arch-boundaries.mjs
+
       # 内含 frontend/src/__tests__/designTokens.test.ts：裸色值、纯灰中性色、
       # 文字档掉到 WCAG AA 以下，都会在这里变红（AGENTS 界面设计体系四条硬约束）
       - name: 前端测试与设计 token 守卫
@@ -74,3 +84,23 @@ jobs:
       # 它拦的是「改了 engine/ 忘了同步副本」，属于作者本地的收尾动作，跟这次提交的
       # 改动质量无关；放进 CI 会在前端/文档都没问题时单独变红，把人引向错误方向
       # （2026-10-20 实际发生过两次）。现在只在本地检查，见 docs/development.md §6。
+
+  go-vet:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v6
+
+      - name: 安装 Go
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+
+      - name: Go 核心与内部包静态检查（Windows 目标交叉校验）
+        env:
+          GOOS: windows
+          GOARCH: amd64
+          CGO_ENABLED: '0'
+        run: go vet -unsafeptr=false ./cmd/... ./internal/...

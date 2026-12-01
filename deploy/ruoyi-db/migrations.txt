@@ -1,0 +1,25 @@
+# EasyShare 控制面业务迁移唯一清单（Single Source of Truth）。
+# 按依赖顺序执行，全部脚本均要求幂等（IF NOT EXISTS）。
+# 新增 deploy/ruoyi-db/easyshare-*.sql 时必须按依赖顺序登记到本文件，
+# 否则 scripts/diag/check-control-plane-config.mjs 会在本地与 CI 直接阻断。
+easyshare-space.sql
+easyshare-file.sql
+easyshare-file-visibility.sql
+easyshare-space-member-type.sql
+easyshare-upload-session.sql
+easyshare-app-release.sql
+easyshare-plugin.sql
+easyshare-file-recycle.sql
+easyshare-content-hash.sql
+easyshare-incremental-list.sql
+easyshare-file-mark.sql
+easyshare-share.sql
+easyshare-file-version.sql
+easyshare-client-session.sql
+easyshare-directory.sql
+easyshare-recycle-snapshot.sql
+easyshare-user-permission.sql
+easyshare-user-profile.sql
+easyshare-permission-role.sql
+easyshare-file-member.sql
+easyshare-permission-hardening.sql

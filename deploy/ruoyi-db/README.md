@@ -24,16 +24,9 @@ foreach ($file in $baseSql) {
         docker exec -i easyshare-ruoyi-pg psql -v ON_ERROR_STOP=1 -U ruoyi -d ryvue
     if ($LASTEXITCODE -ne 0) { throw "基础迁移失败：$file" }
 }
-$businessSql = @(
-    "easyshare-space.sql", "easyshare-file.sql", "easyshare-file-visibility.sql",
-    "easyshare-space-member-type.sql", "easyshare-upload-session.sql",
-    "easyshare-app-release.sql", "easyshare-plugin.sql", "easyshare-file-recycle.sql",
-    "easyshare-content-hash.sql", "easyshare-incremental-list.sql",
-    "easyshare-file-mark.sql", "easyshare-share.sql", "easyshare-file-version.sql",
-    "easyshare-client-session.sql", "easyshare-directory.sql",
-    "easyshare-user-permission.sql", "easyshare-user-profile.sql",
-    "easyshare-permission-role.sql", "easyshare-file-member.sql", "easyshare-permission-hardening.sql"
-)
+$businessSql = Get-Content -LiteralPath "deploy/ruoyi-db/migrations.txt" -Encoding UTF8 |
+    ForEach-Object { $_.Trim() } |
+    Where-Object { $_ -and -not $_.StartsWith("#") }
 foreach ($file in $businessSql) {
     Get-Content -LiteralPath "deploy/ruoyi-db/$file" -Raw -Encoding UTF8 |
         docker exec -i easyshare-ruoyi-pg psql -v ON_ERROR_STOP=1 -U ruoyi -d ryvue

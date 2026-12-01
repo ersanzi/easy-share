@@ -13,18 +13,19 @@
 
 ## 第一梯队：P0 缺陷止血 + 可执行架构约束（Enforceable Architecture）
 
-- [ ] **T-01（SQL/配置 SSOT + CI 门禁）**
+- [x] **T-01（SQL/配置 SSOT + CI 门禁）**
   - 新增唯一权威迁移清单 `deploy/ruoyi-db/migrations.txt`（补齐漏掉的 `easyshare-recycle-snapshot.sql`），改造 `scripts/ship-control-plane.ps1` 读取该清单而非硬编码数组。
   - 修复 `deploy/ruoyi-db/easyshare-drive.yml` 遗漏 `/easyshare/profile/avatars/*` 的 `security.excludes` 缺陷。
   - 新增可执行防回归守卫 `scripts/diag/check-control-plane-config.mjs`（含 `--self-test`）：强制校验（a）所有 `deploy/ruoyi-db/easyshare-*.sql` 均在 `migrations.txt` 中且文件存在；（b）所有 Java `@SaIgnore` 路由均登记在 `easyshare-drive.yml` 的 `security.excludes` 中。
   - 接入 `.github/workflows/quality-gates.yml`。
 
-- [ ] **T-02（全仓架构边界静态守卫 + Go CI 门禁）**
+- [x] **T-02（全仓架构边界静态守卫 + Go CI 门禁）**
   - 新增 `scripts/diag/check-arch-boundaries.mjs`（含 `--self-test`），用机器可执行的防回归规则守住已收敛的架构不变量（随每批重构逐步收紧棘轮）：
     1. Java：`Service` 不可依赖 `*Controller`；`Controller` 不可直接 import `*.mapper.*`（按批收紧白名单直至清零）；`Controller` 不可抛裸 `IllegalArgumentException`。
     2. Frontend：UI 组件不可直接 import `wailsjs/runtime/runtime`（迁完 T-04 后收紧至 0）；禁止在组件内重复定义 `formatBytes`/`formatSize`/`formatDate`（迁完 T-03 后收紧至 0）。
     3. Go：禁止在 `internal/` 新增重复的 RuoYi `pcClientID` 常量或独立 `ruoyiResp`/`ruoyiEnvelope` 结构体（迁完 T-06 后收紧至 0）。
-  - 在 `.github/workflows/quality-gates.yml` 增加架构边界守卫与 Go `go vet ./...` 检查。
+    4. PowerShell：禁止含中文的 `.ps1` 脚本缺失 UTF-8 BOM。
+  - 在 `.github/workflows/quality-gates.yml` 增加架构边界守卫与 Go `go vet -unsafeptr=false` 检查。
 
 ---
 
