@@ -4,6 +4,7 @@ import { core } from '../services/core'
 import { presenceMotion, vContentMotion } from '../directives/contentMotion'
 import FileMemberEditor from './FileMemberEditor.vue'
 import { useConfirm } from '../composables/useConfirm'
+import { errorMessage, formatQuotaBytes } from '../utils/format'
 import { ADMIN_SCOPE_LABELS, QUOTA_UNLIMITED, QUOTA_UNSET, type AdminDept, type AdminMember, type AdminRole, type AdminSharedMember, type AuthUser, type Capacity, type FeatureFlags, type KnowledgeStats, type ManagedUser, type SharedFileEntry, type Space } from '../types/core'
 
 type Tab = 'overview' | 'accounts' | 'spaces' | 'permissions'
@@ -37,7 +38,7 @@ const notify = (text: string, kind: 'ok' | 'error' = 'ok') => {
   messageKind.value = kind
   if (kind === 'ok') noticeTimer = setTimeout(() => { message.value = '' }, 5000)
 }
-const fail = (e: unknown) => notify(e instanceof Error ? e.message : String(e), 'error')
+const fail = (e: unknown) => notify(errorMessage(e), 'error')
 
 // ═══ 空间 ═══
 const spaces = ref<Space[]>([])
@@ -109,19 +110,6 @@ const personalByOwner = computed(() => {
   }
   return map
 })
-
-const formatBytes = (bytes: number) => {
-  if (bytes === QUOTA_UNLIMITED) return '不限'
-  if (bytes <= 0) return '0 B'
-  const units = ['B', 'KB', 'MB', 'GB', 'TB']
-  let value = bytes
-  let unit = 0
-  while (value >= 1024 && unit < units.length - 1) {
-    value /= 1024
-    unit++
-  }
-  return `${unit === 0 ? value : value.toFixed(2)} ${units[unit]}`
-}
 
 // 已用百分比。不限容量时不画进度条，返回 null
 const usedPercent = (space: Space | null) => {
@@ -208,7 +196,7 @@ const saveSharedQuota = async () => {
   try {
     await core.adminSetSharedQuota(bytes)
     if (disposed) return
-    notify(bytes === QUOTA_UNSET ? '已收回共享空间容量' : `共享空间容量已设为 ${formatBytes(bytes)}`)
+    notify(bytes === QUOTA_UNSET ? '已收回共享空间容量' : `共享空间容量已设为 ${formatQuotaBytes(bytes)}`)
     await loadSpaces()
   } catch (e) {
     fail(e)
@@ -230,7 +218,7 @@ const savePersonalQuota = async (user: ManagedUser) => {
     if (disposed) return
     notify(bytes === QUOTA_UNSET
       ? `已收回 ${user.nickName || user.userName} 的空间`
-      : `${user.nickName || user.userName} 的空间已设为 ${formatBytes(bytes)}`)
+      : `${user.nickName || user.userName} 的空间已设为 ${formatQuotaBytes(bytes)}`)
     await loadSpaces()
   } catch (e) {
     fail(e)
@@ -816,13 +804,13 @@ const roleSummary = (role: AdminRole) => {
         </div>
         <div class="overview-card">
           <span class="overview-label">共享空间用量</span>
-          <strong>{{ formatBytes(sharedSpace?.usedBytes ?? 0) }}</strong>
-          <span class="overview-sub">配额 {{ formatBytes(sharedSpace?.quotaBytes ?? 0) }}</span>
+          <strong>{{ formatQuotaBytes(sharedSpace?.usedBytes ?? 0) }}</strong>
+          <span class="overview-sub">配额 {{ formatQuotaBytes(sharedSpace?.quotaBytes ?? 0) }}</span>
         </div>
         <div class="overview-card" :class="{ warn: overcommitted }">
           <span class="overview-label">容量承诺</span>
-          <strong>{{ formatBytes(capacity?.committedBytes ?? 0) }}</strong>
-          <span class="overview-sub">{{ overcommitted ? '⚠ 已超物理容量' : `物理可用 ${formatBytes(capacity?.usableBytes ?? 0)}` }}</span>
+          <strong>{{ formatQuotaBytes(capacity?.committedBytes ?? 0) }}</strong>
+          <span class="overview-sub">{{ overcommitted ? '⚠ 已超物理容量' : `物理可用 ${formatQuotaBytes(capacity?.usableBytes ?? 0)}` }}</span>
         </div>
       </div>
       <p v-if="overviewLoading" class="setting-hint" role="status">加载中…</p>
@@ -887,7 +875,7 @@ const roleSummary = (role: AdminRole) => {
             <span
               v-if="personalByOwner[user.userId] && personalByOwner[user.userId].quotaBytes !== QUOTA_UNSET"
               class="admin-space-cell granted"
-            >{{ formatBytes(personalByOwner[user.userId].usedBytes) }} / {{ formatBytes(personalByOwner[user.userId].quotaBytes) }}</span>
+            >{{ formatQuotaBytes(personalByOwner[user.userId].usedBytes) }} / {{ formatQuotaBytes(personalByOwner[user.userId].quotaBytes) }}</span>
             <span v-else class="admin-space-cell pending">待开空间</span>
             <span :class="['admin-status', user.status === '0' ? 'on' : 'off']">
               {{ user.status === '0' ? '正常' : '已停用' }}
@@ -1044,19 +1032,19 @@ const roleSummary = (role: AdminRole) => {
         <div class="capacity-row">
           <div class="capacity-item">
             <span>物理可用</span>
-            <strong>{{ capacity.enabled ? formatBytes(capacity.usableBytes) : '未探测' }}</strong>
+            <strong>{{ capacity.enabled ? formatQuotaBytes(capacity.usableBytes) : '未探测' }}</strong>
           </div>
           <div class="capacity-item">
-            <span>可分配（扣预留 {{ formatBytes(capacity.reservedBytes) }}）</span>
-            <strong>{{ capacity.enabled ? formatBytes(capacity.poolBytes) : '—' }}</strong>
+            <span>可分配（扣预留 {{ formatQuotaBytes(capacity.reservedBytes) }}）</span>
+            <strong>{{ capacity.enabled ? formatQuotaBytes(capacity.poolBytes) : '—' }}</strong>
           </div>
           <div class="capacity-item">
             <span>已承诺</span>
-            <strong :class="overcommitted ? 'over' : ''">{{ formatBytes(capacity.committedBytes) }}</strong>
+            <strong :class="overcommitted ? 'over' : ''">{{ formatQuotaBytes(capacity.committedBytes) }}</strong>
           </div>
           <div class="capacity-item">
             <span>实际已用</span>
-            <strong>{{ formatBytes(capacity.usedBytes) }}</strong>
+            <strong>{{ formatQuotaBytes(capacity.usedBytes) }}</strong>
           </div>
         </div>
         <p v-if="!capacity.enabled" class="capacity-note">
@@ -1140,7 +1128,7 @@ const roleSummary = (role: AdminRole) => {
           <!-- 用量条：已用量是控制面实时聚合对象存储得出的，不是库里的镜像值 -->
           <div v-if="sharedSpace" class="admin-usage">
             <div class="admin-usage-head">
-              <span>已用 {{ formatBytes(sharedSpace.usedBytes) }} / {{ sharedSpace.quotaBytes === QUOTA_UNSET ? '未分配' : formatBytes(sharedSpace.quotaBytes) }}</span>
+              <span>已用 {{ formatQuotaBytes(sharedSpace.usedBytes) }} / {{ sharedSpace.quotaBytes === QUOTA_UNSET ? '未分配' : formatQuotaBytes(sharedSpace.quotaBytes) }}</span>
               <b v-if="usedPercent(sharedSpace) !== null">{{ usedPercent(sharedSpace) }}%</b>
             </div>
             <div v-if="usedPercent(sharedSpace) !== null" class="mini-track">
@@ -1180,7 +1168,7 @@ const roleSummary = (role: AdminRole) => {
             <div class="admin-usage compact">
               <template v-if="personalByOwner[user.userId] && personalByOwner[user.userId].quotaBytes !== QUOTA_UNSET">
                 <div class="admin-usage-head">
-                  <span>{{ formatBytes(personalByOwner[user.userId].usedBytes) }} / {{ formatBytes(personalByOwner[user.userId].quotaBytes) }}</span>
+                  <span>{{ formatQuotaBytes(personalByOwner[user.userId].usedBytes) }} / {{ formatQuotaBytes(personalByOwner[user.userId].quotaBytes) }}</span>
                 </div>
                 <div v-if="usedPercent(personalByOwner[user.userId]) !== null" class="mini-track">
                   <i :style="{ transform: `scaleX(${(usedPercent(personalByOwner[user.userId]) ?? 0) / 100})` }" />

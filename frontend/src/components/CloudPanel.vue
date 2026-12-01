@@ -7,6 +7,8 @@ import CloudPreviewView from './CloudPreview.vue'
 import RecyclePanel from './RecyclePanel.vue'
 import { buildDriveView, relativeDir } from '../utils/driveFolder'
 import type { DriveSortDir, DriveSortKey } from '../utils/driveFolder'
+import { formatBytes as formatSize, formatFullDateTime as formatDateTime, formatShortDateTime as formatDate } from '../utils/format'
+import { fileKind, fileTypeLabel } from '../utils/fileMeta'
 import { core } from '../services/core'
 import { EventsOn } from '../../wailsjs/runtime/runtime'
 
@@ -115,60 +117,6 @@ const loadFiles = async () => {
   } finally {
     if (!disposed && request === filesRequest) loading.value = false
   }
-}
-
-const formatSize = (value: number) => value < 1024
-  ? `${value} B`
-  : value < 1048576
-    ? `${(value / 1024).toFixed(1)} KB`
-    : value < 1073741824
-      ? `${(value / 1048576).toFixed(1)} MB`
-      : `${(value / 1073741824).toFixed(1)} GB`
-
-
-const formatDate = (value: string) => {
-  if (!value) return ''
-  const d = new Date(value)
-  return `${d.getMonth() + 1}/${d.getDate()} ${d.getHours().toString().padStart(2, '0')}:${d.getMinutes().toString().padStart(2, '0')}`
-}
-
-/**
- * 文件类型 → 图标配色档位（对标 WPS 列表的彩色类型图标）。
- *
- * 纯视觉分组，不参与预览/下载判断（那些仍走 previewKind）；
- * 认不出的扩展名一律回落 generic，绝不影响行为。
- * 配色在 style.css 的 .cloud-icon.ftype-* 里，按 WPS 语义色取第 6 阶。
- */
-const fileKind = (name: string) => {
-  const dot = name.lastIndexOf('.')
-  const ext = dot > 0 ? name.slice(dot + 1).toLowerCase() : ''
-  if (/^(docx?|rtf|odt|pages)$/.test(ext)) return 'doc'
-  if (/^(xlsx?|csv|ods|numbers)$/.test(ext)) return 'xls'
-  if (/^(pptx?|odp|key)$/.test(ext)) return 'ppt'
-  if (ext === 'pdf') return 'pdf'
-  if (/^(png|jpe?g|gif|webp|bmp|svg|ico|heic)$/.test(ext)) return 'img'
-  if (/^(zip|rar|7z|tar|gz|bz2|xz)$/.test(ext)) return 'zip'
-  if (/^(mp3|wav|flac|aac|m4a|ogg)$/.test(ext)) return 'audio'
-  if (/^(mp4|mov|mkv|avi|webm|wmv)$/.test(ext)) return 'video'
-  if (/^(md|txt|json|ya?ml|xml|html?|css|js|ts|jsx|tsx|go|py|java|sql|sh|log)$/.test(ext)) return 'code'
-  return 'generic'
-}
-
-// 类型档位 → 中文名（详情面板「类型」一行）
-const FILE_KIND_LABEL: Record<string, string> = {
-  doc: 'Word 文档', xls: 'Excel 表格', ppt: '演示文稿', pdf: 'PDF 文档',
-  img: '图片', zip: '压缩包', audio: '音频', video: '视频',
-  code: '文本 / 代码', generic: '文件',
-}
-const fileTypeLabel = (name: string) => FILE_KIND_LABEL[fileKind(name)] ?? '文件'
-
-/** 详情面板用的完整时间（列表里为了紧凑只显示 M/D HH:mm） */
-const formatDateTime = (value?: string) => {
-  if (!value) return ''
-  const d = new Date(value)
-  if (Number.isNaN(d.getTime())) return ''
-  const p = (n: number) => n.toString().padStart(2, '0')
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
 }
 
 // ─── 详情面板（对标 WPS 右侧「研发资料存放」属性卡 / 钉钉右侧详情）───

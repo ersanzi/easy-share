@@ -1,6 +1,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { core } from '../services/core'
 import { useConfirm } from './useConfirm'
+import { errorMessage } from '../utils/format'
 import type { AuthUser, CoreSnapshot, TransferTask, Space, SpaceType } from '../types/core'
 import { EventsOff, EventsOn, OnFileDrop, OnFileDropOff } from '../../wailsjs/runtime/runtime'
 
@@ -16,7 +17,6 @@ const emptySnapshot = (): CoreSnapshot => ({
   tasks: [],
 })
 
-const errorMessage = (value: unknown) => value instanceof Error ? value.message : String(value)
 const reportError = (operation: string, value: unknown) => {
   const runtimeError = value instanceof Error ? value : new Error(String(value))
   try {

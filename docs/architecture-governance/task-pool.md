@@ -31,10 +31,10 @@
 
 ## 第二梯队：Frontend 规范归一与解耦（UI / 状态 / 工具）
 
-- [ ] **T-03（前端通用格式化、错误提取与文件分类 SSOT）**
-  - 建立权威模块 `frontend/src/utils/format.ts`（`formatBytes`、`formatSpeed`、`formatDate`、`formatDateTime`、`formatDuration`、`extractErrorMessage`）和 `frontend/src/utils/fileMeta.ts`（文件扩展名、类型标签、图标分类、剪贴板复制辅助）。
-  - 保留 `frontend/src/utils/tasks.ts` 对 `formatBytes` 的重导出（或全量迁移所有调用方）并删除 `AdminPanel.vue`、`CloudPanel.vue`、`KnowledgeDocumentList.vue`、`KnowledgePanel.vue`、`KnowledgeReader.vue`、`MeetingPoster.vue`、`MeetingsPanel.vue`、`PluginMarket.vue`、`RecyclePanel.vue`、`SettingsPanel.vue`、`FileMemberEditor.vue`、`useEasyShare.ts`、`meetingSession.ts` 中的所有重复实现。
-  - 补充单元测试并激活 T-02 前端重复工具防回归规则。
+- [x] **T-03（前端通用格式化、错误提取与文件分类 SSOT）**
+  - 建立权威模块 `frontend/src/utils/format.ts`（`formatBytes`、`formatQuotaBytes`、`formatOptionalBytes`、`formatSpeed`、`formatIsoMinute`、`formatShortDateTime`、`formatFullDateTime`、`formatClockDuration`、`errorMessage`）和 `frontend/src/utils/fileMeta.ts`（`fileKind`、`fileTypeLabel`）。
+  - `frontend/src/utils/tasks.ts` 重导出权威 `formatBytes`，全量迁移 13 个调用方并删除全部重复实现。
+  - 新增 6 个单元测试并在 `check-arch-boundaries.mjs` 将字节/日期/文件分类重复项棘轮清零。
 
 - [ ] **T-04（前端 Wails 事件适配层 + 统一知识会话 Composable）**
   - 在 `frontend/src/services/events.ts` 收口 Wails `EventsOn` / `EventsOff` / `OnFileDrop` / 窗口控制调用，消除 8 个组件/composable 对 `wailsjs/runtime/runtime` 的散落直接依赖。

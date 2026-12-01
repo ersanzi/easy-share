@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { presenceMotion, vContentMotion } from '../directives/contentMotion'
 import { computed } from 'vue'
+import { formatIsoMinute as formatDate } from '../utils/format'
 import type { KnowledgeDocumentSummary } from '../types/core'
 
 const props = defineProps<{
@@ -18,7 +19,6 @@ const emit = defineEmits<{
 }>()
 
 const hasQuery = computed(() => props.query.trim().length > 0)
-const formatDate = (value?: string | null) => value ? value.replace('T', ' ').slice(0, 16) : ''
 
 const documentMeta = (doc: KnowledgeDocumentSummary) => {
   const parts: string[] = []

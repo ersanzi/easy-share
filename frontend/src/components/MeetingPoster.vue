@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import { formatClockDuration, formatIsoMinute } from '../utils/format'
 import type { MeetingRecord } from '../types/core'
 
 // 会议图文海报：把纪要/要点/待办渲染为可分享的单页长图（720px 宽）。
@@ -45,12 +46,9 @@ const attendees = computed(() => {
   return [...new Set(names)]
 })
 
-const dateLabel = computed(() => props.meeting.created_at.replace('T', ' ').slice(0, 16))
+const dateLabel = computed(() => formatIsoMinute(props.meeting.created_at))
 
-const durationLabel = computed(() => {
-  const total = Math.floor(props.meeting.duration_seconds || 0)
-  return `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`
-})
+const durationLabel = computed(() => formatClockDuration(props.meeting.duration_seconds || 0))
 </script>
 
 <template>

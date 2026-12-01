@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { presenceMotion, vContentMotion } from '../directives/contentMotion'
 import { computed, nextTick, onBeforeUnmount, onMounted, watch } from 'vue'
+import { formatBytes, formatIsoMinute as formatDate } from '../utils/format'
 import type { KnowledgeDocumentBlock, KnowledgeDocumentView } from '../types/core'
 
 const props = defineProps<{
@@ -27,12 +28,6 @@ const meta = computed(() => {
   return parts.join(' · ')
 })
 
-const formatBytes = (value: number) => {
-  if (value < 1024) return `${value} B`
-  if (value < 1024 * 1024) return `${(value / 1024).toFixed(1)} KB`
-  return `${(value / 1024 / 1024).toFixed(1)} MB`
-}
-const formatDate = (value: string) => value.replace('T', ' ').slice(0, 16)
 const blockAnchor = (id: string) => `knowledge-block-${id.replace(/[^a-zA-Z0-9_-]/g, '-')}`
 
 const sourceLabel = (block: KnowledgeDocumentBlock) => {

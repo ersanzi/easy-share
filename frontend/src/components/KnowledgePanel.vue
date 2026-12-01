@@ -5,6 +5,7 @@ import { EventsOn } from '../../wailsjs/runtime/runtime'
 import { core } from '../services/core'
 import { useEasyShare } from '../composables/useEasyShare'
 import { isLoopbackURL } from '../utils/net'
+import { formatIsoMinute as formatDate } from '../utils/format'
 import KnowledgeDocumentList from './KnowledgeDocumentList.vue'
 import KnowledgeReader from './KnowledgeReader.vue'
 import type {
@@ -278,11 +279,6 @@ const downloadSource = async () => {
   } finally {
     if (!disposed && request === readerRequest) readerDownloading.value = false
   }
-}
-
-const formatDate = (value?: string | null) => {
-  if (!value) return ''
-  return value.replace('T', ' ').slice(0, 16)
 }
 
 const snippet = (text: string) => (text.length > 160 ? text.slice(0, 160) + '…' : text)

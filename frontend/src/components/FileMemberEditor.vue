@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { core } from '../services/core'
 import { presenceMotion, vContentMotion } from '../directives/contentMotion'
+import { errorMessage as message } from '../utils/format'
 import type { FileMemberRole, FileMemberCandidate } from '../types/core'
 const props = defineProps<{ fileId: string; fileName: string; operatorId: string }>()
 const emit = defineEmits<{ saved: []; busyChange: [busy: boolean] }>()
@@ -32,7 +33,6 @@ const key = (row: Pick<FileMemberRole, 'memberType' | 'memberId'>) => `${row.mem
 const payload = () => rows.value.filter(r => !self(r)).map(r => ({ memberType: r.memberType, memberId: r.memberId, role: r.role }))
 const dirty = computed(() => loaded.value && JSON.stringify(payload()) !== baseline.value)
 watch(() => JSON.stringify(payload()), () => { saved.value = false; saveError.value = '' })
-const message = (e: unknown) => e instanceof Error ? e.message : String(e)
 const load = async () => {
   if (busy.value) return
   const request = ++generation

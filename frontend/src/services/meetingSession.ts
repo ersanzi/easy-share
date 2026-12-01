@@ -14,6 +14,7 @@
 //     这是「边说边能用」的关键——整场纪要要等录音结束，会中只有快检能救场。
 import { ref } from 'vue'
 import { core } from './core'
+import { errorMessage as errorText } from '../utils/format'
 import { MeetingRecorder, STREAM_CALL_TIMEOUT_MS } from './recorder'
 import type { RecordingSource } from './recorder'
 import type { MeetingLiveCheck, MeetingLiveLine, MeetingLiveView } from '../types/core'
@@ -77,8 +78,6 @@ let pointsBusy = false
 let lastPointsLines = 0
 let lastCheckAt = 0
 let lastCheckLines = 0
-
-const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
 const notify = (message: string, kind: 'info' | 'error' = 'info') => {
   notice.value = message

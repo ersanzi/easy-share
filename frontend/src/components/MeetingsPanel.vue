@@ -5,6 +5,7 @@ import { EventsOn } from '../../wailsjs/runtime/runtime'
 import { core } from '../services/core'
 import { useEasyShare } from '../composables/useEasyShare'
 import { isLoopbackURL } from '../utils/net'
+import { formatClockDuration as formatTime, formatIsoMinute as formatDate } from '../utils/format'
 import type { KnowledgeStatus, MeetingChatTurn, MeetingRecord, MeetingTodo, MeetingVoiceprint } from '../types/core'
 import { decodeAudioFileToWav } from '../services/recorder'
 import { meetingSession } from '../services/meetingSession'
@@ -1174,11 +1175,6 @@ const scrollToSection = (index: number) => {
   document.getElementById(`meeting-section-${index}`)?.scrollIntoView({ behavior: scrollBehavior(), block: 'start' })
 }
 
-const formatTime = (seconds: number) => {
-  const total = Math.floor(seconds)
-  return `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`
-}
-
 // 列表缩略图：标题首字 + 哈希配色（对标钉钉列表的文档缩略图块）
 const THUMB_COLORS = ['#5b8def', '#7c6cf2', '#34a7a1', '#e0833c', '#d9648a', '#5aa66a', '#ba6ad6']
 const thumbColor = (title: string) => {
@@ -1186,8 +1182,6 @@ const thumbColor = (title: string) => {
   for (let i = 0; i < title.length; i++) hash = (hash * 31 + title.charCodeAt(i)) >>> 0
   return THUMB_COLORS[hash % THUMB_COLORS.length]
 }
-
-const formatDate = (value: string) => value.replace('T', ' ').slice(0, 16)
 
 const durationLabel = (meeting: MeetingRecord) =>
   meeting.duration_seconds ? formatTime(meeting.duration_seconds) : '--:--'

@@ -5,6 +5,8 @@ import { EventsOn } from '../../wailsjs/runtime/runtime'
 import type { RecycleEntry } from '../types/core'
 import { RECYCLE_RETENTION_DAYS } from '../types/core'
 import { core } from '../services/core'
+import { formatBytes as formatSize, formatShortDateTime as formatDate } from '../utils/format'
+import { fileTypeLabel } from '../utils/fileMeta'
 import ConfirmDialog from './ConfirmDialog.vue'
 
 // 回收站视图（P1）：列表 / 还原 / 彻底删除。破坏性操作（彻底删除）有确认。
@@ -40,36 +42,8 @@ const fileName = (path: string) => path.replace(/\/+$/, '').split('/').pop() || 
 const isDirectory = (entry: RecycleEntry) => entry.directory === true
   || (entry.directory === undefined && (entry.originPath || entry.path).endsWith('/'))
 
-const entryType = (entry: RecycleEntry) => {
-  if (isDirectory(entry)) return '文件夹'
-  const name = fileName(entry.originPath || entry.path)
-  const dot = name.lastIndexOf('.')
-  const ext = dot > 0 ? name.slice(dot + 1).toLowerCase() : ''
-  if (/^(docx?|rtf|odt|pages)$/.test(ext)) return 'Word 文档'
-  if (/^(xlsx?|csv|ods|numbers)$/.test(ext)) return 'Excel 表格'
-  if (/^(pptx?|odp|key)$/.test(ext)) return '演示文稿'
-  if (ext === 'pdf') return 'PDF 文档'
-  if (/^(png|jpe?g|gif|webp|bmp|svg|ico|heic)$/.test(ext)) return '图片'
-  if (/^(zip|rar|7z|tar|gz|bz2|xz)$/.test(ext)) return '压缩包'
-  if (/^(mp3|wav|flac|aac|m4a|ogg)$/.test(ext)) return '音频'
-  if (/^(mp4|mov|mkv|avi|webm|wmv)$/.test(ext)) return '视频'
-  if (/^(md|txt|json|ya?ml|xml|html?|css|js|ts|jsx|tsx|go|py|java|sql|sh|log)$/.test(ext)) return '文本 / 代码'
-  return '文件'
-}
-
-const formatSize = (value: number) => value < 1024
-  ? `${value} B`
-  : value < 1048576
-    ? `${(value / 1024).toFixed(1)} KB`
-    : value < 1073741824
-      ? `${(value / 1048576).toFixed(1)} MB`
-      : `${(value / 1073741824).toFixed(1)} GB`
-
-const formatDate = (value?: string) => {
-  if (!value) return ''
-  const d = new Date(value)
-  return `${d.getMonth() + 1}/${d.getDate()} ${d.getHours().toString().padStart(2, '0')}:${d.getMinutes().toString().padStart(2, '0')}`
-}
+const entryType = (entry: RecycleEntry) =>
+  fileTypeLabel(fileName(entry.originPath || entry.path), isDirectory(entry))
 
 /**
  * 距离被彻底清除还剩几天。

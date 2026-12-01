@@ -6,6 +6,7 @@ import { QUOTA_UNSET } from '../types/core'
 import type { AuthUser, McpConnection, Space, UpdateCheckResult, UpdateProgress } from '../types/core'
 import { usePlugins } from '../composables/usePlugins'
 import { useConfirm } from '../composables/useConfirm'
+import { errorMessage as errorText, formatOptionalBytes as formatBytes, formatSpeed } from '../utils/format'
 import { EventsOn } from '../../wailsjs/runtime/runtime'
 
 const { confirm } = useConfirm()
@@ -115,7 +116,6 @@ const profileError = ref('')
 const passwordOpen = ref(false)
 const passwordForm = ref({ oldPassword: '', newPassword: '', confirmPassword: '' })
 
-const errorText = (value: unknown) => value instanceof Error ? value.message : String(value)
 const applyUser = (next: AuthUser) => {
   user.value = next
   nickName.value = next.nickName || ''
@@ -302,20 +302,6 @@ const progressPercent = computed(() => {
   if (!p || p.total <= 0) return null
   return Math.min(100, Math.round((p.received / p.total) * 100))
 })
-
-const formatBytes = (bytes?: number) => {
-  if (!bytes || bytes <= 0) return '—'
-  const units = ['B', 'KB', 'MB', 'GB']
-  let value = bytes
-  let unit = 0
-  while (value >= 1024 && unit < units.length - 1) { value /= 1024; unit++ }
-  return `${value.toFixed(value >= 100 || unit === 0 ? 0 : 1)} ${units[unit]}`
-}
-
-const formatSpeed = (bytesPerSecond?: number) => {
-  if (!bytesPerSecond || bytesPerSecond <= 0) return ''
-  return `${formatBytes(bytesPerSecond)}/s`
-}
 
 // ─── AI 工具连接（听记 MCP，只读） ───
 const mcpInfo = ref<McpConnection | null>(null)

@@ -1,4 +1,7 @@
 import type { TaskKind, TaskStatus, TransferTask } from '../types/core'
+import { formatBytes } from './format'
+
+export { formatBytes }
 
 export type TaskSection = 'active' | 'attention' | 'recent'
 
@@ -89,14 +92,6 @@ export const formatErrorDetail = (task: TransferTask) => {
   if (task.errorCode) parts.push(`业务码 ${task.errorCode}`)
   if (task.systemCode) parts.push(`系统码 ${task.systemCode}`)
   return parts.join('\n')
-}
-
-export const formatBytes = (value: number) => {
-  const bytes = Number.isFinite(value) ? Math.max(0, value) : 0
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1048576) return `${(bytes / 1024).toFixed(1)} KB`
-  if (bytes < 1073741824) return `${(bytes / 1048576).toFixed(1)} MB`
-  return `${(bytes / 1073741824).toFixed(1)} GB`
 }
 
 export const taskAmountLabel = (task: TransferTask) => {

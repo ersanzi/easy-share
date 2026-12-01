@@ -7,6 +7,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { core } from '../services/core'
 import { usePlugins } from '../composables/usePlugins'
 import { useConfirm } from '../composables/useConfirm'
+import { formatBytes } from '../utils/format'
 import type { MarketItem } from '../types/core'
 
 const pluginSys = usePlugins()
@@ -119,11 +120,6 @@ const removePlugin = async (id: string) => {
 }
 
 const isIconPath = (icon: string) => !!icon && /[/.]/.test(icon)
-const formatBytes = (n: number) => {
-  if (n < 1024) return `${n} B`
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`
-  return `${(n / 1024 / 1024).toFixed(1)} MB`
-}
 </script>
 
 <template>

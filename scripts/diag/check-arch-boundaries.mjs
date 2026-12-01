@@ -65,15 +65,10 @@ const RATCHET_ALLOWLIST = {
     'frontend/src/composables/useEasyShare.ts',
     'frontend/src/composables/usePlugins.ts',
   ],
-  // T-03 完成后清零：字节格式化统一收口到 frontend/src/utils/
-  frontendDuplicateByteFormatter: [
-    'frontend/src/components/AdminPanel.vue',
-    'frontend/src/components/CloudPanel.vue',
-    'frontend/src/components/KnowledgeReader.vue',
-    'frontend/src/components/PluginMarket.vue',
-    'frontend/src/components/RecyclePanel.vue',
-    'frontend/src/components/SettingsPanel.vue',
-  ],
+  // 已清零（T-03）：字节/日期格式化与文件类型分类统一收口到 frontend/src/utils/format.ts 与 fileMeta.ts
+  frontendDuplicateByteFormatter: [],
+  frontendDuplicateDateFormatter: [],
+  frontendDuplicateFileMeta: [],
   // T-06 完成后收紧为唯一权威实现
   goDuplicateRuoyiEnvelope: [
     'internal/account/client.go',
@@ -155,6 +150,16 @@ function scanRepo() {
     .map(relPath)
     .sort();
 
+  const frontendDuplicateDateFormatter = vueFiles
+    .filter((f) => /\b(?:const|function)\s+(?:formatDate|formatDateTime)\b/.test(fs.readFileSync(f, 'utf8')))
+    .map(relPath)
+    .sort();
+
+  const frontendDuplicateFileMeta = vueFiles
+    .filter((f) => /\b(?:const|function)\s+(?:fileKind|fileTypeLabel)\b/.test(fs.readFileSync(f, 'utf8')))
+    .map(relPath)
+    .sort();
+
   const goDuplicateRuoyiEnvelope = listFiles(goInternal, (f) => f.endsWith('.go') && !f.endsWith('_test.go'))
     .filter((f) => /\btype\s+(?:ruoyiResp|ruoyiEnvelope)\s+struct\b/.test(fs.readFileSync(f, 'utf8')))
     .map(relPath)
@@ -180,6 +185,8 @@ function scanRepo() {
     frontendComponentImportsWailsGo,
     frontendDirectWailsRuntime,
     frontendDuplicateByteFormatter,
+    frontendDuplicateDateFormatter,
+    frontendDuplicateFileMeta,
     goDuplicateRuoyiEnvelope,
     ps1MissingUtf8Bom,
   };
