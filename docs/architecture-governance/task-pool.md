@@ -40,8 +40,12 @@
   - 新增 `frontend/src/services/runtime.ts` 收口 Wails `EventsOn` / `EventsOff` / `OnFileDrop` / 窗口控制与全部 14 种类型化事件名，消除 8 个组件/composable 对 `wailsjs/runtime/runtime` 的散落直接依赖。
   - 新增 `frontend/src/composables/useKnowledgeSession.ts` 作为知识服务登录态与宿主事件订阅的唯一真相源，迁移 `KnowledgePanel.vue` 与 `MeetingsPanel.vue` 删除双份状态机，新增单元测试并在 `check-arch-boundaries.mjs` 将 `frontendDirectWailsRuntime` 清零。
 
-- [ ] **T-05（前端超大组件高内聚拆解）**
-  - 按清晰子域拆解 `MeetingsPanel.vue`（1,960 行）、`AdminPanel.vue`（1,414 行）、`CloudPanel.vue`（1,389 行）中的纯逻辑/子视图模块（仅拆出真正高内聚的子模块，避免浅封装）。
+- [x] **T-05（前端超大组件高内聚拆解）**
+  - 从最大组件 `MeetingsPanel.vue`（1,942 行 → 1,580 行，减少 362 行）抽离 3 个高内聚深模块（不制造浅层壳组件）：
+    - `frontend/src/utils/meetingModel.ts`：纯领域逻辑（逐字稿分块、发言人统计与色相轮转、区块状态、播放进度定位、会议搜索过滤、Markdown 备忘录拼装，0 Vue/DOM 依赖）
+    - `frontend/src/composables/useMeetingExport.ts`：Markdown/Word 导出与图文海报 PNG/PDF/剪贴板导出（统一 `downloadBlob`）
+    - `frontend/src/composables/useMeetingTodosAndLexicon.ts`：个性化热词、声纹库与待办事项管理
+  - 新增 `frontend/src/__tests__/meetingModel.test.ts`（4 用例），Vitest 21 文件 162/162 通过、`vue-tsc && vite build` 0 错。
 
 ---
 

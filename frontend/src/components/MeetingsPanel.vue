@@ -4,8 +4,22 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { core } from '../services/core'
 import { useEasyShare } from '../composables/useEasyShare'
 import { useKnowledgeSession } from '../composables/useKnowledgeSession'
+import { useMeetingExport } from '../composables/useMeetingExport'
+import { useMeetingTodosAndLexicon } from '../composables/useMeetingTodosAndLexicon'
 import { formatClockDuration as formatTime, formatIsoMinute as formatDate } from '../utils/format'
-import type { MeetingChatTurn, MeetingRecord, MeetingTodo, MeetingVoiceprint } from '../types/core'
+import {
+  buildBlockChips,
+  buildSpeakerRows,
+  buildTranscriptBlocks,
+  filterMeetingsByQuery,
+  findActiveBlockIndex,
+  findActiveTimeIndex,
+  POSTER_THEMES,
+  speakerDisplayName,
+  speakerHueFor,
+  stateLabel,
+} from '../utils/meetingModel'
+import type { MeetingChatTurn, MeetingRecord } from '../types/core'
 import { decodeAudioFileToWav } from '../services/recorder'
 import { meetingSession } from '../services/meetingSession'
 import MeetingPoster from './MeetingPoster.vue'
@@ -339,72 +353,17 @@ const closeDetail = () => {
   detailTab.value = 'summary'
 }
 
-// 发言人颜色的唯一来源（色相轮转：同一场里不同人不撞色，改完名颜色也不跳）
-const SPEAKER_HUES = [214, 268, 158, 32, 340, 196, 96, 300] as const
-const speakerHue = (speaker: string) => {
-  const index = speakerRows.value.findIndex(row => row.speaker === speaker)
-  return SPEAKER_HUES[(index < 0 ? Number(speaker) || 0 : index) % SPEAKER_HUES.length]
-}
+const speakerHue = (speaker: string) => speakerHueFor(speakerRows.value, speaker)
 
-// 逐字稿按「连续同一个人、且间隔不大」并成一块：
-// 钉钉的转写读起来舒服，是因为它把同一个人连着的碎句收在一条里；
-// 一句一行时，一段两分钟的发言会被切成十几条小行，眼睛要不停地跳。
-const transcriptBlocks = computed(() => {
-  const segments = selected.value?.segments ?? []
-  const blocks: { speaker: string; start: number; end: number; index: number; texts: { text: string; index: number }[] }[] = []
-  segments.forEach((segment, index) => {
-    const previous = blocks[blocks.length - 1]
-    const sameSpeaker = previous && previous.speaker === String(segment.speaker)
-    if (sameSpeaker && segment.start - previous.end <= 6) {
-      previous.texts.push({ text: segment.text, index })
-      previous.end = segment.end
-      return
-    }
-    blocks.push({
-      speaker: String(segment.speaker),
-      start: segment.start,
-      end: segment.end,
-      index,
-      texts: [{ text: segment.text, index }],
-    })
-  })
-  return blocks
-})
+const transcriptBlocks = computed(() => buildTranscriptBlocks(selected.value?.segments))
 
-// 当前这句落在第几块（播放跟随滚动用）
-const activeBlockIndex = computed(() => {
-  const blocks = transcriptBlocks.value
-  let index = -1
-  blocks.forEach((block, blockIndex) => {
-    if (block.texts.some(item => item.index <= activeSegmentIndex.value)) index = blockIndex
-  })
-  return activeSegmentIndex.value < 0 ? -1 : index
-})
+const activeBlockIndex = computed(() => findActiveBlockIndex(transcriptBlocks.value, activeSegmentIndex.value))
 
 // ─── 发言人（改名 / 标注真名） ───
-//
-// 钉钉听记的做法是把「说话人」当一等对象：详情页列出本场所有发言人，
-// 点开就能标注真名，之后的转写行与导出都跟着变。这里同样先给一份
-// 发言人清单，而不是让用户去转写正文里找那个小小的名字芯片。
 
-const nameOf = (speaker: string) => selected.value?.speaker_names?.[speaker] || `说话人 ${Number(speaker) + 1}`
+const nameOf = (speaker: string) => speakerDisplayName(selected.value, speaker)
 
-const speakerRows = computed(() => {
-  const meeting = selected.value
-  if (!meeting) return [] as { speaker: string; name: string; count: number; seconds: number }[]
-  const rows = new Map<string, { speaker: string; name: string; count: number; seconds: number }>()
-  const ensure = (speaker: string) => {
-    if (!rows.has(speaker)) rows.set(speaker, { speaker, name: nameOf(speaker), count: 0, seconds: 0 })
-    return rows.get(speaker)!
-  }
-  for (const segment of meeting.segments) {
-    const row = ensure(String(segment.speaker))
-    row.count += 1
-    row.seconds += Math.max(0, Number(segment.end) - Number(segment.start))
-  }
-  for (const speaker of Object.keys(meeting.speaker_names || {})) ensure(speaker)
-  return [...rows.values()].sort((left, right) => Number(left.speaker) - Number(right.speaker))
-})
+const speakerRows = computed(() => buildSpeakerRows(selected.value))
 
 const beginRename = (speaker: string) => {
   renamingSpeaker.value = speaker
@@ -647,29 +606,7 @@ const remove = async () => {
 
 // ─── 区块状态与关键词（对标钉钉分任务状态：某块失败只补跑那块）───
 
-const BLOCK_LABELS: Record<string, string> = { transcript: '转写', keywords: '关键词', summary: '总结', mindmap: '导图' }
-const BLOCK_STATE_LABELS: Record<string, string> = {
-  pending: '待生成',
-  processing: '生成中',
-  ready: '已生成',
-  failed: '失败',
-  skipped: '未生成',
-}
-
-const blockChips = computed(() => {
-  const blocks = selected.value?.blocks || {}
-  const errors = selected.value?.block_errors || {}
-  return Object.entries(BLOCK_LABELS).map(([key, label]) => ({
-    key,
-    label,
-    state: blocks[key as keyof typeof blocks] || 'pending',
-    error: errors[key as keyof typeof errors] || '',
-  }))
-})
-
-const stateLabel = (state: string) => BLOCK_STATE_LABELS[state] || state
-
-const pendingTodosCount = computed(() => (selected.value?.todos || []).filter(todo => !todo.done).length)
+const blockChips = computed(() => buildBlockChips(selected.value))
 
 const keywordsBusy = ref(false)
 
@@ -686,77 +623,32 @@ const regenKeywords = async () => {
   }
 }
 
-// ─── 个性化热词（对标钉钉：转写时优先识别专名，提高准确率）───
+// ─── 热词、声纹库与待办事项（领域 composable）───
 
-const hotwords = ref<string[]>([])
-const hotwordsMax = ref(100)
-const newHotword = ref('')
-const hotwordsBusy = ref(false)
-const hotwordsOpen = ref(false)
-
-const loadHotwords = async () => {
-  try {
-    const result = await core.meetingHotwordsGet()
-    hotwords.value = result.words || []
-    hotwordsMax.value = result.max || 100
-  } catch {
-    // 词表读不到不影响录音：转写按无热词走
-  }
-}
-
-const addHotword = async () => {
-  const word = newHotword.value.trim()
-  if (!word || hotwordsBusy.value) return
-  hotwordsBusy.value = true
-  try {
-    const result = await core.meetingHotwordsAdd([word])
-    hotwords.value = result.words || []
-    hotwordsMax.value = result.max || hotwordsMax.value
-    newHotword.value = ''
-  } catch (e) {
-    showNotice(e instanceof Error ? e.message : String(e), 'error')
-  } finally {
-    hotwordsBusy.value = false
-  }
-}
-
-const removeHotword = async (word: string) => {
-  if (hotwordsBusy.value) return
-  hotwordsBusy.value = true
-  try {
-    const result = await core.meetingHotwordRemove(word)
-    hotwords.value = result.words || []
-  } catch (e) {
-    showNotice(e instanceof Error ? e.message : String(e), 'error')
-  } finally {
-    hotwordsBusy.value = false
-  }
-}
-
-// ─── 声纹（轻口径：改过的名字会沉淀成声纹，下次自动认；必须可删）───
-
-const voiceprints = ref<MeetingVoiceprint[]>([])
-
-const loadVoiceprints = async () => {
-  try {
-    voiceprints.value = (await core.meetingVoiceprints()) || []
-  } catch {
-    // 读不到不影响改名，只是下次不会自动认领
-  }
-}
-
-const removeVoiceprint = async (name: string) => {
-  if (hotwordsBusy.value) return
-  hotwordsBusy.value = true
-  try {
-    voiceprints.value = (await core.meetingVoiceprintRemove(name)) || []
-    showNotice(`已删除「${name}」的声纹，之后的会议不再自动认领`)
-  } catch (e) {
-    showNotice(e instanceof Error ? e.message : String(e), 'error')
-  } finally {
-    hotwordsBusy.value = false
-  }
-}
+const {
+  hotwords,
+  hotwordsMax,
+  newHotword,
+  hotwordsBusy,
+  hotwordsOpen,
+  loadHotwords,
+  addHotword,
+  removeHotword,
+  voiceprints,
+  loadVoiceprints,
+  removeVoiceprint,
+  newTodoTask,
+  newTodoOwner,
+  todoBusy,
+  editingTodoId,
+  editingTask,
+  pendingTodosCount,
+  addTodo,
+  toggleTodo,
+  startEditTodo,
+  saveEditTodo,
+  removeTodo,
+} = useMeetingTodosAndLexicon({ selected, applyDetailUpdate, showNotice })
 
 // ─── 重新转写（加了热词后让老记录重跑全管线）───
 
@@ -776,81 +668,6 @@ const retranscribe = async () => {
     showNotice(e instanceof Error ? e.message : String(e), 'error')
   } finally {
     retranscribeBusy.value = false
-  }
-}
-
-// ─── 待办（一等实体：勾选完成、编辑、删除、手工新增）───
-
-const newTodoTask = ref('')
-const newTodoOwner = ref('')
-const todoBusy = ref(false)
-const editingTodoId = ref('')
-const editingTask = ref('')
-
-const addTodo = async () => {
-  if (!selected.value || todoBusy.value) return
-  const task = newTodoTask.value.trim()
-  if (!task) {
-    showNotice('请先填写待办内容', 'error')
-    return
-  }
-  todoBusy.value = true
-  try {
-    if (!await applyDetailUpdate(core.meetingTodoAdd(selected.value.id, task, newTodoOwner.value.trim()))) return
-    newTodoTask.value = ''
-    newTodoOwner.value = ''
-  } catch (e) {
-    showNotice(e instanceof Error ? e.message : String(e), 'error')
-  } finally {
-    todoBusy.value = false
-  }
-}
-
-const patchTodo = async (todo: MeetingTodo, patch: Partial<MeetingTodo>) => {
-  if (!selected.value || todoBusy.value) return
-  todoBusy.value = true
-  try {
-    if (!await applyDetailUpdate(core.meetingTodoUpdate(
-      selected.value.id,
-      todo.id,
-      patch.task ?? todo.task,
-      patch.owner_hint ?? todo.owner_hint,
-      patch.due_hint ?? todo.due_hint,
-      patch.done ?? todo.done,
-    ))) return
-  } catch (e) {
-    showNotice(e instanceof Error ? e.message : String(e), 'error')
-  } finally {
-    editingTodoId.value = ''
-    todoBusy.value = false
-  }
-}
-
-const toggleTodo = (todo: MeetingTodo) => patchTodo(todo, { done: !todo.done })
-
-const startEditTodo = (todo: MeetingTodo) => {
-  editingTodoId.value = todo.id
-  editingTask.value = todo.task
-}
-
-const saveEditTodo = (todo: MeetingTodo) => {
-  const task = editingTask.value.trim()
-  if (!task) {
-    showNotice('待办内容不能为空', 'error')
-    return
-  }
-  patchTodo(todo, { task })
-}
-
-const removeTodo = async (todo: MeetingTodo) => {
-  if (!selected.value || todoBusy.value) return
-  todoBusy.value = true
-  try {
-    if (!await applyDetailUpdate(core.meetingTodoRemove(selected.value.id, todo.id))) return
-  } catch (e) {
-    showNotice(e instanceof Error ? e.message : String(e), 'error')
-  } finally {
-    todoBusy.value = false
   }
 }
 
@@ -900,186 +717,22 @@ const regenMindmap = async () => {
   }
 }
 
-// ─── 备忘录导出（markdown 前端拼装；docx 走 /kapi 文件通道）───
+// ─── 备忘录导出与图文海报（独立 composable）───
 
-const exportBusy = ref('')
-
-const buildMarkdown = (meeting: MeetingRecord) => {
-  const names = meeting.speaker_names || {}
-  const nameOfLocal = (speaker: string) => names[speaker] || `说话人 ${Number(speaker) + 1}`
-  const lines: string[] = [`# ${meeting.title}`, '']
-  lines.push(`- 会议时间：${meeting.created_at.replace('T', ' ')}`)
-  if (meeting.duration_seconds) lines.push(`- 时长：${formatTime(meeting.duration_seconds)}`)
-  if (meeting.speaker_count) lines.push(`- 发言人：${meeting.speaker_count} 位`)
-  lines.push('')
-  const summary = meeting.summary
-  if (summary?.minutes) lines.push('## 纪要', summary.minutes, '')
-  if (summary?.key_points?.length) lines.push('## 要点', ...summary.key_points.map(p => `- ${p}`), '')
-  if (meeting.keywords?.length) lines.push('## 关键词', meeting.keywords.join('、'), '')
-  if (meeting.todos?.length) {
-    lines.push('## 待办', ...meeting.todos.map(t => {
-      const suffix = t.owner_hint || t.due_hint ? `（${[t.owner_hint, t.due_hint].filter(Boolean).join('，')}）` : ''
-      return `- [${t.done ? 'x' : ' '}] ${t.task}${suffix}`
-    }), '')
-  }
-  lines.push('## 转写全文')
-  for (const seg of meeting.segments) {
-    const total = Math.floor(seg.start)
-    lines.push(`**${nameOfLocal(seg.speaker)}** [${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}] ${seg.text}`)
-  }
-  return lines.join('\n')
-}
-
-const exportFile = async (format: 'markdown' | 'docx') => {
-  if (!selected.value || exportBusy.value) return
-  exportBusy.value = format
-  try {
-    if (format === 'markdown') {
-      const blob = new Blob([buildMarkdown(selected.value)], { type: 'text/markdown;charset=utf-8' })
-      const url = URL.createObjectURL(blob)
-      const anchor = document.createElement('a')
-      anchor.href = url
-      anchor.download = `${selected.value.title} 备忘录.md`
-      anchor.click()
-      URL.revokeObjectURL(url)
-    } else {
-      // Word：钉钉版式纪要（封面可视化报告 + 文档体 + AI洞察 + 待办 + 章节 + 汇报卡），
-      // 末尾附转写全文附页，方便同事对照原话
-      const response = await fetch(`/kapi/meetings/${encodeURIComponent(selected.value.id)}/export/docx?with_transcript=1`)
-      if (!response.ok) throw new Error((await response.text()) || `导出失败（${response.status}）`)
-      const blob = await response.blob()
-      let filename = `${selected.value.title} 纪要.docx`
-      const star = /filename\*=UTF-8''([^;]+)/i.exec(response.headers.get('Content-Disposition') || '')
-      if (star) filename = decodeURIComponent(star[1])
-      const url = URL.createObjectURL(blob)
-      const anchor = document.createElement('a')
-      anchor.href = url
-      anchor.download = filename
-      anchor.click()
-      URL.revokeObjectURL(url)
-    }
-    showNotice('已导出')
-  } catch (e) {
-    showNotice(e instanceof Error ? e.message : String(e), 'error')
-  } finally {
-    exportBusy.value = ''
-  }
-}
-
-// ─── 图文海报（内置主题；前端 html2canvas 截图导出 PNG，后端零改动）───
-
-const POSTER_THEMES = [
-  // 汇报卡排第一：对标钉钉「可视化报告」导出件的那种带色块分区的纪要页（A4 版式）
-  { id: 'report', name: '汇报卡' },
-  { id: 'classic', name: '经典' },
-  { id: 'carbon', name: '碳素' },
-  { id: 'aurora', name: '极光' },
-  { id: 'blueprint', name: '蓝图' },
-  { id: 'note', name: '暖纸' },
-] as const
-
-const posterOpen = ref(false)
-const posterTheme = ref<string>('report')
-const posterBusy = ref(false)
-const posterCaptureHost = ref<HTMLElement | null>(null)
-
-const openPoster = () => {
-  // 有结构化汇报卡结构时默认选汇报卡，否则回落经典长图
-  posterTheme.value = selected.value?.summary?.visual?.sections?.length ? 'report' : 'classic'
-  posterOpen.value = true
-}
-
-const closePoster = () => {
-  if (!posterBusy.value) posterOpen.value = false
-}
-
-// 海报弹窗可访问性：ESC 关闭 + 打开时聚焦弹窗内首个按钮
-const posterModalRef = ref<HTMLElement | null>(null)
-const onPosterKeydown = (event: KeyboardEvent) => {
-  if (event.key === 'Escape') closePoster()
-}
-watch(posterOpen, async (open) => {
-  if (open) {
-    window.addEventListener('keydown', onPosterKeydown)
-    await nextTick()
-    posterModalRef.value?.querySelector<HTMLElement>('button:not(:disabled)')?.focus()
-  } else {
-    window.removeEventListener('keydown', onPosterKeydown)
-  }
-})
-onBeforeUnmount(() => window.removeEventListener('keydown', onPosterKeydown))
-
-// 截图统一走离屏全尺寸实例（弹窗里的预览实例经 zoom 缩放，不能直接当截图根）
-const capturePosterCanvas = async (): Promise<HTMLCanvasElement> => {
-  const { default: html2canvas } = await import('html2canvas')
-  const target = posterCaptureHost.value?.querySelector('.meeting-poster, .visual-report') as HTMLElement | null
-  if (!target) throw new Error('海报未渲染')
-  return html2canvas(target, { scale: 2, backgroundColor: null, logging: false })
-}
-
-const capturePosterBlob = async (): Promise<Blob> => {
-  const canvas = await capturePosterCanvas()
-  const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/png'))
-  if (!blob) throw new Error('图片编码失败')
-  return blob
-}
-
-const posterFileName = (ext: string) =>
-  `${selected.value?.title ?? '会议'} ${posterTheme.value === 'report' ? '汇报卡' : '图文纪要'}.${ext}`
-
-const downloadBlob = (blob: Blob, filename: string) => {
-  const url = URL.createObjectURL(blob)
-  const anchor = document.createElement('a')
-  anchor.href = url
-  anchor.download = filename
-  anchor.click()
-  URL.revokeObjectURL(url)
-}
-
-const savePoster = async () => {
-  if (!selected.value || posterBusy.value) return
-  posterBusy.value = true
-  try {
-    downloadBlob(await capturePosterBlob(), posterFileName('png'))
-    showNotice('海报图片已保存')
-  } catch (e) {
-    showNotice(e instanceof Error ? e.message : String(e), 'error')
-  } finally {
-    posterBusy.value = false
-  }
-}
-
-// 导出 PDF：离屏 A4 实例（794px 宽 @96dpi = A4 宽度）截图后嵌进单页 PDF。
-// 刻意不用 window.print()——WebView2 的打印对话框会打断桌面应用；汇报卡本就是一页 A4，
-// PNG 嵌页与 Word→PDF 的观感一致，且走 services/pdf.ts 手写 PDF，零额外依赖。
-const exportPosterPdf = async () => {
-  if (!selected.value || posterBusy.value) return
-  posterBusy.value = true
-  try {
-    const { canvasToFlateData, buildA4Pdf } = await import('../services/pdf')
-    const canvas = await capturePosterCanvas()
-    downloadBlob(buildA4Pdf(canvasToFlateData(canvas)), posterFileName('pdf'))
-    showNotice('PDF 已导出')
-  } catch (e) {
-    showNotice(e instanceof Error ? e.message : String(e), 'error')
-  } finally {
-    posterBusy.value = false
-  }
-}
-
-const copyPoster = async () => {
-  if (!selected.value || posterBusy.value) return
-  posterBusy.value = true
-  try {
-    const blob = await capturePosterBlob()
-    await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })])
-    showNotice('海报图片已复制，可直接粘贴发送')
-  } catch {
-    showNotice('复制图片失败（剪贴板不可用），请改用「保存图片」', 'error')
-  } finally {
-    posterBusy.value = false
-  }
-}
+const {
+  exportBusy,
+  exportFile,
+  posterOpen,
+  posterTheme,
+  posterBusy,
+  posterCaptureHost,
+  posterModalRef,
+  openPoster,
+  closePoster,
+  savePoster,
+  exportPosterPdf,
+  copyPoster,
+} = useMeetingExport({ selected, formatTime, showNotice })
 
 // ─── 播放联动（智能切片章节 + 转写点击定位；对标钉钉结构化章节纪要） ───
 
@@ -1089,25 +742,9 @@ const playing = ref(false)
 const meetingQuery = ref('')
 
 const chapters = computed(() => selected.value?.summary?.chapters ?? [])
-const activeChapterIndex = computed(() => {
-  let index = -1
-  chapters.value.forEach((chapter, i) => { if (playhead.value >= chapter.start) index = i })
-  return index
-})
-const activeSegmentIndex = computed(() => {
-  const segments = selected.value?.segments ?? []
-  let index = -1
-  segments.forEach((segment, i) => { if (playhead.value >= segment.start) index = i })
-  return index
-})
-
-const filteredMeetings = computed(() => {
-  const query = meetingQuery.value.trim().toLowerCase()
-  if (!query) return meetings.value
-  return meetings.value.filter(meeting =>
-    meeting.title.toLowerCase().includes(query) || (previewOf(meeting) || '').toLowerCase().includes(query)
-  )
-})
+const activeChapterIndex = computed(() => findActiveTimeIndex(chapters.value, playhead.value))
+const activeSegmentIndex = computed(() => findActiveTimeIndex(selected.value?.segments ?? [], playhead.value))
+const filteredMeetings = computed(() => filterMeetingsByQuery(meetings.value, meetingQuery.value, previewOf))
 
 const onTimeUpdate = () => {
   if (audioPlayer.value) playhead.value = audioPlayer.value.currentTime
