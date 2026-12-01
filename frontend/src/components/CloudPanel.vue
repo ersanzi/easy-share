@@ -10,7 +10,7 @@ import type { DriveSortDir, DriveSortKey } from '../utils/driveFolder'
 import { formatBytes as formatSize, formatFullDateTime as formatDateTime, formatShortDateTime as formatDate } from '../utils/format'
 import { fileKind, fileTypeLabel } from '../utils/fileMeta'
 import { core } from '../services/core'
-import { EventsOn } from '../../wailsjs/runtime/runtime'
+import { onHostEvent } from '../services/runtime'
 
 
 const props = defineProps<{ enabled: boolean; user?: AuthUser; spaces?: Space[]; selectedSpace?: SpaceType }>()
@@ -804,7 +804,7 @@ const enterFolder = (path: string) => {
 
 let stopCloudChanged: (() => void) | undefined
 onMounted(() => {
-  stopCloudChanged = EventsOn('cloud:changed', () => { void loadFiles(); void loadSpaceUsage() })
+  stopCloudChanged = onHostEvent('cloud:changed', () => { void loadFiles(); void loadSpaceUsage() })
   loadFiles()
   loadCfapiPath()
   loadSpaceUsage()

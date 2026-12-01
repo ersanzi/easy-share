@@ -54,17 +54,8 @@ const RATCHET_ALLOWLIST = {
   ],
   // 已清零：前端组件禁止直接 import wailsjs/go/*，必须经由 services/core.ts
   frontendComponentImportsWailsGo: [],
-  // T-04 完成后清零：前端组件/composable 统一走 services/events.ts，不直连 wailsjs/runtime
-  frontendDirectWailsRuntime: [
-    'frontend/src/App.vue',
-    'frontend/src/components/CloudPanel.vue',
-    'frontend/src/components/KnowledgePanel.vue',
-    'frontend/src/components/MeetingsPanel.vue',
-    'frontend/src/components/RecyclePanel.vue',
-    'frontend/src/components/SettingsPanel.vue',
-    'frontend/src/composables/useEasyShare.ts',
-    'frontend/src/composables/usePlugins.ts',
-  ],
+  // 已清零（T-04）：前端组件/composable 统一走 services/runtime.ts，不直连 wailsjs/runtime
+  frontendDirectWailsRuntime: [],
   // 已清零（T-03）：字节/日期格式化与文件类型分类统一收口到 frontend/src/utils/format.ts 与 fileMeta.ts
   frontendDuplicateByteFormatter: [],
   frontendDuplicateDateFormatter: [],

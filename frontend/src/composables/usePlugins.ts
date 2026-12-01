@@ -6,7 +6,7 @@
 //   外部页面注入的消息一律丢弃；
 // - 能力鉴权在 Go 侧（按 manifest permissions），前端不做权限判断只做转发。
 import { ref } from 'vue'
-import { EventsOn } from '../../wailsjs/runtime/runtime'
+import { onHostEvent } from '../services/runtime'
 import { core } from '../services/core'
 import type { PluginInfo, PluginUpdateNotice } from '../types/core'
 
@@ -96,7 +96,7 @@ function installBridge(): void {
 
   // 宿主事件 → 转发给声明了对应权限的插件 iframe。
   // clipboard:changed（Go 侧 EventsEmit）→ 需 clipboard.events 权限。
-  EventsOn('clipboard:changed', (entry: unknown) => {
+  onHostEvent('clipboard:changed', (entry: unknown) => {
     registeredFrames.forEach((info, win) => {
       if (info.permissions?.includes('clipboard.events')) {
         postToFrame(win, { __eshare: 1, event: 'clipboard:changed', payload: entry })
@@ -105,7 +105,7 @@ function installBridge(): void {
   })
 
   // 启动检查发现插件更新 → 亮「插件中心」红点（进入插件中心即清除）
-  EventsOn('plugin:updates-available', (notices: PluginUpdateNotice[]) => {
+  onHostEvent('plugin:updates-available', (notices: PluginUpdateNotice[]) => {
     updateNotices.value = notices ?? []
   })
 }

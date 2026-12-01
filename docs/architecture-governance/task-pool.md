@@ -36,10 +36,9 @@
   - `frontend/src/utils/tasks.ts` 重导出权威 `formatBytes`，全量迁移 13 个调用方并删除全部重复实现。
   - 新增 6 个单元测试并在 `check-arch-boundaries.mjs` 将字节/日期/文件分类重复项棘轮清零。
 
-- [ ] **T-04（前端 Wails 事件适配层 + 统一知识会话 Composable）**
-  - 在 `frontend/src/services/events.ts` 收口 Wails `EventsOn` / `EventsOff` / `OnFileDrop` / 窗口控制调用，消除 8 个组件/composable 对 `wailsjs/runtime/runtime` 的散落直接依赖。
-  - 抽取 `frontend/src/composables/useKnowledgeSession.ts` 作为知识服务登录态的唯一真相源（状态、竞态保护、`knowledge:target-changed` / `knowledge:session-changed` 订阅、SSO/回环标记），迁移 `KnowledgePanel.vue` 与 `MeetingsPanel.vue` 删除双份状态机。
-  - 激活 T-02 前端 `wailsjs/runtime` 边界守卫。
+- [x] **T-04（前端 Wails 事件适配层 + 统一知识会话 Composable）**
+  - 新增 `frontend/src/services/runtime.ts` 收口 Wails `EventsOn` / `EventsOff` / `OnFileDrop` / 窗口控制与全部 14 种类型化事件名，消除 8 个组件/composable 对 `wailsjs/runtime/runtime` 的散落直接依赖。
+  - 新增 `frontend/src/composables/useKnowledgeSession.ts` 作为知识服务登录态与宿主事件订阅的唯一真相源，迁移 `KnowledgePanel.vue` 与 `MeetingsPanel.vue` 删除双份状态机，新增单元测试并在 `check-arch-boundaries.mjs` 将 `frontendDirectWailsRuntime` 清零。
 
 - [ ] **T-05（前端超大组件高内聚拆解）**
   - 按清晰子域拆解 `MeetingsPanel.vue`（1,960 行）、`AdminPanel.vue`（1,414 行）、`CloudPanel.vue`（1,389 行）中的纯逻辑/子视图模块（仅拆出真正高内聚的子模块，避免浅封装）。

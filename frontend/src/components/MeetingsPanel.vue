@@ -1,12 +1,11 @@
 <script setup lang="ts">
 import { presenceMotion, vContentMotion } from '../directives/contentMotion'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { EventsOn } from '../../wailsjs/runtime/runtime'
 import { core } from '../services/core'
 import { useEasyShare } from '../composables/useEasyShare'
-import { isLoopbackURL } from '../utils/net'
+import { useKnowledgeSession } from '../composables/useKnowledgeSession'
 import { formatClockDuration as formatTime, formatIsoMinute as formatDate } from '../utils/format'
-import type { KnowledgeStatus, MeetingChatTurn, MeetingRecord, MeetingTodo, MeetingVoiceprint } from '../types/core'
+import type { MeetingChatTurn, MeetingRecord, MeetingTodo, MeetingVoiceprint } from '../types/core'
 import { decodeAudioFileToWav } from '../services/recorder'
 import { meetingSession } from '../services/meetingSession'
 import MeetingPoster from './MeetingPoster.vue'
@@ -19,7 +18,6 @@ const emit = defineEmits<{ (e: 'goto-knowledge'): void }>()
 
 const app = useEasyShare()
 let disposed = false
-let statusRequest = 0
 let listRequest = 0
 let detailRequest = 0
 let detailContext = 0
@@ -27,12 +25,8 @@ let qaRequest = 0
 let audioRequest = 0
 let audioPendingFor = ''
 let pollBusy = false
-const stopEvents: Array<() => void> = []
 const scrollBehavior = (): ScrollBehavior => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'
 const isMac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent)
-
-const status = ref<KnowledgeStatus>({ configured: false, loggedIn: false, serverUrl: '', username: '', role: '', mode: '' })
-const statusLoading = ref(true)
 
 const meetings = ref<MeetingRecord[]>([])
 const selected = ref<MeetingRecord | null>(null)
@@ -83,24 +77,6 @@ const dismissNotice = meetingSession.dismissNotice
 const notice = meetingSession.notice
 const noticeKind = meetingSession.noticeKind
 
-const refreshStatus = async () => {
-  if (disposed) return
-  const request = ++statusRequest
-  try {
-    const result = await core.knowledgeStatus()
-    if (disposed || request !== statusRequest) return
-    status.value = result
-    if (!result.loggedIn) { closeDetail(); meetings.value = []; ++listRequest; stopPolling() }
-  } catch (e) {
-    if (!disposed && request === statusRequest) showNotice(e instanceof Error ? e.message : String(e), 'error')
-  } finally {
-    if (!disposed && request === statusRequest) statusLoading.value = false
-  }
-}
-
-// 本机回环地址在员工机器上必是残留配置：听记数据在服务端，连本机等于连不上
-const serverIsLoopback = computed(() => isLoopbackURL(status.value.serverUrl))
-
 const onTargetChanged = () => {
   closeDetail()
   ++listRequest
@@ -108,6 +84,29 @@ const onTargetChanged = () => {
   meetingSession.notify('知识服务地址已由管理员更新，请重新登录', 'error')
   void refreshStatus()
 }
+
+// 宿主用客户端账号自动登录知识服务（或随账号登出清掉会话）后广播此事件
+const onKnowledgeSessionChanged = async () => {
+  closeDetail()
+  ++listRequest
+  await refreshStatus()
+  if (status.value.loggedIn) await refreshList()
+}
+
+const {
+  status,
+  statusLoading,
+  serverIsLoopback,
+  refreshStatus,
+  subscribe: subscribeKnowledgeSession,
+} = useKnowledgeSession({
+  onStatus: (result) => {
+    if (!result.loggedIn) { closeDetail(); meetings.value = []; ++listRequest; stopPolling() }
+  },
+  onError: (msg) => showNotice(msg, 'error'),
+  onTargetChanged,
+  onSessionChanged: onKnowledgeSessionChanged,
+})
 
 // 连接失败时给能执行的下一步，而不是只抛一条 "无法连接知识服务器"
 const serverError = ref('')
@@ -154,14 +153,6 @@ const retryConnect = async () => {
   } finally {
     retrying.value = false
   }
-}
-
-// 宿主用客户端账号自动登录知识服务（或随账号登出清掉会话）后广播此事件
-const onKnowledgeSessionChanged = async () => {
-  closeDetail()
-  ++listRequest
-  await refreshStatus()
-  if (status.value.loggedIn) await refreshList()
 }
 
 const guardedStart = async () => {
@@ -1214,8 +1205,7 @@ const onDetailKeydown = (event: KeyboardEvent) => {
 
 onMounted(async () => {
   window.addEventListener('keydown', onDetailKeydown)
-  stopEvents.push(EventsOn('knowledge:target-changed', onTargetChanged))
-  stopEvents.push(EventsOn('knowledge:session-changed', onKnowledgeSessionChanged))
+  subscribeKnowledgeSession()
   await refreshStatus()
   if (status.value.loggedIn) {
     await refreshList()
@@ -1235,8 +1225,6 @@ onBeforeUnmount(() => {
   ++detailContext
   ++qaRequest
   ++listRequest
-  ++statusRequest
-  stopEvents.forEach(stop => stop())
   // 只收页面自己的轮询、音频 URL 与本地计时器；录音在 meetingSession 单例里，切页不中断
   stopPolling()
   releaseAudio()

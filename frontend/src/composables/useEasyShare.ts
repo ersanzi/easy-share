@@ -3,7 +3,7 @@ import { core } from '../services/core'
 import { useConfirm } from './useConfirm'
 import { errorMessage } from '../utils/format'
 import type { AuthUser, CoreSnapshot, TransferTask, Space, SpaceType } from '../types/core'
-import { EventsOff, EventsOn, OnFileDrop, OnFileDropOff } from '../../wailsjs/runtime/runtime'
+import { offHostEvent, onHostEvent, registerFileDrop, unregisterFileDrop } from '../services/runtime'
 
 const emptySnapshot = (): CoreSnapshot => ({
   status: {
@@ -367,14 +367,14 @@ export function useEasyShare() {
     disposed = false
     document.addEventListener('visibilitychange', handleVisibility)
     // useDropTarget=false: the whole window accepts drops, no CSS marker needed.
-    OnFileDrop(handleFilesDropped, false)
+    registerFileDrop(handleFilesDropped, false)
     // 订阅 Go 端转发的 Core 实时事件
-    EventsOn('core-event', handleCoreEvent)
+    onHostEvent('core-event', handleCoreEvent)
     // 订阅升级可用通知（update:available）
-    EventsOn('update:available', handleUpdateAvailable)
-    EventsOn('auth:expired', handleAuthExpired)
-    EventsOn('auth:user-updated', handleUserUpdated)
-    EventsOn('auth:restored', handleAuthRestored)
+    onHostEvent('update:available', handleUpdateAvailable)
+    onHostEvent('auth:expired', handleAuthExpired)
+    onHostEvent('auth:user-updated', handleUserUpdated)
+    onHostEvent('auth:restored', handleAuthRestored)
 
     void core.logDirectory()
       .then(path => { if (!disposed && path) logDirectory.value = path })
@@ -398,13 +398,13 @@ export function useEasyShare() {
   onBeforeUnmount(() => {
     disposed = true
     stopPolling()
-    EventsOff('core-event')
-    EventsOff('update:available')
-    EventsOff('auth:expired')
-    EventsOff('auth:user-updated')
-    EventsOff('auth:restored')
+    offHostEvent('core-event')
+    offHostEvent('update:available')
+    offHostEvent('auth:expired')
+    offHostEvent('auth:user-updated')
+    offHostEvent('auth:restored')
     document.removeEventListener('visibilitychange', handleVisibility)
-    OnFileDropOff()
+    unregisterFileDrop()
   })
 
   const activeTasks = computed(() =>

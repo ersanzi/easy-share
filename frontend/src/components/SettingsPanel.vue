@@ -7,7 +7,7 @@ import type { AuthUser, McpConnection, Space, UpdateCheckResult, UpdateProgress 
 import { usePlugins } from '../composables/usePlugins'
 import { useConfirm } from '../composables/useConfirm'
 import { errorMessage as errorText, formatOptionalBytes as formatBytes, formatSpeed } from '../utils/format'
-import { EventsOn } from '../../wailsjs/runtime/runtime'
+import { onHostEvent } from '../services/runtime'
 
 const { confirm } = useConfirm()
 
@@ -343,9 +343,9 @@ const regenerateMcp = async () => {
 }
 
 onMounted(async () => {
-  stopEvents.push(EventsOn('update:progress', onProgress))
-  stopEvents.push(EventsOn('update:downloaded', onDownloaded))
-  stopEvents.push(EventsOn('update:error', onUpdateError))
+  stopEvents.push(onHostEvent('update:progress', onProgress))
+  stopEvents.push(onHostEvent('update:downloaded', onDownloaded))
+  stopEvents.push(onHostEvent('update:error', onUpdateError))
   load()
   try { appVersion.value = await core.appVersion() } catch { appVersion.value = '' }
   try {

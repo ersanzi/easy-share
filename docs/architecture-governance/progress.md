@@ -24,4 +24,5 @@
 | --- | --- | --- | --- | --- |
 | Round 1–2 | 基线测绘与治理建账 | 建立隔离 worktree、跑通四栈基线测试、完成四栈架构审计并落地治理文档 | 四栈全绿（见上表） | `2a7360b` |
 | Round 2 | T-01 + T-02（SQL/配置 SSOT + 架构守卫 + Go CI） | 新增 `deploy/ruoyi-db/migrations.txt` 补齐 `easyshare-recycle-snapshot.sql`；修复 `easyshare-drive.yml` 遗漏 `/easyshare/profile/avatars/*`；新增控制面配置守卫、跨栈架构边界棘轮守卫（8 条规则）与 `quality-gates.yml` Go 静态检查 | 控制面守卫 6/6 自检+21 SQL/6 路由通过；架构守卫 3/3 自检+8 规则通过；PS1 BOM/语法 0 错；`go vet` 0 错；文档引用 157/0 | `d6c9614` |
-| Round 2 | T-03（前端格式化/错误/文件元信息 SSOT） | 新增 `frontend/src/utils/format.ts` 与 `fileMeta.ts`，全量迁移 13 个前端文件并删除 7 套字节格式化、7 套日期格式化、4 套错误提取与双份文件分类正则；棘轮债务 27→21（3 条前端重复规则归零） | vitest 19 文件 156/156 通过；`vue-tsc` + `vite build` 通过；架构守卫 10 规则 0 违规；文档引用 157/0 | 本轮提交 |
+| Round 2 | T-03（前端格式化/错误/文件元信息 SSOT） | 新增 `frontend/src/utils/format.ts` 与 `fileMeta.ts`，全量迁移 13 个前端文件并删除 7 套字节格式化、7 套日期格式化、4 套错误提取与双份文件分类正则；棘轮债务 27→21（3 条前端重复规则归零） | vitest 19 文件 156/156 通过；`vue-tsc` + `vite build` 通过；架构守卫 10 规则 0 违规；文档引用 157/0 | `823c2b0` |
+| Round 2 | T-04（前端 Wails 运行时接缝 + 统一知识会话） | 新增 `frontend/src/services/runtime.ts`（14 类强类型宿主事件 + 窗口/拖放适配）与 `useKnowledgeSession.ts`，全量迁移 8 处 `wailsjs/runtime` 直连并消除知识/听记双份登录态状态机；棘轮债务 21→13（前端 5 条边界规则全部归零） | vitest 20 文件 158/158 通过；`vue-tsc` + `vite build` 通过；架构守卫 10 规则 0 违规；文档引用 157/0 | 本轮提交 |

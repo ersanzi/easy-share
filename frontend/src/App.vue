@@ -30,7 +30,7 @@ import {
   taskStatusLabel,
   taskTimestamp,
 } from './utils/tasks'
-import { WindowMinimise, Quit, WindowToggleMaximise, WindowIsMaximised, EventsOn } from '../wailsjs/runtime/runtime'
+import { isWindowMaximised, minimiseWindow, onHostEvent, quitApp, toggleMaximiseWindow } from './services/runtime'
 
 // 内置视图 + 动态插件视图（plugin:{id}）
 type BuiltinView = 'overview' | 'devices' | 'transfers' | 'cloud' | 'knowledge' | 'meetings' | 'admin' | 'plugins' | 'settings'
@@ -133,14 +133,14 @@ const meetingPillTitle = computed(() =>
 
 // 最大化/还原：按钮点击与拖拽区双击共用；切换后重新查询同步图标
 const isMaximised = ref(false)
-const syncMaximised = async () => { isMaximised.value = await WindowIsMaximised() }
+const syncMaximised = async () => { isMaximised.value = await isWindowMaximised() }
 const toggleMaximise = async () => {
-  await WindowToggleMaximise()
+  await toggleMaximiseWindow()
   await syncMaximised()
 }
 onMounted(() => {
   void syncMaximised()
-  stopPetNavigation = EventsOn('desktop:open-view', (target: string) => {
+  stopPetNavigation = onHostEvent('desktop:open-view', (target: string) => {
     if (target === 'settings' || target === 'transfers') view.value = target
   })
 })
@@ -350,14 +350,14 @@ const avatarText = computed(() => {
       </div>
     </div>
     <div v-if="!isMac" class="window-controls">
-      <button class="win-btn" type="button" aria-label="最小化" @click="WindowMinimise()">
+      <button class="win-btn" type="button" aria-label="最小化" @click="minimiseWindow()">
         <svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg>
       </button>
       <button class="win-btn" type="button" :aria-label="isMaximised ? '还原' : '最大化'" :title="isMaximised ? '还原' : '最大化'" @click="toggleMaximise">
         <svg v-if="isMaximised" viewBox="0 0 24 24"><path d="M9 9h9v9H9z"/><path d="M6 15H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h9a1 1 0 0 1 1 1v1"/></svg>
         <svg v-else viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="1"/></svg>
       </button>
-      <button class="win-btn close" type="button" aria-label="关闭到托盘" @click="Quit()">
+      <button class="win-btn close" type="button" aria-label="关闭到托盘" @click="quitApp()">
         <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>
       </button>
     </div>

@@ -1,11 +1,10 @@
 <script setup lang="ts">
 import { presenceMotion, vContentMotion } from '../directives/contentMotion'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { EventsOn } from '../../wailsjs/runtime/runtime'
 import { core } from '../services/core'
 import { useEasyShare } from '../composables/useEasyShare'
-import { isLoopbackURL } from '../utils/net'
-import { formatIsoMinute as formatDate } from '../utils/format'
+import { useKnowledgeSession } from '../composables/useKnowledgeSession'
+import { errorMessage, formatIsoMinute as formatDate } from '../utils/format'
 import KnowledgeDocumentList from './KnowledgeDocumentList.vue'
 import KnowledgeReader from './KnowledgeReader.vue'
 import type {
@@ -13,19 +12,17 @@ import type {
   KnowledgeDocumentSummary,
   KnowledgeDocumentView,
   KnowledgeHealth,
-  KnowledgeStatus,
 } from '../types/core'
 
 // 知识问答面板：Core 作网关，令牌不进前端。
-// 状态自包含（同 SettingsPanel 模式）：登录态/健康度/会话消息均为本视图私有。
+// 登录态与事件订阅统一收口在 useKnowledgeSession，避免与会议听记页维护双份状态机。
 
 const app = useEasyShare()
 let disposed = false
-let statusRequest = 0
 let healthRequest = 0
 let documentsRequest = 0
 let askRequest = 0
-const stopEvents: Array<() => void> = []
+let loginAttempt = 0
 
 interface ChatMessage {
   role: 'user' | 'assistant'
@@ -35,9 +32,7 @@ interface ChatMessage {
   failed?: boolean
 }
 
-const status = ref<KnowledgeStatus>({ configured: false, loggedIn: false, serverUrl: '', username: '', role: '', mode: '' })
 const health = ref<KnowledgeHealth | null>(null)
-const statusLoading = ref(true)
 
 const serverUrl = ref('')
 const username = ref('')
@@ -86,24 +81,7 @@ const useSuggestion = (question: string) => {
 }
 
 const llmLabel = computed(() => health.value?.llm === 'configured' ? 'AI 生成已启用' : health.value?.llm === 'absent' ? '未配置 AI（仅检索）' : '')
-// 公司部署下本机地址一定是残留配置：标注出来，别让员工以为自己连着公司知识库
-const serverIsLoopback = computed(() => isLoopbackURL(status.value.serverUrl))
-// 统一登录：知识会话随客户端账号走，不提供「退出知识服务」（退出客户端账号即失效）
-const ssoSession = computed(() => status.value.mode === 'sso')
 const accountLoggedIn = computed(() => Boolean(app.currentUser.value.userName))
-
-const refreshStatus = async () => {
-  if (disposed) return
-  const request = ++statusRequest
-  try {
-    const result = await core.knowledgeStatus()
-    if (!disposed && request === statusRequest) status.value = result
-  } catch (e) {
-    if (!disposed && request === statusRequest) loginError.value = e instanceof Error ? e.message : String(e)
-  } finally {
-    if (!disposed && request === statusRequest) statusLoading.value = false
-  }
-}
 
 // 控制面下发的地址变了 → 宿主已失效旧会话，立刻回登录表单并说明原因
 const onTargetChanged = () => {
@@ -111,6 +89,33 @@ const onTargetChanged = () => {
   loginError.value = '知识服务地址已由管理员更新，请重新登录'
   void refreshStatus()
 }
+
+// 宿主用客户端账号自动登录知识服务（或随账号登出清掉会话）后广播此事件：
+// 无需员工再输密码，页面自己切到已登录态。
+const onSessionChanged = async () => {
+  resetSessionContent()
+  await refreshStatus()
+  if (status.value.loggedIn) {
+    loginError.value = ''
+    if (activeTab.value === 'documents') void loadDocuments()
+  }
+  await probeHealth()
+}
+
+const {
+  status,
+  statusLoading,
+  serverIsLoopback,
+  ssoSession,
+  refreshStatus,
+  login: knowledgeLogin,
+  invalidateStatus,
+  subscribe: subscribeKnowledgeSession,
+} = useKnowledgeSession({
+  onError: (msg) => { loginError.value = msg },
+  onTargetChanged,
+  onSessionChanged,
+})
 
 const probeHealth = async () => {
   const request = ++healthRequest
@@ -124,18 +129,6 @@ const probeHealth = async () => {
   } catch {
     if (!disposed && request === healthRequest) health.value = null
   }
-}
-
-// 宿主用客户端账号自动登录知识服务（或随账号登出清掉会话）后广播此事件：
-// 无需员工再输密码，页面自己切到已登录态。
-const onSessionChanged = async () => {
-  resetSessionContent()
-  await refreshStatus()
-  if (status.value.loggedIn) {
-    loginError.value = ''
-    if (activeTab.value === 'documents') void loadDocuments()
-  }
-  await probeHealth()
 }
 
 // 已配置过服务器地址时回填登录表单
@@ -160,17 +153,16 @@ const submitLogin = async () => {
     return
   }
   loginBusy.value = true
-  const request = ++statusRequest
+  const attempt = ++loginAttempt
   try {
-    const result = await core.knowledgeLogin(serverUrl.value.trim(), username.value.trim(), password.value)
-    if (disposed || request !== statusRequest) return
-    status.value = result
+    const result = await knowledgeLogin(serverUrl.value.trim(), username.value.trim(), password.value)
+    if (disposed || attempt !== loginAttempt || !result) return
     password.value = ''
     await probeHealth()
   } catch (e) {
-    if (!disposed && request === statusRequest) loginError.value = e instanceof Error ? e.message : String(e)
+    if (!disposed && attempt === loginAttempt) loginError.value = errorMessage(e)
   } finally {
-    if (!disposed && request === statusRequest) loginBusy.value = false
+    if (!disposed && attempt === loginAttempt) loginBusy.value = false
   }
 }
 
@@ -338,7 +330,8 @@ const openDocument = (doc: KnowledgeDocumentSummary) => {
 }
 
 function resetSessionContent() {
-  ++statusRequest
+  invalidateStatus()
+  ++loginAttempt
   loginBusy.value = false
   ++askRequest
   ++documentsRequest
@@ -355,14 +348,11 @@ function resetSessionContent() {
 
 onBeforeUnmount(() => {
   disposed = true
-  ++statusRequest
   resetSessionContent()
-  stopEvents.forEach(stop => stop())
 })
 
 const onMountedPrefill = async () => {
-  stopEvents.push(EventsOn('knowledge:target-changed', onTargetChanged))
-  stopEvents.push(EventsOn('knowledge:session-changed', onSessionChanged))
+  subscribeKnowledgeSession()
   await refreshStatus()
   await probeHealth()
   if (disposed) return

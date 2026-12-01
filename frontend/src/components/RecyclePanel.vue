@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { presenceMotion, vContentMotion } from '../directives/contentMotion'
 import { onMounted, onUnmounted, ref } from 'vue'
-import { EventsOn } from '../../wailsjs/runtime/runtime'
+import { onHostEvent } from '../services/runtime'
 import type { RecycleEntry } from '../types/core'
 import { RECYCLE_RETENTION_DAYS } from '../types/core'
 import { core } from '../services/core'
@@ -102,7 +102,7 @@ const confirmPurge = async () => {
 }
 
 onMounted(() => {
-  stopCloudChanged = EventsOn('cloud:changed', () => { void load() })
+  stopCloudChanged = onHostEvent('cloud:changed', () => { void load() })
   void load()
 })
 onUnmounted(() => {
