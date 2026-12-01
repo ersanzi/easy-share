@@ -56,8 +56,8 @@ class DriveChangesAuthorizationTest {
             roles.filterSharedVisible(call.getArgument(0), call.getArgument(1), 7L));
         when(changes.currentVersion(anyString(), anyLong())).thenReturn(10L);
         controller = new DriveController(storage, spaces, mock(SpaceUsageService.class), files,
-            roles, mock(DriveUploadService.class), mock(DriveMoveService.class), changes,
-            new UserDisplayService(users, mock(SysDeptRowMapper.class)), mock(FileMarkService.class), mock(ShareService.class),
+            roles, mock(DriveMoveService.class), changes,
+            new UserDisplayService(users, mock(SysDeptRowMapper.class)),
             mock(DriveRecycleService.class), mock(FileVersionService.class));
         login = mockStatic(LoginHelper.class);
         login.when(LoginHelper::getUserId).thenReturn(7L);

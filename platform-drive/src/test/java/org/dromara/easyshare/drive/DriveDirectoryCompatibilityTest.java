@@ -40,9 +40,8 @@ class DriveDirectoryCompatibilityTest {
         when(files.list(eq("personal"), eq(1L), eq(1L), anyList())).thenAnswer(invocation ->
             new DriveFileService.Listing(invocation.getArgument(3), Map.of(), Map.of(), Map.of()));
         controller = new DriveController(storage, spaces, mock(SpaceUsageService.class), files,
-            mock(FileRoleService.class), mock(DriveUploadService.class), mock(DriveMoveService.class), changes,
+            mock(FileRoleService.class), mock(DriveMoveService.class), changes,
             mock(UserDisplayService.class),
-            mock(FileMarkService.class), mock(ShareService.class),
             recycle, mock(FileVersionService.class));
         login = mockStatic(LoginHelper.class);
         login.when(LoginHelper::getUserId).thenReturn(1L);

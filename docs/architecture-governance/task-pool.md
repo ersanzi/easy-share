@@ -95,8 +95,14 @@
   - 为 `ServiceConfigController`、`AiConfigController`、`AppReleaseController`、`PluginController` 全部 `@SaCheckRole("superadmin")` 端点统一补齐 `subjects.requireActiveSuperAdmin()`。
   - 新增 `DriveAuthorizationParityTest`（6 用例），Maven 33 类 335/335 通过。
 
-- [ ] **T-13（拆解 `DriveController` 1,126 行巨型控制器）**
-  - 保持所有 `/easyshare/drive/*` HTTP 路由、JSON 字段与 `DriveController · changes` 文档引用不变，将 `presignPut` 事务编排下沉到 `DriveUploadService`，将上传/回收站/协作（星标/最近/分享/版本/可见性）拆入高内聚控制器。
+- [x] **T-13（拆解 `DriveController` 1,132 行巨型控制器）**
+  - 保持全部 `/easyshare/drive/*` HTTP 路由、JSON 契约与 `DriveController · changes` 文档引用不变，将 `DriveController`（1,132 行 → 661 行，依赖项由 13 降至 10）拆分为 4 个高内聚控制器 + 1 个包内空间辅助：
+    - `DriveController.java`（661 行）：对象列举、增量同步、单传/下载签发、删除、移动、目录与可见性
+    - `DriveUploadController.java`（104 行）：分片断点续传会话 4 接口
+    - `DriveRecycleController.java`（88 行）：回收站列表/查询/还原/彻底删除 4 接口
+    - `DriveCollabController.java`（194 行）：星标/最近/分享/历史版本 9 接口
+    - `DriveSpaceSupport.java`（43 行）：公共空间归一、归属键与前缀解析
+  - Maven 33 类 335/335 通过，架构/控制面/文档引用三守卫全绿。
 
 ---
 

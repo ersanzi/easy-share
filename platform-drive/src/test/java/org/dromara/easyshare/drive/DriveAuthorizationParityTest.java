@@ -32,7 +32,7 @@ class DriveAuthorizationParityTest {
     private FileMarkService marks;
     private ShareService shares;
     private FileVersionService versions;
-    private DriveController controller;
+    private DriveCollabController controller;
     private MockedStatic<LoginHelper> login;
 
     @BeforeEach
@@ -43,11 +43,7 @@ class DriveAuthorizationParityTest {
         marks = mock(FileMarkService.class);
         shares = mock(ShareService.class);
         versions = mock(FileVersionService.class);
-        controller = new DriveController(
-            mock(DriveStorage.class), spaces, mock(SpaceUsageService.class), files,
-            roles, mock(DriveUploadService.class), mock(DriveMoveService.class),
-            mock(DriveChangeLogService.class), mock(UserDisplayService.class),
-            marks, shares, mock(DriveRecycleService.class), versions);
+        controller = new DriveCollabController(spaces, files, roles, marks, shares, versions);
         login = mockStatic(LoginHelper.class);
         login.when(LoginHelper::getUserId).thenReturn(7L);
     }
@@ -73,7 +69,7 @@ class DriveAuthorizationParityTest {
     void restoreVersionRequiresSharedWritableAndFileEditRole() {
         when(spaces.checkSharedWritable(7L, 0L)).thenThrow(new ServiceException("共享空间只读"));
         assertThrows(ServiceException.class,
-            () -> controller.restoreVersion(new DriveController.VersionRestoreBo("doc.md", 2L, "shared")));
+            () -> controller.restoreVersion(new DriveCollabController.VersionRestoreBo("doc.md", 2L, "shared")));
         verifyNoInteractions(versions);
 
         reset(spaces);
@@ -84,7 +80,7 @@ class DriveAuthorizationParityTest {
         doThrow(new ServiceException("需要编辑权限")).when(roles).assertEditable(row, 7L);
 
         assertThrows(ServiceException.class,
-            () -> controller.restoreVersion(new DriveController.VersionRestoreBo("doc.md", 2L, "shared")));
+            () -> controller.restoreVersion(new DriveCollabController.VersionRestoreBo("doc.md", 2L, "shared")));
         verifyNoInteractions(versions);
     }
 
@@ -97,7 +93,7 @@ class DriveAuthorizationParityTest {
         doThrow(new ServiceException("仅编辑权限可分享")).when(roles).assertEditable(row, 7L);
 
         assertThrows(ServiceException.class,
-            () -> controller.share(new DriveController.ShareBo("plan.docx", 24, "shared"), mock(HttpServletRequest.class)));
+            () -> controller.share(new DriveCollabController.ShareBo("plan.docx", 24, "shared"), mock(HttpServletRequest.class)));
         verifyNoInteractions(shares);
     }
 
@@ -106,7 +102,7 @@ class DriveAuthorizationParityTest {
         when(spaces.checkSharedReadable(7L)).thenThrow(new ServiceException("无共享空间权限"));
 
         assertThrows(ServiceException.class, () -> controller.stars("shared"));
-        assertThrows(ServiceException.class, () -> controller.star(new DriveController.StarBo("a.txt", true, "shared")));
+        assertThrows(ServiceException.class, () -> controller.star(new DriveCollabController.StarBo("a.txt", true, "shared")));
         assertThrows(ServiceException.class, () -> controller.recents("shared", 10));
         verifyNoInteractions(marks);
     }
