@@ -35,23 +35,16 @@ const relPath = (abs) => path.relative(repoRoot, abs).replace(/\\/g, '/');
 
 // 存量待治理棘轮清单：随治理任务 T-03 ~ T-13 逐项清零，禁止新增条目。
 const RATCHET_ALLOWLIST = {
-  // T-09 完成后清零
-  javaServiceImportsController: [
-    'platform-drive/src/main/java/org/dromara/easyshare/drive/service/KnowledgeAclService.java',
-  ],
-  // T-09 / T-11 / T-13 完成后清零
+  // 已清零（T-09）：Service 禁止反向依赖任何 *Controller
+  javaServiceImportsController: [],
+  // T-11 / T-13 完成后清零
   javaControllerImportsMapper: [
-    'platform-drive/src/main/java/org/dromara/easyshare/drive/AiConfigController.java',
     'platform-drive/src/main/java/org/dromara/easyshare/drive/DriveController.java',
-    'platform-drive/src/main/java/org/dromara/easyshare/drive/ServiceConfigController.java',
     'platform-drive/src/main/java/org/dromara/easyshare/drive/SpaceController.java',
     'platform-drive/src/main/java/org/dromara/easyshare/drive/UserProfileController.java',
   ],
-  // T-09 完成后清零
-  javaControllerThrowsRawIAE: [
-    'platform-drive/src/main/java/org/dromara/easyshare/drive/AiConfigController.java',
-    'platform-drive/src/main/java/org/dromara/easyshare/drive/ServiceConfigController.java',
-  ],
+  // 已清零（T-09）：Controller 禁止抛裸 IllegalArgumentException，统一抛 ServiceException
+  javaControllerThrowsRawIAE: [],
   // 已清零：前端组件禁止直接 import wailsjs/go/*，必须经由 services/core.ts
   frontendComponentImportsWailsGo: [],
   // 已清零（T-04）：前端组件/composable 统一走 services/runtime.ts，不直连 wailsjs/runtime

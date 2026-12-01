@@ -20,7 +20,10 @@ public class KnowledgeAclController {
 
     @PostMapping("/bind")
     public R<KnowledgeAclService.BindingVo> bind(@RequestBody BindBo body) {
-        return R.ok(service.bind(body, LoginHelper.getUserId()));
+        KnowledgeAclService.BindCommand command = body == null
+            ? null
+            : new KnowledgeAclService.BindCommand(body.fileId(), body.expectedVersionId(), body.objectKey(), body.action());
+        return R.ok(service.bind(command, LoginHelper.getUserId()));
     }
 
     @PostMapping("/access")

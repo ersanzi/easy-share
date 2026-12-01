@@ -19,12 +19,14 @@ public class KnowledgeAclService {
     private final DriveStorage storage;
     private final DriveProperties properties;
 
+    public record BindCommand(String fileId, String expectedVersionId, String objectKey, String action) {}
+
     public record AccessVo(String fileId, boolean read, boolean download, String objectKey) {}
 
     public record BindingVo(String authority, String fileId, String versionId, String objectKey,
                             String bucket, String sourceSha256, long sourceBytes, String filename) {}
     @org.springframework.transaction.annotation.Transactional(rollbackFor = Exception.class)
-    public BindingVo bind(KnowledgeAclController.BindBo body, Long userId) {
+    public BindingVo bind(BindCommand body, Long userId) {
         if (body == null || (body.fileId() == null) == (body.objectKey() == null))
             throw new ServiceException("来源定位参数非法");
         var query = com.baomidou.mybatisplus.core.toolkit.Wrappers.<EsFile>query();

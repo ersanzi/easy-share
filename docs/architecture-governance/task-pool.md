@@ -71,11 +71,12 @@
 
 ## 第四梯队：Java 控制面治理（`platform-drive/`）
 
-- [ ] **T-09（提取 `SysConfigService` + 消灭 `AiConfigController` 手工 JSON 与临时 `HttpClient`）**
+- [x] **T-09（提取 `SysConfigService` + 消灭 `AiConfigController` 手工 JSON 与临时 `HttpClient`）**
   - 新增 `service/SysConfigService.java` 统一封装 `sys_config` 读写与 URL 校验（抛 `ServiceException` 而非裸 `IllegalArgumentException`）。
   - 迁移 `AiConfigController` 与 `ServiceConfigController` 经由 `SysConfigService`，消除两处直接 Mapper 依赖。
-  - 用已引入的 Jackson `JsonMapper` 替换 `AiConfigController` 60 行手写正则 JSON；复用单例 `HttpClient`。
+  - 用已引入的 Jackson `JsonMapper` 替换 `AiConfigController` 60 行手写正则 JSON；复用单例 `HttpClient`；顺带修复 `GET /ai-config` 回显 `apiKeySet`/`apiKeyMasked` 的空串覆盖 bug。
   - 修复 `KnowledgeAclService` 反向依赖 `KnowledgeAclController.BindBo` 的倒置问题。
+  - 新增 `SysConfigAndAiConfigTest`（3 用例），棘轮债务降至 4。
 
 - [ ] **T-10（统一发布资产存储助手：消除 `AppReleaseService` 与 `PluginService` 70% 重复）**
   - 提取 `service/ReleaseArtifactHelper.java`（统一正则校验、时间格式化、对象前缀、O(1) `metadataAt` 发布校验、预签名下载、资产回滚清理）。
