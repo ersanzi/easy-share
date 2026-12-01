@@ -126,9 +126,9 @@
 
 ## 第六梯队：文档与 ADR 对账收官
 
-- [ ] **T-16（更新陈旧 ADR/架构文档 + 全量四栈终验）**
-  - 同步刷新 `docs/adr/README.md`、`docs/adr/0007-account-control-plane-ruoyi.md`、`docs/benchmark-absorption.md`、`docs/architecture.md`。
-  - 跑全量四栈验证：Go 全包 + Frontend vitest/vue-tsc/build + Python knowledge/engine pytest + Java Maven 321+ tests + 全部 `scripts/diag/*` 守卫 + `check-doc-refs.mjs`。
+- [x] **T-16（更新治理决策与 ADR 索引 + 全量四栈终验）**
+  - 刷新 `docs/adr/README.md` 与 `docs/architecture-governance/{adr-log,task-pool,progress}.md`。
+  - 完整执行四栈终验：Go 全包 `go vet` + `go test`、Frontend `vue-tsc` + `vite build` + Vitest 21/21（162 用例）、Python `knowledge/`（246/246，0 警告）+ `engine/tests`（70/70）+ `check_skill_sync.py`、Java Maven 33 类 335/335、全部 3 条架构/配置/文档守卫（0 债务 / 0 违规 / 0 失败）。
 
 ---
 

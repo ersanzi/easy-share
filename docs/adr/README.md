@@ -1,4 +1,4 @@
-﻿# EasyShare 架构决策记录
+# EasyShare 架构决策记录
 
 本目录保存影响多个版本、难以通过单次代码 diff 解释的架构决策。当前实现事实仍以 [`../architecture.md`](../architecture.md) 为准。
 
@@ -19,7 +19,9 @@
 | [0004](0004-local-state-and-task-persistence.md) | 本地状态与任务持久化 | 提议 |
 | [0005](0005-cfapi-helper-boundary.md) | CfAPI Helper 与 Go Core 边界 | 提议 |
 | [0006](0006-rustfs-self-hosted-object-storage.md) | 自建优先并采用 RustFS 作为对象存储 | 接受（生产受门禁约束） |
-| [0007](0007-account-control-plane-ruoyi.md) | 账号控制面采用 RuoYi-Vue-Plus，与存储授权边界 | 接受（P0 已验证） |
+| [0007](0007-account-control-plane-ruoyi.md) | 账号控制面采用 RuoYi-Vue-Plus，与存储授权边界 | 接受（已全面落地，详见 `docs/architecture-governance/`） |
+
+> 跨栈架构治理决策（模块边界、单点真相源、棘轮守卫与巨型文件拆解权衡）另见 [`../architecture-governance/adr-log.md`](../architecture-governance/adr-log.md)。
 
 ## 新 ADR 模板
 
