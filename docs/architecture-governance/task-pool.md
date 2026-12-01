@@ -53,9 +53,9 @@
   - 收口 `internal/desktop/client.go` 中 7 处重复请求头设置与 6 处错误响应解码至 `applyAuthHeaders` / `decodeCoreError`。
   - 在 `check-arch-boundaries.mjs` 将 `goDuplicateRuoyiEnvelope` 与 `goDuplicatePCClientID` 棘轮归零。
 
-- [ ] **T-07（Go 知识网关与 Core 代理层降熵）**
-  - 整理 `internal/knowledge/client.go`（916 行）：抽取统一 `doJSON` / `doRequest` / `newAuthRequest` 消除 7+ 处重复鉴权/错误读取样板。
-  - 整理 `internal/api/knowledge.go`（1,174 行）：按领域拆分为 `knowledge_auth.go`、`knowledge_docs.go`、`knowledge_meetings.go`，并抽取统一 session 校验+转发辅助函数消除 30+ 处重复样板（保留全部 HTTP 路由与 `docs/` 引用符号）。
+- [x] **T-07（Go 知识网关与 Core 代理层降熵）**
+  - 在 `internal/knowledge/client.go` 抽取统一 `doAuthRequest` / `doAuthJSON` 消除 7 处重复鉴权/状态码/错误读取样板，并按领域拆出 `internal/knowledge/meetings.go`（-136 行重复代码）。
+  - 在 `internal/api/knowledge.go` 抽取 `requireKnowledgeSession` / `clearDeadlines` / `proxyKnowledge` / `proxyKnowledgeWithSession`，按领域拆出 `internal/api/knowledge_meetings.go`（1,174 行缩为 521 + 355 行，净减 298 行样板），全部 HTTP 路由与 `docs/` 引用符号保持 100% 兼容。
 
 - [ ] **T-08（Go 根包 `app.go` 3,455 行高内聚按领域拆解）**
   - 在不破坏任何 Wails 导出方法签名与 `docs/` 符号引用的前提下，将 `app.go` 按真实职责域拆分为清晰文件：
@@ -88,10 +88,11 @@
   - 删除未使用的 `SpaceService.sysUserDeptMapper` 字段和死方法 `DriveFileService.bumpVersion`。
   - 新增 `UserDisplayAndProfileServiceTest`（3 用例），Maven 329/329 通过，`javaControllerImportsMapper` 棘轮归零（全仓 15 条边界规则仅余 1 条 `.ps1` BOM 存量项）。
 
-- [ ] **T-12（Java 权限边界缺口闭合 + 单传/分片一致性）**
-  - 收口 `DriveController.versions` / `restoreVersion` / `share` / `recycle` 及 `ShareDownloadFilter` 的空间/文件角色权限检查，补齐完整 JUnit 契约测试。
-  - 为管理端点统一补齐 `subjects.requireActiveSuperAdmin()` 检查。
-  - 对齐 `DriveUploadService.complete()` 与 `presignPut` 的去重 `metadataAt` 核验与覆盖前 `versionService.snapshot()`。
+- [x] **T-12（Java 权限边界缺口闭合与超管实时门控一致性）**
+  - 在 `FileRoleService` 补齐 4 档断言 `assertReadable`，并在 `DriveController` 闭合 `versions`（缺空间/文件读权）、`restoreVersion`（误走只读校验，改为空间写+文档 `edit` 档）、`share`（补空间读+文档 `edit` 档）、`stars`/`star`/`touch`/`recents`（补空间读权）全部授权缺口。
+  - 闭合 `DriveRecycleService` 历史非批次 `restore`/`purge` 在共享空间绕过 `roles.assertManage` 的缺口。
+  - 为 `ServiceConfigController`、`AiConfigController`、`AppReleaseController`、`PluginController` 全部 `@SaCheckRole("superadmin")` 端点统一补齐 `subjects.requireActiveSuperAdmin()`。
+  - 新增 `DriveAuthorizationParityTest`（6 用例），Maven 33 类 335/335 通过。
 
 - [ ] **T-13（拆解 `DriveController` 1,126 行巨型控制器）**
   - 保持所有 `/easyshare/drive/*` HTTP 路由、JSON 字段与 `DriveController · changes` 文档引用不变，将 `presignPut` 事务编排下沉到 `DriveUploadService`，将上传/回收站/协作（星标/最近/分享/版本/可见性）拆入高内聚控制器。

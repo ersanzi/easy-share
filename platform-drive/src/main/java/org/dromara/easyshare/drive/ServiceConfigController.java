@@ -4,6 +4,7 @@ import cn.dev33.satoken.annotation.SaCheckLogin;
 import cn.dev33.satoken.annotation.SaCheckRole;
 import lombok.RequiredArgsConstructor;
 import org.dromara.common.core.domain.R;
+import org.dromara.easyshare.drive.service.PermissionSubjectService;
 import org.dromara.easyshare.drive.service.SysConfigService;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
@@ -33,6 +34,7 @@ public class ServiceConfigController {
     private static final String REMARK = "EasyShare 租户服务配置（客户端管理页维护）";
 
     private final SysConfigService sysConfigService;
+    private final PermissionSubjectService subjects;
 
     /**
      * 下发租户服务配置。未登记的项返回空串，客户端自行回退（同主机推导默认端口）。
@@ -48,6 +50,7 @@ public class ServiceConfigController {
     @SaCheckRole("superadmin")
     @PutMapping("/config")
     public R<Void> saveConfig(@Validated @RequestBody SaveBo body) {
+        subjects.requireActiveSuperAdmin();
         String normalized = SysConfigService.normalizeHttpUrl(
             body.knowledgeUrl(), true, "地址必须以 http:// 或 https:// 开头");
         sysConfigService.upsert(KNOWLEDGE_URL_KEY, "知识服务地址", normalized, REMARK);

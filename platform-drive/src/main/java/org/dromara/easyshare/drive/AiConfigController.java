@@ -6,6 +6,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.dromara.common.core.domain.R;
 import org.dromara.common.core.exception.ServiceException;
+import org.dromara.easyshare.drive.service.PermissionSubjectService;
 import org.dromara.easyshare.drive.service.SysConfigService;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
@@ -55,11 +56,13 @@ public class AiConfigController {
 
     private final SysConfigService sysConfigService;
     private final JsonMapper jsonMapper;
+    private final PermissionSubjectService subjects;
 
     /** 读取配置（超管）：密钥只回掩码，明文不出控制面。未配置项为空串/null。 */
     @SaCheckRole("superadmin")
     @GetMapping("/ai-config")
     public R<AiConfigVo> config() {
+        subjects.requireActiveSuperAdmin();
         State state = readState();
         return R.ok(toVo(state, ""));
     }
@@ -71,6 +74,7 @@ public class AiConfigController {
     @SaCheckRole("superadmin")
     @PutMapping("/ai-config")
     public R<AiConfigVo> save(@Validated @RequestBody SaveBo body) {
+        subjects.requireActiveSuperAdmin();
         String baseUrl = SysConfigService.normalizeHttpUrl(
             body.getLlmBaseUrl(), false, "LLM 地址必须以 http:// 或 https:// 开头");
         State old = readState();

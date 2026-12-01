@@ -191,6 +191,20 @@ public class FileRoleService {
     }
 
     /**
+     * 只读可见门槛：档位必须 ≥ read（用于历史版本清单等元信息读取）。
+     *
+     * @throws ServiceException 不可见或未授权
+     */
+    public void assertReadable(EsFile row, Long userId) {
+        if (row == null) {
+            return;
+        }
+        if (rank(effective(row, userId)) < rank(ROLE_READ)) {
+            throw new ServiceException("文件不存在或无权访问");
+        }
+    }
+
+    /**
      * 下载/预览签发授权：档位必须 ≥ download（read 档仅预览在线内容，拿不到文件本体）。
      *
      * @throws ServiceException read 档或不可见

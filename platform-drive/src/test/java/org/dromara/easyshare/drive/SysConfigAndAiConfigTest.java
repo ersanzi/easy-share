@@ -3,6 +3,7 @@ package org.dromara.easyshare.drive;
 import org.dromara.common.core.exception.ServiceException;
 import org.dromara.easyshare.drive.domain.SysConfigRow;
 import org.dromara.easyshare.drive.mapper.SysConfigRowMapper;
+import org.dromara.easyshare.drive.service.PermissionSubjectService;
 import org.dromara.easyshare.drive.service.SysConfigService;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -34,7 +35,7 @@ class SysConfigAndAiConfigTest {
     void serviceConfigControllerDelegatesToSysConfigService() {
         SysConfigRowMapper mapper = mock(SysConfigRowMapper.class);
         SysConfigService service = new SysConfigService(mapper);
-        ServiceConfigController controller = new ServiceConfigController(service);
+        ServiceConfigController controller = new ServiceConfigController(service, mock(PermissionSubjectService.class));
 
         controller.saveConfig(new ServiceConfigController.SaveBo(" https://kb.corp.local/ "));
         ArgumentCaptor<SysConfigRow> captor = ArgumentCaptor.forClass(SysConfigRow.class);
@@ -60,7 +61,7 @@ class SysConfigAndAiConfigTest {
                 store.put(key, value);
             }
         };
-        AiConfigController controller = new AiConfigController(configService, JsonMapper.builder().build());
+        AiConfigController controller = new AiConfigController(configService, JsonMapper.builder().build(), mock(PermissionSubjectService.class));
 
         AiConfigController.SaveBo first = new AiConfigController.SaveBo();
         first.setLlmBaseUrl("https://llm.example.com/v1");

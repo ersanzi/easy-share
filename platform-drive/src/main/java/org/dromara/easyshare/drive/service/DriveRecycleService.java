@@ -178,6 +178,7 @@ public class DriveRecycleService {
         EsFile selected = files.selectById(fileId);
         requireOwned(selected, space, owner);
         if (selected.getRecycleBatchId() == null) {
+            if (EsFile.TYPE_SHARED.equals(space)) { roles.assertManage(selected, user); }
             EsFile restored = fileService.restoreFromRecycle(space, owner, fileId);
             usage.invalidate(prefix(space, owner));
             return new Result(null, null, String.valueOf(restored.getFileId()), restored.getFilePath(), restored.directoryEntry(), "restored", 1);
@@ -257,6 +258,7 @@ public class DriveRecycleService {
         if (!EsFile.STATE_RECYCLED.equals(selected.getState())) { throw new ServiceException("只允许彻底删除回收站条目"); }
         String prefix = prefix(space, owner);
         if (selected.getRecycleBatchId() == null) {
+            if (EsFile.TYPE_SHARED.equals(space)) { roles.assertManage(selected, user); }
             DriveFileService.PurgeResult legacy = fileService.purgeFromRecycle(space, owner, fileId);
             if (legacy.deletable()) { storage.deleteAt(prefix, legacy.row().getFilePath()); }
             usage.invalidate(prefix);

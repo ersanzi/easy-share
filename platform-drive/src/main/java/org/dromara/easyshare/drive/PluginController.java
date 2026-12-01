@@ -9,6 +9,7 @@ import lombok.RequiredArgsConstructor;
 import org.dromara.common.core.domain.R;
 import org.dromara.easyshare.drive.domain.PluginManifestVo;
 import org.dromara.easyshare.drive.domain.UploadVo;
+import org.dromara.easyshare.drive.service.PermissionSubjectService;
 import org.dromara.easyshare.drive.service.PluginService;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
@@ -37,6 +38,7 @@ import java.util.Map;
 public class PluginController {
 
     private final PluginService pluginService;
+    private final PermissionSubjectService subjects;
 
     /**
      * 商城列表：全部有已发布版本的插件（各带最新版本）。
@@ -82,6 +84,7 @@ public class PluginController {
     @SaCheckRole("superadmin")
     @PostMapping("/admin/uploads")
     public R<UploadVo> prepareUpload(@Validated @RequestBody UploadBo body) {
+        subjects.requireActiveSuperAdmin();
         return R.ok(pluginService.prepareUpload(new PluginService.UploadCommand(
             body.pluginId(), body.name(), body.description(), body.icon(), body.author(),
             body.version(), body.filename(), body.sizeBytes(), body.sha256(), body.notes())));
@@ -96,6 +99,7 @@ public class PluginController {
     @SaCheckRole("superadmin")
     @PostMapping("/admin/assets/{assetId}/publish")
     public R<Void> publish(@PathVariable("assetId") Long assetId) {
+        subjects.requireActiveSuperAdmin();
         pluginService.publishAsset(assetId);
         return R.ok();
     }
@@ -110,6 +114,7 @@ public class PluginController {
     @GetMapping("/admin/releases")
     public R<List<PluginManifestVo>> listReleases(
         @RequestParam(value = "pluginId", required = false) String pluginId) {
+        subjects.requireActiveSuperAdmin();
         return R.ok(pluginService.listAll(pluginId));
     }
 
@@ -122,6 +127,7 @@ public class PluginController {
     @SaCheckRole("superadmin")
     @DeleteMapping("/admin/releases/{releaseId}")
     public R<Void> deleteRelease(@PathVariable("releaseId") Long releaseId) {
+        subjects.requireActiveSuperAdmin();
         pluginService.deleteRelease(releaseId);
         return R.ok();
     }

@@ -646,7 +646,9 @@ public class DriveController {
      */
     @GetMapping("/stars")
     public R<Set<String>> stars(@RequestParam(defaultValue = EsSpace.TYPE_PERSONAL) String space) {
-        return R.ok(markService.starredPaths(LoginHelper.getUserId(), space));
+        String normalizedSpace = normalizeSpace(space);
+        readablePrefix(normalizedSpace);
+        return R.ok(markService.starredPaths(LoginHelper.getUserId(), normalizedSpace));
     }
 
     /**
@@ -658,8 +660,8 @@ public class DriveController {
     @PostMapping("/star")
     public R<Boolean> star(@Validated @RequestBody StarBo body) {
         Long userId = LoginHelper.getUserId();
-        String space = body.space() == null || body.space().isBlank()
-            ? EsSpace.TYPE_PERSONAL : body.space();
+        String space = normalizeSpace(body.space());
+        readablePrefix(space);
         return R.ok(markService.setStar(userId, space, body.path(), body.starred()));
     }
 
@@ -677,8 +679,8 @@ public class DriveController {
             return R.ok();
         }
         Long userId = LoginHelper.getUserId();
-        String space = body.space() == null || body.space().isBlank()
-            ? EsSpace.TYPE_PERSONAL : body.space();
+        String space = normalizeSpace(body.space());
+        readablePrefix(space);
         markService.touch(userId, space, body.path());
         return R.ok();
     }
@@ -694,7 +696,9 @@ public class DriveController {
     public R<List<String>> recents(
         @RequestParam(defaultValue = EsSpace.TYPE_PERSONAL) String space,
         @RequestParam(defaultValue = "30") int limit) {
-        return R.ok(markService.recentPaths(LoginHelper.getUserId(), space, limit));
+        String normalizedSpace = normalizeSpace(space);
+        readablePrefix(normalizedSpace);
+        return R.ok(markService.recentPaths(LoginHelper.getUserId(), normalizedSpace, limit));
     }
 
     /**
@@ -710,9 +714,14 @@ public class DriveController {
     @PostMapping("/share")
     public R<ShareVo> share(@Validated @RequestBody ShareBo body, HttpServletRequest request) {
         Long userId = LoginHelper.getUserId();
-        String space = body.space() == null || body.space().isBlank()
-            ? EsSpace.TYPE_PERSONAL : body.space();
-        var share = shareService.create(userId, space, body.path(), body.expiresHours());
+        String space = normalizeSpace(body.space());
+        String normalizedPath = DriveKeys.normalizeRelative(body.path());
+        readablePrefix(space);
+        if (EsSpace.TYPE_SHARED.equals(space)) {
+            fileRoleService.assertEditable(
+                fileService.selectActiveByPath(space, ownerIdOf(space, userId), normalizedPath), userId);
+        }
+        var share = shareService.create(userId, space, normalizedPath, body.expiresHours());
         return R.ok(toShareVo(share, request));
     }
 
@@ -752,8 +761,15 @@ public class DriveController {
         @RequestParam String path,
         @RequestParam(defaultValue = EsSpace.TYPE_PERSONAL) String space) {
         Long userId = LoginHelper.getUserId();
-        return R.ok(versionService.list(space, ownerIdOf(space, userId),
-                DriveKeys.normalizeRelative(path)).stream()
+        String normalizedSpace = normalizeSpace(space);
+        Long ownerId = ownerIdOf(normalizedSpace, userId);
+        String normalizedPath = DriveKeys.normalizeRelative(path);
+        readablePrefix(normalizedSpace);
+        if (EsSpace.TYPE_SHARED.equals(normalizedSpace)) {
+            fileRoleService.assertReadable(
+                fileService.selectActiveByPath(normalizedSpace, ownerId, normalizedPath), userId);
+        }
+        return R.ok(versionService.list(normalizedSpace, ownerId, normalizedPath).stream()
             .map(VersionVo::of)
             .toList());
     }
@@ -762,16 +778,24 @@ public class DriveController {
      * 回滚到指定版本。
      *
      * <p>回滚前会先给当前内容留档，所以「恢复到旧版」本身也是一次可撤销的操作。
+     * 回滚会改写文件内容，因此个人空间要求可写、共享空间要求空间可写且文档级 edit 以上角色。
      *
      * @param body 相对路径 + 目标版本号
      */
     @PostMapping("/version/restore")
     public R<Void> restoreVersion(@Validated @RequestBody VersionRestoreBo body) {
         Long userId = LoginHelper.getUserId();
-        String space = body.space() == null || body.space().isBlank()
-            ? EsSpace.TYPE_PERSONAL : body.space();
-        versionService.restore(userId, space, ownerIdOf(space, userId), readablePrefix(space),
-            DriveKeys.normalizeRelative(body.path()), body.versionId());
+        String space = normalizeSpace(body.space());
+        Long ownerId = ownerIdOf(space, userId);
+        String normalizedPath = DriveKeys.normalizeRelative(body.path());
+        String prefix = EsSpace.TYPE_SHARED.equals(space)
+            ? spaceService.checkSharedWritable(userId, 0L)
+            : spaceService.checkPersonalWritable(userId, 0L);
+        if (EsSpace.TYPE_SHARED.equals(space)) {
+            fileRoleService.assertEditable(
+                fileService.selectActiveByPath(space, ownerId, normalizedPath), userId);
+        }
+        versionService.restore(userId, space, ownerId, prefix, normalizedPath, body.versionId());
         return R.ok();
     }
 
@@ -797,6 +821,10 @@ public class DriveController {
         boolean defaultPort = ("http".equals(scheme) && port == 80)
             || ("https".equals(scheme) && port == 443);
         return scheme + "://" + request.getServerName() + (defaultPort ? "" : ":" + port);
+    }
+
+    private static String normalizeSpace(String space) {
+        return space == null || space.isBlank() ? EsSpace.TYPE_PERSONAL : space;
     }
 
     /** 取可读空间的前缀。个人空间无需授权（自己的），共享空间要有成员行。

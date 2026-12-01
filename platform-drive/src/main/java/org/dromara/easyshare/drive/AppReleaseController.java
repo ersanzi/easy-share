@@ -11,6 +11,7 @@ import org.dromara.easyshare.drive.domain.AppManifestVo;
 import org.dromara.easyshare.drive.domain.AppReleaseVo;
 import org.dromara.easyshare.drive.domain.UploadVo;
 import org.dromara.easyshare.drive.service.AppReleaseService;
+import org.dromara.easyshare.drive.service.PermissionSubjectService;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
 
@@ -39,6 +40,7 @@ import java.util.Map;
 public class AppReleaseController {
 
     private final AppReleaseService releaseService;
+    private final PermissionSubjectService subjects;
 
     /**
      * 某平台的最新升级清单。
@@ -73,6 +75,7 @@ public class AppReleaseController {
     @SaCheckRole("superadmin")
     @PostMapping("/admin/uploads")
     public R<UploadVo> prepareUpload(@Validated @RequestBody UploadBo body) {
+        subjects.requireActiveSuperAdmin();
         return R.ok(releaseService.prepareUpload(new AppReleaseService.UploadCommand(
             body.version(), body.platform(), body.kind(), body.filename(),
             body.sizeBytes(), body.sha256(), body.notes())));
@@ -87,6 +90,7 @@ public class AppReleaseController {
     @SaCheckRole("superadmin")
     @PostMapping("/admin/assets/{assetId}/publish")
     public R<Void> publish(@PathVariable("assetId") Long assetId) {
+        subjects.requireActiveSuperAdmin();
         releaseService.publishAsset(assetId);
         return R.ok();
     }
@@ -99,6 +103,7 @@ public class AppReleaseController {
     @SaCheckRole("superadmin")
     @GetMapping("/admin/releases")
     public R<List<AppReleaseVo>> listReleases() {
+        subjects.requireActiveSuperAdmin();
         return R.ok(releaseService.listAll());
     }
 
@@ -111,6 +116,7 @@ public class AppReleaseController {
     @SaCheckRole("superadmin")
     @DeleteMapping("/admin/releases/{releaseId}")
     public R<Void> deleteRelease(@PathVariable("releaseId") Long releaseId) {
+        subjects.requireActiveSuperAdmin();
         releaseService.deleteRelease(releaseId);
         return R.ok();
     }
