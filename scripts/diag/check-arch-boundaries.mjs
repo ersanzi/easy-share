@@ -57,10 +57,8 @@ const RATCHET_ALLOWLIST = {
   pythonDeprecated422: [],
   pythonDuplicateSqliteConnect: [],
   pythonDuplicateOpenAIClient: [],
-  // 含中文的 .ps1 必须带 UTF-8 BOM（AGENTS 关键坑：PS 5.1 按 GBK 读无 BOM 脚本）
-  ps1MissingUtf8Bom: [
-    'skills/minutes-from-transcript/scripts/install.ps1',
-  ],
+  // 已清零：含中文的 .ps1 全部带 UTF-8 BOM（AGENTS 关键坑：PS 5.1 按 GBK 读无 BOM 脚本）
+  ps1MissingUtf8Bom: [],
 };
 
 export function evaluateRatchet(ruleName, detectedFiles, allowlist) {

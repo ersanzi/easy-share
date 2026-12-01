@@ -1,4 +1,4 @@
-# 一键安装（Windows PowerShell）
+﻿# 一键安装（Windows PowerShell）
 # 用法：powershell -ExecutionPolicy Bypass -File install.ps1
 #       powershell -ExecutionPolicy Bypass -File install.ps1 -UseVenv   （建 .venv，避免污染系统环境）
 param([switch]$UseVenv)

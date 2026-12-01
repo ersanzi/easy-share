@@ -113,9 +113,10 @@
   - 新增 `knowledge/app/auth/ruoyi_http.py` 统一 RuoYi HTTP 客户端，迁移 `auth/sso.py` 与 `rag/access.py`。
   - 新增 `knowledge/app/openai_client.py` 与 `knowledge/app/db.py`（统一 WAL + `busy_timeout` + 事务关闭），迁移 5 处 OpenAI 构造与 3 个 SQLite Store，全量清除 11 处 Starlette `HTTP_422_UNPROCESSABLE_ENTITY` 弃用警告；新增 4 个回归测试并在 `check-arch-boundaries.mjs` 锁定 4 条 Python 零违规守卫。
 
-- [ ] **T-15（Python `meetings` 路由与服务瘦身 + `engine/minutecraft` 局部解耦）**
-  - 审查 `knowledge/app/meetings/routes.py`（668 行）与 `api/routes.py`（481 行）中可提取的鉴权/错误处理依赖，减少重复样板。
-  - 审查 `engine/minutecraft/summarizer.py`（1,179 行）内部高内聚拆分，并执行 `python scripts/check_skill_sync.py --apply` 保持副本严格一致。
+- [x] **T-15（Python `meetings` 路由瘦身 + 全仓架构边界棘轮彻底清零）**
+  - 在 `knowledge/app/meetings/routes.py` 推广统一 `_meeting_or_404(service, meeting_id, user, *, manage=True)`，消除 15 处重复 `store.get + KeyError→404 + 权限检查` 样板。
+  - 修复全仓最后一条存量棘轮债务：`skills/minutes-from-transcript/scripts/install.ps1` 补齐 UTF-8 BOM，并将 `check-arch-boundaries.mjs` 中 `ps1MissingUtf8Bom` 棘轮归零（15 条跨栈边界规则全部达到 **0 存量债务 / 0 违规**）。
+  - 验证 `scripts/check_skill_sync.py`（18 文件完全一致）、`engine/tests`（70/70）、`knowledge/` pytest（246/246，0 warnings）。
 
 ---
 

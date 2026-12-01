@@ -72,6 +72,19 @@ def _ensure_manageable(meta: dict, user: dict | None) -> None:
     raise HTTPException(status.HTTP_404_NOT_FOUND, "会议不存在")
 
 
+def _meeting_or_404(service, meeting_id: str, user: dict | None, *, manage: bool = True) -> dict:
+    """加载会议记录并按需校验可见或可管理权限；缺失/越权统一返回 404。"""
+    try:
+        meta = service.store.get(meeting_id)
+    except KeyError as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "会议不存在") from exc
+    if manage:
+        _ensure_manageable(meta, user)
+    else:
+        _ensure_visible(meta, user)
+    return meta
+
+
 @router.get("/meetings/templates")
 def list_templates() -> dict:
     """内置总结模板列表（无需鉴权数据，公开只读）。"""
@@ -291,11 +304,7 @@ def delete_hotword(word: str, request: Request) -> dict:
 def retranscribe_meeting(meeting_id: str, request: Request) -> dict:
     """重新转写整场（加了热词后让老记录重跑全管线），异步受理。"""
     service = _meetings(request)
-    try:
-        meta = service.store.get(meeting_id)
-    except KeyError as exc:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "会议不存在") from exc
-    _ensure_manageable(meta, _current_user(request))
+    _meeting_or_404(service, meeting_id, _current_user(request))
     try:
         return service.retranscribe(meeting_id)
     except ValueError as exc:
@@ -346,22 +355,13 @@ def _visible(meta: dict, user: dict | None) -> bool:
 @router.get("/meetings/{meeting_id}")
 def get_meeting(meeting_id: str, request: Request) -> dict:
     service = _meetings(request)
-    try:
-        meta = service.store.get(meeting_id)
-    except KeyError as exc:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "会议不存在") from exc
-    _ensure_visible(meta, _current_user(request))
-    return meta
+    return _meeting_or_404(service, meeting_id, _current_user(request), manage=False)
 
 
 @router.delete("/meetings/{meeting_id}")
 def delete_meeting(meeting_id: str, request: Request) -> dict:
     service = _meetings(request)
-    try:
-        meta = service.store.get(meeting_id)
-    except KeyError as exc:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "会议不存在") from exc
-    _ensure_manageable(meta, _current_user(request))
+    _meeting_or_404(service, meeting_id, _current_user(request))
     service.store.delete(meeting_id)
     return {"deleted": True}
 
@@ -370,11 +370,7 @@ def delete_meeting(meeting_id: str, request: Request) -> dict:
 def rename_speaker(meeting_id: str, req: SpeakerRenameRequest, request: Request) -> dict:
     """发言人改名（单次一个，前端逐个提交）。"""
     service = _meetings(request)
-    try:
-        meta = service.store.get(meeting_id)
-    except KeyError as exc:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "会议不存在") from exc
-    _ensure_manageable(meta, _current_user(request))
+    _meeting_or_404(service, meeting_id, _current_user(request))
     name = req.name.strip()
     if not name:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "发言人名称不能为空")
@@ -392,11 +388,7 @@ class SpeakerMergeRequest(BaseModel):
 def merge_speakers(meeting_id: str, req: SpeakerMergeRequest, request: Request) -> dict:
     """合并两位发言人（对标钉钉「合并发言人」：同一人被拆成两簇时一键并回）。"""
     service = _meetings(request)
-    try:
-        meta = service.store.get(meeting_id)
-    except KeyError as exc:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "会议不存在") from exc
-    _ensure_manageable(meta, _current_user(request))
+    _meeting_or_404(service, meeting_id, _current_user(request))
     try:
         return service.merge_speakers(meeting_id, req.from_speaker, req.into_speaker)
     except KeyError as exc:
@@ -415,11 +407,7 @@ class SegmentEditRequest(BaseModel):
 def update_segment(meeting_id: str, index: int, req: SegmentEditRequest, request: Request) -> dict:
     """编辑转写正文的某一句（对标钉钉逐字稿可编辑），返回更新后的完整记录。"""
     service = _meetings(request)
-    try:
-        meta = service.store.get(meeting_id)
-    except KeyError as exc:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "会议不存在") from exc
-    _ensure_manageable(meta, _current_user(request))
+    _meeting_or_404(service, meeting_id, _current_user(request))
     try:
         return service.update_segment(meeting_id, index, req.text)
     except KeyError as exc:
@@ -432,11 +420,7 @@ def update_segment(meeting_id: str, index: int, req: SegmentEditRequest, request
 def regenerate_keywords(meeting_id: str, request: Request) -> dict:
     """单独补跑关键词区块（LLM 调用，慢链路），返回更新后的完整记录。"""
     service = _meetings(request)
-    try:
-        meta = service.store.get(meeting_id)
-    except KeyError as exc:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "会议不存在") from exc
-    _ensure_manageable(meta, _current_user(request))
+    _meeting_or_404(service, meeting_id, _current_user(request))
     try:
         return service.regenerate_keywords(meeting_id)
     except ValueError as exc:
@@ -452,15 +436,6 @@ class TodoBody(BaseModel):
     owner_hint: str | None = None
     due_hint: str | None = None
     done: bool | None = None
-
-
-def _meeting_or_404(service, meeting_id: str, user: dict | None) -> dict:
-    try:
-        meta = service.store.get(meeting_id)
-    except KeyError as exc:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "会议不存在") from exc
-    _ensure_manageable(meta, user)
-    return meta
 
 
 @router.post("/meetings/{meeting_id}/todos")
@@ -511,11 +486,7 @@ def delete_todo(meeting_id: str, todo_id: str, request: Request) -> dict:
 def regenerate_mindmap(meeting_id: str, request: Request) -> dict:
     """重新生成思维导图大纲（LLM 调用，数秒到数十秒），返回更新后的完整记录。"""
     service = _meetings(request)
-    try:
-        meta = service.store.get(meeting_id)
-    except KeyError as exc:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "会议不存在") from exc
-    _ensure_manageable(meta, _current_user(request))
+    _meeting_or_404(service, meeting_id, _current_user(request))
     try:
         service.regenerate_mindmap(meeting_id)
     except ValueError as exc:
@@ -545,11 +516,7 @@ class SummaryRegenBody(BaseModel):
 def regenerate_summary(meeting_id: str, body: SummaryRegenBody | None = None, request: Request = None) -> dict:
     """按模板重新生成总结（LLM 调用，慢链路）。缺省用记录已有模板。"""
     service = _meetings(request)
-    try:
-        meta = service.store.get(meeting_id)
-    except KeyError as exc:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "会议不存在") from exc
-    _ensure_manageable(meta, _current_user(request))
+    meta = _meeting_or_404(service, meeting_id, _current_user(request))
     template_id = (body.template_id if body else "") or str(meta.get("template_id") or "meeting-minutes")
     try:
         return service.regenerate_summary(meeting_id, template_id)
@@ -576,11 +543,7 @@ class MeetingAskBody(BaseModel):
 def ask_meeting(meeting_id: str, body: MeetingAskBody, request: Request) -> dict:
     """对本条听记提问（纪要+转写全文进上下文，LLM 慢链路），返回 {"answer": str}。"""
     service = _meetings(request)
-    try:
-        meta = service.store.get(meeting_id)
-    except KeyError as exc:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "会议不存在") from exc
-    _ensure_visible(meta, _current_user(request))
+    _meeting_or_404(service, meeting_id, _current_user(request), manage=False)
     try:
         return service.ask(
             meeting_id,
@@ -595,11 +558,7 @@ def ask_meeting(meeting_id: str, body: MeetingAskBody, request: Request) -> dict
 def export_meeting_markdown(meeting_id: str, request: Request) -> Response:
     """备忘录 Markdown 导出（纪要/要点/待办/转写全文）。"""
     service = _meetings(request)
-    try:
-        meta = service.store.get(meeting_id)
-    except KeyError as exc:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "会议不存在") from exc
-    _ensure_visible(meta, _current_user(request))
+    meta = _meeting_or_404(service, meeting_id, _current_user(request), manage=False)
     _, markdown, _ = service.archive_markdown(meeting_id)
     return _attachment_response(f"{meta['title']} 备忘录.md", markdown, "text/markdown; charset=utf-8")
 
@@ -608,11 +567,7 @@ def export_meeting_markdown(meeting_id: str, request: Request) -> Response:
 def export_meeting_docx(meeting_id: str, request: Request, with_transcript: bool = False) -> Response:
     """纪要 Word 导出（钉钉版式，python-docx 生成）；with_transcript=true 附转写全文附页。"""
     service = _meetings(request)
-    try:
-        meta = service.store.get(meeting_id)
-    except KeyError as exc:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "会议不存在") from exc
-    _ensure_visible(meta, _current_user(request))
+    _meeting_or_404(service, meeting_id, _current_user(request), manage=False)
     try:
         filename, content = service.export_docx(meeting_id, with_transcript=with_transcript)
     except ValueError as exc:
@@ -625,11 +580,7 @@ def export_meeting_docx(meeting_id: str, request: Request, with_transcript: bool
 @router.get("/meetings/{meeting_id}/audio")
 def meeting_audio(meeting_id: str, request: Request) -> FileResponse:
     service = _meetings(request)
-    try:
-        meta = service.store.get(meeting_id)
-    except KeyError as exc:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "会议不存在") from exc
-    _ensure_visible(meta, _current_user(request))
+    meta = _meeting_or_404(service, meeting_id, _current_user(request), manage=False)
     path = service.store.audio_path(meeting_id)
     if not path.is_file():
         raise HTTPException(status.HTTP_404_NOT_FOUND, "音频文件不存在")
@@ -640,11 +591,7 @@ def meeting_audio(meeting_id: str, request: Request) -> FileResponse:
 def archive_meeting(meeting_id: str, request: Request) -> IngestResponse:
     """把会议纪要+转写归档进知识库，之后可被知识问答检索引用。"""
     service = _meetings(request)
-    try:
-        meta = service.store.get(meeting_id)
-    except KeyError as exc:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "会议不存在") from exc
-    _ensure_manageable(meta, _current_user(request))
+    _meeting_or_404(service, meeting_id, _current_user(request))
 
     services = _services(request)
     filename, markdown, owner = service.archive_markdown(meeting_id)
