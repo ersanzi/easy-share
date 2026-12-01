@@ -82,10 +82,11 @@
   - 提取 `service/ReleaseArtifactSupport.java`（统一正则校验、时间格式化、对象前缀、O(1) `metadataAt` 发布校验、预签名下载）。
   - 迁移 `AppReleaseService` 与 `PluginService` 删除重复代码，同时修复 `PluginService.marketList()` 的 O(P×A) 全表扫描与 `AppReleaseService.latest()` 的 N+1 查询，新增 `ReleaseArtifactServicesTest`。
 
-- [ ] **T-11（Java 领域基础工具与主体查询收口 + N+1 治理）**
-  - 抽取 `service/DriveSpaceResolver.java`（空间归一、`ownerIdOf`、`prefixOf`）与 `service/DriveIds.java`（唯一 Snowflake 字符串 ID 解析、部门 CSV 编解码、时间转换）。
-  - 路由 `FileRoleService` 和 `PermissionRoleService` 的有效账号/部门校验回归 `PermissionSubjectService`（唯一真相源），消除 `FileRoleService -> DriveFileService` 静态循环依赖，删除未使用的 `SpaceService.sysUserDeptMapper` 和死方法 `DriveFileService.bumpVersion`。
-  - 抽取批量展示名查询 `UserDisplayService` 消除 `DriveController.uploaderNamesOf`、`SpaceController.sharedMembers`、`FileRoleService.memberViewsOf` 的 N+1 与控制器直连 Mapper。
+- [x] **T-11（Java 领域基础工具、头像/展示名下沉与死代码清理 + N+1 治理）**
+  - 新增 `service/DriveIds.java`（雪花 ID 解析 + 部门 CSV 解析）消除 `FileRoleService -> DriveFileService` 静态循环依赖与 3 处重复 ID 解析。
+  - 新增 `service/UserDisplayService.java`（批量 `selectByIds` 账号/部门展示名解析）和 `service/UserProfileService.java`（头像持久化与魔数嗅探下沉），彻底消除 `SpaceController`、`DriveController`、`UserProfileController` 全部直连 Mapper 与 `SpaceController.sharedMembers()` N+1 查询。
+  - 删除未使用的 `SpaceService.sysUserDeptMapper` 字段和死方法 `DriveFileService.bumpVersion`。
+  - 新增 `UserDisplayAndProfileServiceTest`（3 用例），Maven 329/329 通过，`javaControllerImportsMapper` 棘轮归零（全仓 15 条边界规则仅余 1 条 `.ps1` BOM 存量项）。
 
 - [ ] **T-12（Java 权限边界缺口闭合 + 单传/分片一致性）**
   - 收口 `DriveController.versions` / `restoreVersion` / `share` / `recycle` 及 `ShareDownloadFilter` 的空间/文件角色权限检查，补齐完整 JUnit 契约测试。

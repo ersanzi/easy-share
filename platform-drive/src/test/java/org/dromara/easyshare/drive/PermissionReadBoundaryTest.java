@@ -43,7 +43,7 @@ class PermissionReadBoundaryTest {
     private final PermissionRoleService roles = new PermissionRoleService(roleRows, bindings, flags, users, depts, subjects, writes);
     private final UserPermissionController permissions = new UserPermissionController(features, roles, writes);
     private final SpaceController spaceController = new SpaceController(spaces, usage, capacity,
-        properties, users, depts, features, subjects);
+        properties, new UserDisplayService(users, depts), features, subjects);
     private SysUserDept actor;
     private SysDeptRow department;
     private MockedStatic<LoginHelper> login;
@@ -134,6 +134,7 @@ class PermissionReadBoundaryTest {
         EsSpaceMember grant = new EsSpaceMember();
         grant.setMemberType("dept"); grant.setUserId(100L); grant.setPermission("read");
         when(spaces.listSharedMembers()).thenReturn(List.of(grant));
+        when(depts.selectByIds(anyCollection())).thenReturn(List.of(department));
         when(spaces.listDepts()).thenReturn(List.of(department));
 
         assertFalse(features.of(1L).drive());

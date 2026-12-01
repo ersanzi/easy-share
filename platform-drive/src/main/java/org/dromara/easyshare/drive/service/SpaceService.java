@@ -28,7 +28,6 @@ public class SpaceService {
     private final EsSpaceMemberMapper memberMapper;
     private final SpaceUsageService usageService;
     private final CapacityService capacityService;
-    private final org.dromara.easyshare.drive.mapper.SysUserDeptMapper sysUserDeptMapper;
     private final org.dromara.easyshare.drive.mapper.SysDeptRowMapper sysDeptRowMapper;
     private final FeaturePermissionService featurePermission;
     private final PermissionSubjectService subjects;

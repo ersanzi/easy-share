@@ -109,7 +109,7 @@ public class FileRoleService {
         boolean restricted = row.getVisibleDepts() != null && !row.getVisibleDepts().isBlank();
         if (restricted) {
             // 3. 受限文件：部门命中 → download（今天语义：可见即可下载）；无行未命中 → 不可见
-            if (deptId != null && DriveFileService.deptListContains(row.getVisibleDepts(), deptId)) {
+            if (deptId != null && DriveIds.deptListContains(row.getVisibleDepts(), deptId)) {
                 return ROLE_DOWNLOAD;
             }
             return null;
@@ -379,7 +379,7 @@ public class FileRoleService {
                 catch (NumberFormatException e) { throw new ServiceException("部门标识非法"); }
                 // 失效的既有条目允许保留或移除，但不能重新添加。
                 if (deptId <= 0) throw new ServiceException("部门标识非法");
-                if (before != null && DriveFileService.deptListContains(before, deptId)) continue;
+                if (before != null && DriveIds.deptListContains(before, deptId)) continue;
                 SysDeptRow dept = sysDeptRowMapper.selectById(deptId);
                 if (dept == null || !"0".equals(dept.getStatus()) || !"0".equals(dept.getDelFlag()))
                     throw new ServiceException("部门不存在或已停用");

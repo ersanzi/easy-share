@@ -104,9 +104,6 @@ public class KnowledgeAclService {
             : DriveKeys.userPrefix(row.getOwnerId()), DriveKeys.requireUserPath(row.getFilePath()));
     }
     private static Long parseId(String id) {
-        try {
-            if (id == null || !id.matches("[1-9][0-9]{0,18}")) throw new NumberFormatException();
-            return Long.parseLong(id);
-        } catch (NumberFormatException ex) { throw new ServiceException("文件标识非法"); }
+        return DriveIds.parsePositiveId(id, "文件标识非法");
     }
 }

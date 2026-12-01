@@ -128,7 +128,7 @@ class PermissionLifecycleTest {
     @Test void disabledSpaceAndInvalidPermissionCannotYieldFileAccess() {
         EsSpaceMapper spaces = mock(EsSpaceMapper.class);
         EsSpaceMemberMapper members = mock(EsSpaceMemberMapper.class);
-        SpaceService service = new SpaceService(spaces, members, null, null, users, depts, features, subjects, writes);
+        SpaceService service = new SpaceService(spaces, members, null, null, depts, features, subjects, writes);
         EsSpace shared = new EsSpace(); shared.setStatus("1"); when(spaces.selectById(1L)).thenReturn(shared);
         assertNull(service.sharedPermissionOf(7L));
         verifyNoInteractions(members);
@@ -139,7 +139,7 @@ class PermissionLifecycleTest {
 
     @Test void invalidSpaceGrantFailsBeforeWritingAndRevocationRemainsPossible() {
         EsSpaceMemberMapper members = mock(EsSpaceMemberMapper.class);
-        SpaceService service = new SpaceService(mock(EsSpaceMapper.class), members, null, null, users, depts, features, subjects, writes);
+        SpaceService service = new SpaceService(mock(EsSpaceMapper.class), members, null, null, depts, features, subjects, writes);
         target.setStatus("1");
         assertThrows(ServiceException.class, () -> service.grantSharedTo("user", 8L, "write"));
         assertThrows(ServiceException.class, () -> service.grantSharedTo("dept", 999L, "write"));

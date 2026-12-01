@@ -37,7 +37,7 @@ class KnowledgeAclControllerTest {
         var shared = new EsSpace(); shared.setStatus("0"); shared.setQuotaBytes(-1L);
         when(spacesMapper.selectById(1L)).thenReturn(shared);
         var spaces = new SpaceService(spacesMapper, spaceMembers, mock(SpaceUsageService.class),
-            mock(CapacityService.class), users, depts, features, subjects, writes);
+            mock(CapacityService.class), depts, features, subjects, writes);
         var fileRoles = new FileRoleService(members, files, spaces, users, depts, writes);
         storage = mock(DriveStorage.class);
         var properties = new DriveProperties(); properties.setBucket("easyshare");

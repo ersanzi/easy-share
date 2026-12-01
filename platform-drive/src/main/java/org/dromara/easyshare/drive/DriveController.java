@@ -74,11 +74,8 @@ public class DriveController {
     private final DriveUploadService uploadService;
     private final DriveMoveService moveService;
     private final org.dromara.easyshare.drive.service.DriveChangeLogService changeLogService;
-    /**
-     * 系统用户只读投影，仅用于把 es_file.upload_by 还原成可读名字。
-     * 与 SpaceService 共用同一个 Mapper（同一张 sys_user 投影），不再单独建 DAO。
-     */
-    private final org.dromara.easyshare.drive.mapper.SysUserDeptMapper sysUserDeptMapper;
+    /** 账号展示名批量查询服务（把 es_file.upload_by 还原成可读名字）。 */
+    private final org.dromara.easyshare.drive.service.UserDisplayService userDisplayService;
     /** 星标 / 最近访问 */
     private final org.dromara.easyshare.drive.service.FileMarkService markService;
     /** 文件分享 */
@@ -200,21 +197,7 @@ public class DriveController {
             .map(EsFile::getUploadBy)
             .filter(id -> id != null && id > 0)
             .collect(Collectors.toSet());
-        if (ids.isEmpty()) {
-            return Map.of();
-        }
-        Map<Long, String> names = new java.util.HashMap<>();
-        for (SysUserDept user : sysUserDeptMapper.selectByIds(ids)) {
-            if (user.getUserId() == null) {
-                continue;
-            }
-            String name = user.getNickName() != null && !user.getNickName().isBlank()
-                ? user.getNickName() : user.getUserName();
-            if (name != null && !name.isBlank()) {
-                names.put(user.getUserId(), name);
-            }
-        }
-        return names;
+        return userDisplayService.userNamesById(ids);
     }
 
     /**

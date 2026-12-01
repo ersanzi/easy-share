@@ -57,7 +57,7 @@ class DriveChangesAuthorizationTest {
         when(changes.currentVersion(anyString(), anyLong())).thenReturn(10L);
         controller = new DriveController(storage, spaces, mock(SpaceUsageService.class), files,
             roles, mock(DriveUploadService.class), mock(DriveMoveService.class), changes,
-            users, mock(FileMarkService.class), mock(ShareService.class),
+            new UserDisplayService(users, mock(SysDeptRowMapper.class)), mock(FileMarkService.class), mock(ShareService.class),
             mock(DriveRecycleService.class), mock(FileVersionService.class));
         login = mockStatic(LoginHelper.class);
         login.when(LoginHelper::getUserId).thenReturn(7L);

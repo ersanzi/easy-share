@@ -37,12 +37,8 @@ const relPath = (abs) => path.relative(repoRoot, abs).replace(/\\/g, '/');
 const RATCHET_ALLOWLIST = {
   // 已清零（T-09）：Service 禁止反向依赖任何 *Controller
   javaServiceImportsController: [],
-  // T-11 / T-13 完成后清零
-  javaControllerImportsMapper: [
-    'platform-drive/src/main/java/org/dromara/easyshare/drive/DriveController.java',
-    'platform-drive/src/main/java/org/dromara/easyshare/drive/SpaceController.java',
-    'platform-drive/src/main/java/org/dromara/easyshare/drive/UserProfileController.java',
-  ],
+  // 已清零（T-09 + T-11）：Controller 禁止直接依赖 Mapper，统一经由 Service 层
+  javaControllerImportsMapper: [],
   // 已清零（T-09）：Controller 禁止抛裸 IllegalArgumentException，统一抛 ServiceException
   javaControllerThrowsRawIAE: [],
   // 已清零：前端组件禁止直接 import wailsjs/go/*，必须经由 services/core.ts

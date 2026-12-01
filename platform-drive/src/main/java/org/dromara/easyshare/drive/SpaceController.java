@@ -12,8 +12,12 @@ import org.dromara.easyshare.drive.domain.EsSpace;
 import org.dromara.easyshare.drive.domain.EsSpaceMember;
 import org.dromara.easyshare.drive.domain.SpaceVo;
 import org.dromara.easyshare.drive.service.CapacityService;
+import org.dromara.easyshare.drive.service.DriveIds;
+import org.dromara.easyshare.drive.service.FeaturePermissionService;
+import org.dromara.easyshare.drive.service.PermissionSubjectService;
 import org.dromara.easyshare.drive.service.SpaceService;
 import org.dromara.easyshare.drive.service.SpaceUsageService;
+import org.dromara.easyshare.drive.service.UserDisplayService;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
 
@@ -44,10 +48,9 @@ public class SpaceController {
     private final SpaceUsageService usageService;
     private final CapacityService capacityService;
     private final DriveProperties properties;
-    private final org.dromara.easyshare.drive.mapper.SysUserDeptMapper userDeptMapper;
-    private final org.dromara.easyshare.drive.mapper.SysDeptRowMapper deptRowMapper;
-    private final org.dromara.easyshare.drive.service.FeaturePermissionService featurePermission;
-    private final org.dromara.easyshare.drive.service.PermissionSubjectService subjects;
+    private final UserDisplayService userDisplayService;
+    private final FeaturePermissionService featurePermission;
+    private final PermissionSubjectService subjects;
 
     /**
      * 当前登录账号可见的空间：个人空间 + 有权限时的共享空间。
@@ -144,19 +147,23 @@ public class SpaceController {
     @GetMapping("/admin/shared-members")
     public R<List<MemberVo>> sharedMembers() {
         subjects.requireActiveSuperAdmin();
-        List<MemberVo> result = new ArrayList<>();
-        for (org.dromara.easyshare.drive.domain.EsSpaceMember member : spaceService.listSharedMembers()) {
-            String name = "";
-            if (org.dromara.easyshare.drive.domain.EsSpaceMember.TYPE_DEPT.equals(member.getMemberType())) {
-                var dept = deptRowMapper.selectById(member.getUserId());
-                name = dept == null ? "" : dept.getDeptName();
+        List<EsSpaceMember> members = spaceService.listSharedMembers();
+        List<Long> userIds = new ArrayList<>();
+        List<Long> deptIds = new ArrayList<>();
+        for (EsSpaceMember member : members) {
+            if (EsSpaceMember.TYPE_DEPT.equals(member.getMemberType())) {
+                deptIds.add(member.getUserId());
             } else {
-                var user = userDeptMapper.selectById(member.getUserId());
-                if (user != null) {
-                    name = user.getNickName() == null || user.getNickName().isBlank()
-                        ? user.getUserName() : user.getNickName();
-                }
+                userIds.add(member.getUserId());
             }
+        }
+        Map<Long, String> userNames = userDisplayService.userNamesById(userIds);
+        Map<Long, String> deptNames = userDisplayService.deptNamesById(deptIds);
+        List<MemberVo> result = new ArrayList<>(members.size());
+        for (EsSpaceMember member : members) {
+            String name = EsSpaceMember.TYPE_DEPT.equals(member.getMemberType())
+                ? deptNames.getOrDefault(member.getUserId(), "")
+                : userNames.getOrDefault(member.getUserId(), "");
             result.add(new MemberVo(member.getMemberType(), String.valueOf(member.getUserId()),
                 member.getPermission(), name));
         }
@@ -225,19 +232,7 @@ public class SpaceController {
      * 解析前端传来的雪花 ID 字符串。只放行纯数字，避免脏值进到 SQL 条件里。
      */
     private static Long parseId(String raw) {
-        if (raw == null || raw.isBlank()) {
-            throw new org.dromara.common.core.exception.ServiceException("账号标识不能为空");
-        }
-        for (int i = 0; i < raw.length(); i++) {
-            if (raw.charAt(i) < '0' || raw.charAt(i) > '9') {
-                throw new org.dromara.common.core.exception.ServiceException("账号标识非法");
-            }
-        }
-        try {
-            return Long.parseLong(raw);
-        } catch (NumberFormatException e) {
-            throw new org.dromara.common.core.exception.ServiceException("账号标识非法");
-        }
+        return DriveIds.parseNumericId(raw, "账号标识不能为空", "账号标识非法");
     }
 
     /**

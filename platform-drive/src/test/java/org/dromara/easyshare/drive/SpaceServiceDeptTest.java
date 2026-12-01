@@ -49,7 +49,7 @@ class SpaceServiceDeptTest {
         FeaturePermissionService permission = mock(FeaturePermissionService.class);
         when(permission.sharedFeatureEnabled(anyLong())).thenReturn(true);
         service = new SpaceService(spaceMapper, memberMapper, usageService, capacityService,
-            userMapper, deptMapper, permission, PermissionTestFixtures.directory(userMapper, deptMapper),
+            deptMapper, permission, PermissionTestFixtures.directory(userMapper, deptMapper),
             mock(PermissionWriteService.class));
         var shared = new org.dromara.easyshare.drive.domain.EsSpace(); shared.setStatus("0");
         when(spaceMapper.selectById(1L)).thenReturn(shared);

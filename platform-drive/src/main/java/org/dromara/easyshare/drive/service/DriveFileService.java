@@ -509,14 +509,6 @@ public class DriveFileService {
     }
 
     /**
-     * 版本号递增点（同名覆盖上传唯一入口）。NULL 视为存量行（列上线前已登记），
-     * 从 0 起算——首次覆盖后落到 1。
-     */
-    private static long bumpVersion(EsFile row) {
-        return (row.getVersionId() == null ? 0L : row.getVersionId()) + 1L;
-    }
-
-    /**
      * 软删：目录行置 state='recycled'，保留 file_path 并快照 origin_path，
      * RustFS 对象不动（还原时同键复位，无需搬对象）。
      *
@@ -807,12 +799,7 @@ public class DriveFileService {
     }
 
     public static boolean deptListContains(String csv, long deptId) {
-        for (String part : csv.split(",")) {
-            if (part.trim().equals(String.valueOf(deptId))) {
-                return true;
-            }
-        }
-        return false;
+        return DriveIds.deptListContains(csv, deptId);
     }
 
     /**
