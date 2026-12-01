@@ -4,7 +4,6 @@ import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import lombok.RequiredArgsConstructor;
 import org.dromara.common.core.exception.ServiceException;
 import org.dromara.easyshare.drive.DriveKeys;
-import org.dromara.easyshare.drive.DriveObject;
 import org.dromara.easyshare.drive.DriveStorage;
 import org.dromara.easyshare.drive.domain.AppManifestVo;
 import org.dromara.easyshare.drive.domain.AppReleaseVo;
@@ -16,14 +15,11 @@ import org.dromara.easyshare.drive.mapper.EsAppReleaseMapper;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.time.LocalDateTime;
-import java.time.format.DateTimeFormatter;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
-import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 /**
@@ -46,14 +42,6 @@ public class AppReleaseService {
     private final EsAppReleaseAssetMapper assetMapper;
     private final DriveStorage storage;
 
-    /** 版本号：数字段 + 可选预发布后缀，如 0.1.0、0.1.0-preview.1 */
-    private static final Pattern VERSION_PATTERN = Pattern.compile("^\\d+(\\.\\d+)*(-[0-9A-Za-z.\\-]+)?$");
-
-    /** 文件名：单段、无路径分隔——拼对象键时不能逃出 releases/{version}/ 前缀 */
-    private static final Pattern FILENAME_PATTERN = Pattern.compile("^[A-Za-z0-9._-]{1,120}$");
-
-    private static final Pattern SHA256_PATTERN = Pattern.compile("^[0-9a-fA-F]{64}$");
-
     private static final Set<String> PLATFORMS = Set.of(
         EsAppReleaseAsset.PLATFORM_WINDOWS, EsAppReleaseAsset.PLATFORM_MACOS);
 
@@ -61,9 +49,6 @@ public class AppReleaseService {
         EsAppReleaseAsset.KIND_INSTALLER, EsAppReleaseAsset.KIND_DMG, EsAppReleaseAsset.KIND_ZIP);
 
     private static final String RELEASE_PREFIX = "releases/";
-
-    /** 对外时间格式（清单 publishedAt / 管理列表 createTime） */
-    private static final DateTimeFormatter TIME_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
     /**
      * 上传准备：建/复用版本与资产（pending），返回预签名 PUT URL。
@@ -74,14 +59,13 @@ public class AppReleaseService {
      */
     @Transactional(rollbackFor = Exception.class)
     public UploadVo prepareUpload(UploadCommand bo) {
-        String version = requireMatch(VERSION_PATTERN, bo.version(), "版本号格式非法（示例 0.1.0 / 0.1.0-preview.1）");
-        String filename = requireMatch(FILENAME_PATTERN, bo.filename(), "文件名只允许字母数字与 . _ - 且不含路径");
-        String sha256 = requireMatch(SHA256_PATTERN, bo.sha256(), "sha256 必须是 64 位十六进制");
+        String version = ReleaseArtifactSupport.requireVersion(
+            bo.version(), "版本号格式非法（示例 0.1.0 / 0.1.0-preview.1）");
+        String filename = ReleaseArtifactSupport.requireFilename(bo.filename());
+        String sha256 = ReleaseArtifactSupport.requireSha256(bo.sha256());
         String platform = requirePlatform(bo.platform());
         String kind = requireKind(bo.kind());
-        if (bo.sizeBytes() == null || bo.sizeBytes() <= 0) {
-            throw new ServiceException("文件大小必须为正数");
-        }
+        long sizeBytes = ReleaseArtifactSupport.requirePositiveSize(bo.sizeBytes());
 
         EsAppRelease release = releaseMapper.selectOne(Wrappers.<EsAppRelease>lambdaQuery()
             .eq(EsAppRelease::getVersion, version));
@@ -108,8 +92,8 @@ public class AppReleaseService {
         asset.setPlatform(platform);
         asset.setKind(kind);
         asset.setFilename(filename);
-        asset.setSizeBytes(bo.sizeBytes());
-        asset.setSha256(sha256.toLowerCase());
+        asset.setSizeBytes(sizeBytes);
+        asset.setSha256(sha256);
         asset.setObjectKey(DriveKeys.keyAt(prefix, filename));
         asset.setStatus(EsAppReleaseAsset.STATUS_PENDING);
         if (asset.getId() == null) {
@@ -131,15 +115,8 @@ public class AppReleaseService {
         if (EsAppReleaseAsset.STATUS_PUBLISHED.equals(asset.getStatus())) {
             return;
         }
-        DriveObject uploaded = storage.listAt(prefixOfVersion(asset)).stream()
-            .filter(o -> asset.getFilename().equals(o.path()))
-            .findFirst()
-            .orElseThrow(() -> new ServiceException(
-                "对象存储中找不到 " + asset.getObjectKey() + "，请先完成直传再发布"));
-        if (uploaded.size() != asset.getSizeBytes()) {
-            throw new ServiceException(String.format(
-                "对象大小与清单不一致：登记 %d 字节，实际上传 %d 字节", asset.getSizeBytes(), uploaded.size()));
-        }
+        ReleaseArtifactSupport.verifyUploadedObject(
+            storage, RELEASE_PREFIX, asset.getObjectKey(), asset.getFilename(), asset.getSizeBytes());
         asset.setStatus(EsAppReleaseAsset.STATUS_PUBLISHED);
         assetMapper.updateById(asset);
     }
@@ -160,15 +137,14 @@ public class AppReleaseService {
         }
         Map<Long, List<EsAppReleaseAsset>> byRelease = published.stream()
             .collect(Collectors.groupingBy(EsAppReleaseAsset::getReleaseId));
-        EsAppRelease release = byRelease.keySet().stream()
-            .map(releaseMapper::selectById)
+        EsAppRelease release = releaseMapper.selectByIds(byRelease.keySet()).stream()
             .filter(Objects::nonNull)
             .max(Comparator.comparing(EsAppRelease::getCreateTime,
                     Comparator.nullsFirst(Comparator.naturalOrder()))
                 .thenComparing(EsAppRelease::getReleaseId))
             .orElseThrow(() -> new ServiceException("发布记录缺失，请检查 es_app_release 表"));
         return new AppManifestVo(release.getVersion(), release.getNotes(),
-            formatTime(release.getCreateTime()),
+            ReleaseArtifactSupport.formatTime(release.getCreateTime()),
             byRelease.get(release.getReleaseId()).stream().map(AppReleaseService::toAssetVo).toList());
     }
 
@@ -180,10 +156,9 @@ public class AppReleaseService {
      */
     public String resolveDownloadUrl(Long assetId) {
         EsAppReleaseAsset asset = requireAsset(assetId);
-        if (!EsAppReleaseAsset.STATUS_PUBLISHED.equals(asset.getStatus())) {
-            throw new ServiceException("该资产未发布");
-        }
-        return storage.presignGetAt(objectPrefix(asset.getObjectKey()), asset.getFilename());
+        return ReleaseArtifactSupport.presignPublishedDownload(
+            storage, RELEASE_PREFIX, asset.getStatus(), EsAppReleaseAsset.STATUS_PUBLISHED,
+            asset.getObjectKey(), asset.getFilename());
     }
 
     /**
@@ -203,7 +178,7 @@ public class AppReleaseService {
             .collect(Collectors.groupingBy(EsAppReleaseAsset::getReleaseId));
         return releases.stream()
             .map(r -> new AppReleaseVo(String.valueOf(r.getReleaseId()), r.getVersion(), r.getNotes(),
-                formatTime(r.getCreateTime()),
+                ReleaseArtifactSupport.formatTime(r.getCreateTime()),
                 byRelease.getOrDefault(r.getReleaseId(), List.of()).stream()
                     .map(AppReleaseService::toAssetVo).toList()))
             .toList();
@@ -220,7 +195,7 @@ public class AppReleaseService {
             .eq(EsAppReleaseAsset::getReleaseId, releaseId));
         for (EsAppReleaseAsset asset : assets) {
             // S3 删除幂等：对象不存在也返回成功
-            storage.deleteAt(objectPrefix(asset.getObjectKey()), asset.getFilename());
+            storage.deleteAt(ReleaseArtifactSupport.objectPrefix(asset.getObjectKey(), RELEASE_PREFIX), asset.getFilename());
             assetMapper.deleteById(asset.getId());
         }
         releaseMapper.deleteById(releaseId);
@@ -228,14 +203,6 @@ public class AppReleaseService {
 
     /**
      * 上传准备请求。
-     *
-     * @param version   版本号
-     * @param platform  windows / macos
-     * @param kind      installer / dmg / zip
-     * @param filename  原始文件名
-     * @param sizeBytes 字节数
-     * @param sha256    文件 SHA256（发布方本地计算）
-     * @param notes     更新说明（可空）
      */
     public record UploadCommand(
         String version,
@@ -265,16 +232,6 @@ public class AppReleaseService {
         return RELEASE_PREFIX + version + "/";
     }
 
-    private static String prefixOfVersion(EsAppReleaseAsset asset) {
-        return objectPrefix(asset.getObjectKey());
-    }
-
-    /** 对象键 releases/{version}/{filename} → 前缀 releases/{version}/ */
-    private static String objectPrefix(String objectKey) {
-        int slash = objectKey.lastIndexOf('/');
-        return slash >= 0 ? objectKey.substring(0, slash + 1) : RELEASE_PREFIX;
-    }
-
     private static String requirePlatform(String raw) {
         String value = raw == null ? "" : raw.trim();
         if (!PLATFORMS.contains(value)) {
@@ -289,17 +246,5 @@ public class AppReleaseService {
             throw new ServiceException("kind 只允许 installer、dmg 或 zip");
         }
         return value;
-    }
-
-    private static String requireMatch(Pattern pattern, String raw, String message) {
-        String value = raw == null ? "" : raw.trim();
-        if (!pattern.matcher(value).matches()) {
-            throw new ServiceException(message);
-        }
-        return value;
-    }
-
-    private static String formatTime(LocalDateTime time) {
-        return time == null ? null : TIME_FORMAT.format(time);
     }
 }
