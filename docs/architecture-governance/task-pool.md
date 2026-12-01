@@ -57,15 +57,16 @@
   - 在 `internal/knowledge/client.go` 抽取统一 `doAuthRequest` / `doAuthJSON` 消除 7 处重复鉴权/状态码/错误读取样板，并按领域拆出 `internal/knowledge/meetings.go`（-136 行重复代码）。
   - 在 `internal/api/knowledge.go` 抽取 `requireKnowledgeSession` / `clearDeadlines` / `proxyKnowledge` / `proxyKnowledgeWithSession`，按领域拆出 `internal/api/knowledge_meetings.go`（1,174 行缩为 521 + 355 行，净减 298 行样板），全部 HTTP 路由与 `docs/` 引用符号保持 100% 兼容。
 
-- [ ] **T-08（Go 根包 `app.go` 3,455 行高内聚按领域拆解）**
-  - 在不破坏任何 Wails 导出方法签名与 `docs/` 符号引用的前提下，将 `app.go` 按真实职责域拆分为清晰文件：
-    - `app.go`：结构体定义、构造、生命周期（`Startup`/`Shutdown`/`ShutdownAll`/事件流/watchdog/托盘）
-    - `app_account.go`：登录/登出/会话持久化/个人资料/服务配置
-    - `app_admin.go`：管理员用户/权限/角色/空间/配额/AI 配置
-    - `app_cloud.go`：网盘列表/预览/上传/下载/删除/改名/移动/星标/最近/回收站/分享/版本
-    - `app_knowledge.go`：知识状态/登录/问答/文档阅读与下载
-    - `app_transfers.go`：局域网传输/设置/文件对话框/本地打开
-  - 同时审查每组方法，消除内部重复（如 `adminSession` / `permissionAdminSession` / `accountAdminSession`、`CloudDownload` / `CloudDownloadInSpace`）。
+- [x] **T-08（Go 根包 `app.go` 3,455 行高内聚按领域拆解）**
+  - 通过 Go AST 精确切分，在不改变任何 Wails 导出方法签名与 `docs/` 符号引用的前提下，将 3,455 行 `app.go` 拆为 7 个高内聚领域文件：
+    - `app.go`（611 行）：结构体定义、构造、生命周期、托盘、事件流、watchdog 与文档引用锚点
+    - `app_transfers.go`（231 行）：局域网传输、本地浏览、系统打开、目录选择与设置
+    - `app_account.go`（657 行）：账号会话、个人资料、头像、服务配置与知识 SSO 同步
+    - `app_admin.go`（574 行）：用户、权限角色、空间配额、AI 配置、知识统计与文档成员授权
+    - `app_cloud.go`（701 行）：云盘列举、预览、目录、删除、改名、移动、星标、回收站、分享与版本
+    - `app_cloud_transfer.go`（578 行）：云盘上传与下载流式传输
+    - `app_knowledge.go`（145 行）：知识问答与文档阅读/下载
+  - `go vet ./...` 与全量 `go test -count=1 ./...` 全部通过，文档引用 157/0。
 
 ---
 
