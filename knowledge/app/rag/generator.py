@@ -43,10 +43,10 @@ def build_messages(question: str, contexts: list[dict]) -> list[dict]:
 
 class Generator:
     def __init__(self, config: Settings = settings) -> None:
-        from openai import OpenAI
+        from app.openai_client import build_openai_client
 
         self.model = config.llm_model
-        self.client = OpenAI(base_url=config.llm_base_url, api_key=config.llm_api_key)
+        self.client = build_openai_client(base_url=config.llm_base_url, api_key=config.llm_api_key)
 
     def generate(self, question: str, contexts: list[dict]) -> dict:
         messages = build_messages(question, contexts)

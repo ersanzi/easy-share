@@ -1,4 +1,4 @@
-﻿"""仅供本地开发与测试的文档处理可视化实验台。"""
+"""仅供本地开发与测试的文档处理可视化实验台。"""
 from __future__ import annotations
 
 import mimetypes
@@ -159,7 +159,7 @@ async def upload_document(
             f"文件超过本地实验台上限 {services.config.max_source_bytes} 字节",
         )
     if not content:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "不能上传空文件")
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "不能上传空文件")
 
     object_key = f"lab/uploads/{resolved_file_id}/{resolved_version_id}/{resolved_filename}"
     content_type = file.content_type or mimetypes.guess_type(resolved_filename)[0]

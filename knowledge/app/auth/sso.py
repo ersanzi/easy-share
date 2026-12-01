@@ -5,15 +5,14 @@
 """
 from __future__ import annotations
 
-import json
+import datetime
 import logging
 import secrets
-import datetime
 import urllib.error
 
 from fastapi import HTTPException
-import urllib.request
 
+from app.auth.ruoyi_http import call_ruoyi_json
 from app.auth.store import UserStore
 
 _FEATURES = ("knowledge", "meeting", "drive", "shared", "plugin")
@@ -33,14 +32,20 @@ class ControlPlaneSSO:
 
     def login(self, username: str, password: str) -> dict:
         """企业入口只向配置的控制面登录，不在本地校验口令或签发备用身份。"""
-        request = urllib.request.Request(
-            f"{self.base_url}/auth/login",
-            data=json.dumps({"username": username, "password": password,
-                             "clientId": self.client_id, "grantType": "password"}).encode(),
-            headers={"Content-Type": "application/json", "clientid": self.client_id}, method="POST")
         try:
-            with urllib.request.urlopen(request, timeout=self.timeout_seconds) as response:
-                payload = json.loads(response.read())
+            payload = call_ruoyi_json(
+                self.base_url,
+                "/auth/login",
+                client_id=self.client_id,
+                method="POST",
+                body={
+                    "username": username,
+                    "password": password,
+                    "clientId": self.client_id,
+                    "grantType": "password",
+                },
+                timeout=self.timeout_seconds,
+            )
         except urllib.error.HTTPError as exc:
             if exc.code in (400, 401, 403):
                 raise HTTPException(401, "企业登录被拒绝；请确认账号口令。若企业要求验证码或加密登录，请使用企业控制面的受支持登录入口") from exc
@@ -66,12 +71,16 @@ class ControlPlaneSSO:
 
     def logout(self, token: str) -> None:
         """显式退出只撤销所提交的控制面会话；失败不得伪装成已退出。"""
-        request = urllib.request.Request(f"{self.base_url}/auth/logout", data=b"{}",
-            headers={"Authorization": f"Bearer {token}", "clientid": self.client_id,
-                     "Content-Type": "application/json"}, method="POST")
         try:
-            with urllib.request.urlopen(request, timeout=self.timeout_seconds) as response:
-                payload = json.loads(response.read())
+            payload = call_ruoyi_json(
+                self.base_url,
+                "/auth/logout",
+                client_id=self.client_id,
+                method="POST",
+                token=token,
+                body={},
+                timeout=self.timeout_seconds,
+            )
         except urllib.error.HTTPError as exc:
             if exc.code == 401:
                 return  # 控制面确认令牌已经失效，幂等退出。
@@ -97,12 +106,14 @@ class ControlPlaneSSO:
 
     def _introspect(self, token: str) -> dict | None:
         """任何无法确认身份的响应都拒绝，不能继承上一次成功结果。"""
-        request = urllib.request.Request(f"{self.base_url}/system/user/getInfo")
-        request.add_header("Authorization", f"Bearer {token}")
-        request.add_header("clientid", self.client_id)
         try:
-            with urllib.request.urlopen(request, timeout=self.timeout_seconds) as resp:
-                payload = json.loads(resp.read())
+            payload = call_ruoyi_json(
+                self.base_url,
+                "/system/user/getInfo",
+                client_id=self.client_id,
+                token=token,
+                timeout=self.timeout_seconds,
+            )
         except (OSError, ValueError):
             return None
         if not isinstance(payload, dict) or payload.get("code") != 200:
@@ -130,12 +141,14 @@ class ControlPlaneSSO:
 
     def _permission_snapshot(self, token: str, subject_id: str) -> dict:
         """功能与管理权限必须来自同一次实时快照；身份角色不能覆盖撤权。"""
-        request = urllib.request.Request(f"{self.base_url}/easyshare/permission/mine")
-        request.add_header("Authorization", f"Bearer {token}")
-        request.add_header("clientid", self.client_id)
         try:
-            with urllib.request.urlopen(request, timeout=self.timeout_seconds) as resp:
-                payload = json.loads(resp.read())
+            payload = call_ruoyi_json(
+                self.base_url,
+                "/easyshare/permission/mine",
+                client_id=self.client_id,
+                token=token,
+                timeout=self.timeout_seconds,
+            )
         except (OSError, ValueError):
             _log.warning("控制面功能权限不可用，本次拒绝业务访问")
             return {}

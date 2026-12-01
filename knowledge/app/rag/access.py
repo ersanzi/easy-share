@@ -5,10 +5,10 @@ import hashlib
 import json
 import logging
 import re
-import urllib.request
 
 from fastapi import HTTPException
 
+from app.auth.ruoyi_http import call_ruoyi_json
 from app.rag.permissions import can_view_document
 
 _log = logging.getLogger(__name__)
@@ -30,12 +30,16 @@ class KnowledgeAccess:
         sso = self.services.sso
         if not sso or not self.token or (self.user or {}).get("authority") != "ruoyi":
             raise HTTPException(403, "网盘来源需要控制面登录和可信绑定")
-        request = urllib.request.Request(f"{sso.base_url}/easyshare/knowledge/acl/{operation}",
-            data=json.dumps(body).encode(), headers={"Authorization": f"Bearer {self.token}",
-            "clientid": sso.client_id, "Content-Type": "application/json"}, method="POST")
         try:
-            with urllib.request.urlopen(request, timeout=sso.timeout_seconds) as response:
-                payload = json.loads(response.read())
+            payload = call_ruoyi_json(
+                sso.base_url,
+                f"/easyshare/knowledge/acl/{operation}",
+                client_id=sso.client_id,
+                method="POST",
+                token=self.token,
+                body=body,
+                timeout=sso.timeout_seconds,
+            )
             if not isinstance(payload, dict) or payload.get("code") != 200:
                 raise ValueError("authorization rejected")
             return payload["data"]

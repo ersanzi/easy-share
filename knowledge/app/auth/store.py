@@ -27,10 +27,10 @@ class UserStore:
             Path(path).parent.mkdir(parents=True, exist_ok=True)
         self._init_db()
 
-    def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.path, check_same_thread=False)
-        conn.row_factory = sqlite3.Row
-        return conn
+    def _connect(self):
+        from app.db import sqlite_transaction
+
+        return sqlite_transaction(self.path)
 
     def _init_db(self) -> None:
         with self.lock, self._connect() as conn:

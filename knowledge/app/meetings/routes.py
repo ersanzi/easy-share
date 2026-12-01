@@ -17,7 +17,7 @@ from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel
 
 from app.api.schemas import IngestRequest, IngestResponse
-from app.kb.chunker import chunk_text
+from app.kb.indexing import build_text_items
 from app.services import AppServices
 
 logger = logging.getLogger(__name__)
@@ -269,7 +269,7 @@ def add_hotwords(body: HotwordsBody, request: Request) -> dict:
     try:
         words = store.add((user or {}).get("username"), body.words)
     except HotwordError as exc:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc)) from exc
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
     return {"words": words, "max": MAX_WORDS_PER_USER}
 
 
@@ -377,7 +377,7 @@ def rename_speaker(meeting_id: str, req: SpeakerRenameRequest, request: Request)
     _ensure_manageable(meta, _current_user(request))
     name = req.name.strip()
     if not name:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "发言人名称不能为空")
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "发言人名称不能为空")
     return service.rename_speaker(meeting_id, req.speaker.strip(), name)
 
 
@@ -402,7 +402,7 @@ def merge_speakers(meeting_id: str, req: SpeakerMergeRequest, request: Request) 
     except KeyError as exc:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "发言人不存在") from exc
     except ValueError as exc:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc)) from exc
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
 
 
 class SegmentEditRequest(BaseModel):
@@ -425,7 +425,7 @@ def update_segment(meeting_id: str, index: int, req: SegmentEditRequest, request
     except KeyError as exc:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "该句不存在") from exc
     except ValueError as exc:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc)) from exc
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
 
 
 @router.post("/meetings/{meeting_id}/keywords")
@@ -476,7 +476,7 @@ def add_todo(meeting_id: str, body: TodoBody, request: Request) -> dict:
             due_hint=body.due_hint or "",
         )
     except ValueError as exc:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc)) from exc
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
     return service.store.get(meeting_id)
 
 
@@ -487,7 +487,7 @@ def update_todo(meeting_id: str, todo_id: str, body: TodoBody, request: Request)
     _meeting_or_404(service, meeting_id, _current_user(request))
     fields = {key: value for key, value in body.model_dump().items() if value is not None}
     if not fields:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "没有要更新的字段")
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "没有要更新的字段")
     try:
         service.update_todo(meeting_id, todo_id, **fields)
     except ValueError as exc:
@@ -648,21 +648,20 @@ def archive_meeting(meeting_id: str, request: Request) -> IngestResponse:
 
     services = _services(request)
     filename, markdown, owner = service.archive_markdown(meeting_id)
-    chunks = chunk_text(markdown, services.config.chunk_size, services.config.chunk_overlap)
-    if not chunks:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "归档内容为空")
     doc_id = f"meeting-{meeting_id}"
-    embeddings = services.embedder.embed(chunks)
-    items = [
-        {
-            "id": f"{doc_id}:{index}",
-            "doc_id": doc_id,
-            "text": chunk,
-            "metadata": {"filename": filename, "owner": owner},
-            "embedding": embedding,
-        }
-        for index, (chunk, embedding) in enumerate(zip(chunks, embeddings))
-    ]
+    try:
+        items = build_text_items(
+            doc_id=doc_id,
+            text=markdown,
+            embedder=services.embedder,
+            chunk_size=services.config.chunk_size,
+            chunk_overlap=services.config.chunk_overlap,
+            metadata={"filename": filename, "owner": owner},
+        )
+    except ValueError as exc:
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(exc)) from exc
+    if not items:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "归档内容为空")
     services.vector_store.replace_doc(doc_id, items)
-    logger.info("会议归档入库: id=%s doc_id=%s chunks=%d", meeting_id, doc_id, len(chunks))
-    return IngestResponse(doc_id=doc_id, filename=filename, chunks=len(chunks), chars=len(markdown))
+    logger.info("会议归档入库: id=%s doc_id=%s chunks=%d", meeting_id, doc_id, len(items))
+    return IngestResponse(doc_id=doc_id, filename=filename, chunks=len(items), chars=len(markdown))

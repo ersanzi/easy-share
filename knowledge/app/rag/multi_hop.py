@@ -200,9 +200,9 @@ def build_multi_hop_retriever(config, retriever, bm25, query_log=None):
     """LLM 未配置时返回 None，调用方按"策略不可用"降级展示。"""
     if not (config.llm_api_key and config.llm_base_url and config.llm_model):
         return None
-    from openai import OpenAI
+    from app.openai_client import build_openai_client
 
-    client = OpenAI(base_url=config.llm_base_url, api_key=config.llm_api_key)
+    client = build_openai_client(base_url=config.llm_base_url, api_key=config.llm_api_key)
     judge = LLMHopJudge(client, config.llm_model)
     return MultiHopRetriever(
         retriever=retriever,

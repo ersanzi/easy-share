@@ -17,10 +17,10 @@ class Reranker:
     """调用 rerank API 对候选 chunk 重排序。"""
 
     def __init__(self, base_url: str, api_key: str, model: str) -> None:
-        from openai import OpenAI
+        from app.openai_client import build_openai_client
 
         self.model = model
-        self.client = OpenAI(base_url=base_url, api_key=api_key)
+        self.client = build_openai_client(base_url=base_url, api_key=api_key)
         logger.info("Reranker 已配置: %s (%s)", model, base_url)
 
     def rerank(self, query: str, documents: list[str], top_k: int | None = None) -> list[dict]:

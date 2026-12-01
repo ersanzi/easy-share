@@ -54,7 +54,7 @@ def bootstrap(body: Credentials, request: Request) -> UserResponse:
     try:
         services.users.create_user(body.username, body.password, role="admin")
     except ValueError as exc:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc)) from exc
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
     return UserResponse(username=body.username, role="admin", dept="")
 
 
@@ -110,7 +110,7 @@ def create_user(body: CreateUserRequest, request: Request) -> UserResponse:
     try:
         services.users.create_user(body.username, body.password, role=body.role, dept=body.dept)
     except ValueError as exc:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc)) from exc
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
     return UserResponse(username=body.username, role=body.role, dept=body.dept)
 
 

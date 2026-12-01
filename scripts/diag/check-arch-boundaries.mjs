@@ -56,6 +56,11 @@ const RATCHET_ALLOWLIST = {
   // 已清零（T-06）：RuoYi 控制面协议层统一收口到 internal/ruoyi
   goDuplicateRuoyiEnvelope: [],
   goDuplicatePCClientID: [],
+  // 已清零（T-14）：Python 控制面 HTTP、SQLite、OpenAI 客户端工厂与 422 常量全部收口
+  pythonDuplicateUrllibRuoyi: [],
+  pythonDeprecated422: [],
+  pythonDuplicateSqliteConnect: [],
+  pythonDuplicateOpenAIClient: [],
   // 含中文的 .ps1 必须带 UTF-8 BOM（AGENTS 关键坑：PS 5.1 按 GBK 读无 BOM 脚本）
   ps1MissingUtf8Bom: [
     'skills/minutes-from-transcript/scripts/install.ps1',
@@ -89,6 +94,7 @@ function scanRepo() {
   const javaRoot = path.join(repoRoot, 'platform-drive/src/main/java/org/dromara/easyshare/drive');
   const frontendSrc = path.join(repoRoot, 'frontend/src');
   const goInternal = path.join(repoRoot, 'internal');
+  const pyApp = path.join(repoRoot, 'knowledge/app');
 
   const javaServiceImportsController = listFiles(javaServiceRoot, (f) => f.endsWith('.java'))
     .filter((f) => /\b[A-Z][A-Za-z0-9_]*Controller\b/.test(stripJavaComments(fs.readFileSync(f, 'utf8'))))
@@ -152,6 +158,30 @@ function scanRepo() {
     .map(relPath)
     .sort();
 
+  const pyAppFiles = listFiles(pyApp, (f) => f.endsWith('.py'));
+  const pythonDuplicateUrllibRuoyi = pyAppFiles
+    .filter((f) => relPath(f) !== 'knowledge/app/auth/ruoyi_http.py')
+    .filter((f) => /\burllib\.request\.urlopen\b/.test(fs.readFileSync(f, 'utf8')))
+    .map(relPath)
+    .sort();
+
+  const pythonDeprecated422 = pyAppFiles
+    .filter((f) => /\bHTTP_422_UNPROCESSABLE_ENTITY\b/.test(fs.readFileSync(f, 'utf8')))
+    .map(relPath)
+    .sort();
+
+  const pythonDuplicateSqliteConnect = pyAppFiles
+    .filter((f) => relPath(f) !== 'knowledge/app/db.py')
+    .filter((f) => /\bsqlite3\.connect\s*\(/.test(fs.readFileSync(f, 'utf8')))
+    .map(relPath)
+    .sort();
+
+  const pythonDuplicateOpenAIClient = pyAppFiles
+    .filter((f) => relPath(f) !== 'knowledge/app/openai_client.py')
+    .filter((f) => /\bOpenAI\s*\(/.test(fs.readFileSync(f, 'utf8')))
+    .map(relPath)
+    .sort();
+
   const ps1MissingUtf8Bom = listFiles(repoRoot, (f) => f.endsWith('.ps1') && !relPath(f).startsWith('platform/'))
     .filter((f) => {
       const buf = fs.readFileSync(f);
@@ -176,6 +206,10 @@ function scanRepo() {
     frontendDuplicateFileMeta,
     goDuplicateRuoyiEnvelope,
     goDuplicatePCClientID,
+    pythonDuplicateUrllibRuoyi,
+    pythonDeprecated422,
+    pythonDuplicateSqliteConnect,
+    pythonDuplicateOpenAIClient,
     ps1MissingUtf8Bom,
   };
 }

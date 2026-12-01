@@ -168,10 +168,10 @@ def build_doc_context_builder(config: Settings) -> DocContextBuilder | None:
         return None
     builder = DocContextBuilder(max_chars=config.contextual_max_chars)
     if config.llm_api_key and config.llm_base_url and config.llm_model:
-        from openai import OpenAI
+        from app.openai_client import build_openai_client
 
         builder.attach_llm(
-            OpenAI(base_url=config.llm_base_url, api_key=config.llm_api_key),
+            build_openai_client(base_url=config.llm_base_url, api_key=config.llm_api_key),
             config.llm_model,
         )
         logger.info("Contextual Chunking：LLM 文档摘要已启用（%s）", config.llm_model)

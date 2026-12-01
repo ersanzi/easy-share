@@ -22,7 +22,7 @@ from app.api.schemas import (
     QueryResponse,
     RetrievedChunk,
 )
-from app.kb.chunker import chunk_text
+from app.kb.indexing import build_text_items
 from app.parsing.extractor import extract_text
 from app.parsing.rules import load_rules
 from app.rag.access import KnowledgeAccess, managed_key
@@ -201,7 +201,7 @@ def process_document(req: ProcessDocumentRequest, request: Request) -> Processin
             version_id=binding["version_id"]), request)
     filename = req.filename or PurePosixPath(req.object_key.replace("\\", "/")).name
     if not filename:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "无法从 object_key 推断文件名")
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "无法从 object_key 推断文件名")
 
     # 2b 文件归属：带令牌时以令牌用户为准（防伪造他人归属）；仅无令牌的
     # 内部/测试调用可显式指定 owner；两者皆无为共享文档（None）
@@ -382,28 +382,28 @@ def ingest(req: IngestRequest, request: Request) -> IngestResponse:
         content = services.storage.read(req.key, max_bytes=services.config.max_source_bytes)
         text = extract_text(filename, content)
 
-    chunks = chunk_text(text, services.config.chunk_size, services.config.chunk_overlap)
-    if not chunks:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "文档解析后无可用文本")
-
-    embeddings = services.embedder.embed(chunks)
-    if len(embeddings) != len(chunks):
-        raise HTTPException(status.HTTP_502_BAD_GATEWAY, "Embedding 返回数量不正确")
-    items = [
-        {
-            "id": f"{doc_id}:{index}",
-            "doc_id": doc_id,
-            "text": chunk,
-            "metadata": {"filename": filename, "object_key": req.key,
-                "owner": (getattr(request.state, "user", None) or {}).get("username"),
-                "owner_authority": "ruoyi" if (getattr(request.state, "user", None) or {}).get("authority") == "ruoyi" else "local"},
-            "embedding": embedding,
-        }
-        for index, (chunk, embedding) in enumerate(zip(chunks, embeddings))
-    ]
+    user = getattr(request.state, "user", None) or {}
+    try:
+        items = build_text_items(
+            doc_id=doc_id,
+            text=text,
+            embedder=services.embedder,
+            chunk_size=services.config.chunk_size,
+            chunk_overlap=services.config.chunk_overlap,
+            metadata={
+                "filename": filename,
+                "object_key": req.key,
+                "owner": user.get("username"),
+                "owner_authority": "ruoyi" if user.get("authority") == "ruoyi" else "local",
+            },
+        )
+    except ValueError as exc:
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(exc)) from exc
+    if not items:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "文档解析后无可用文本")
     services.vector_store.replace_doc(doc_id, items)
-    logger.info("入库完成: doc_id=%s filename=%s chunks=%d", doc_id, filename, len(chunks))
-    return IngestResponse(doc_id=doc_id, filename=filename, chunks=len(chunks), chars=len(text))
+    logger.info("入库完成: doc_id=%s filename=%s chunks=%d", doc_id, filename, len(items))
+    return IngestResponse(doc_id=doc_id, filename=filename, chunks=len(items), chars=len(text))
 
 
 @router.post("/query", response_model=QueryResponse)

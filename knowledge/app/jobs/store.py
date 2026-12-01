@@ -48,16 +48,14 @@ class ProcessingJob:
         return asdict(self)
 
 
+from app.db import open_sqlite
+
+
 class JobStore:
     def __init__(self, path: str) -> None:
         self.path = path
         self.lock = threading.RLock()
-        if path != ":memory:":
-            Path(path).parent.mkdir(parents=True, exist_ok=True)
-        self.connection = sqlite3.connect(path, check_same_thread=False)
-        self.connection.row_factory = sqlite3.Row
-        self.connection.execute("PRAGMA journal_mode=WAL")
-        self.connection.execute("PRAGMA busy_timeout=5000")
+        self.connection = open_sqlite(path)
         self._migrate()
 
     def _migrate(self) -> None:

@@ -12,6 +12,7 @@ from app.ocr import OCRProvider
 from app.kb.chunker import chunk_document
 from app.kb.contextual import DocContextBuilder
 from app.kb.embedder import Embedder
+from app.kb.indexing import build_document_items
 from app.kb.store import VectorStore
 from app.parsing.extractor import _parse_markdown, parse_document
 from app.parsing.mineru import MinerUError
@@ -157,33 +158,23 @@ class DocumentPipeline:
             raise ValueError("清洗结果无法生成有效文本块")
 
         report("embedding", 78)
-        embeddings = self.embedder.embed([chunk.text for chunk in chunks])
-        if len(embeddings) != len(chunks):
-            raise ValueError("Embedding 返回数量与文本块数量不一致")
-
-        items = [
-            {
-                "id": f"{job.file_id}:{job.version_id}:{index}",
-                "doc_id": job.file_id,
-                "file_id": job.file_id,
-                "version_id": job.version_id,
-                "text": chunk.text,
-                "metadata": {
-                    "filename": job.filename,
-                    "object_key": job.object_key,
-                    "owner": job.owner,
-                    "source_binding": job.source_binding,
-                    "source_snapshot_key": job.source_snapshot_key,
-                    "owner_authority": job.owner_authority,
-                    "visible_depts": job.visible_depts,
-                    "pipeline_version": PIPELINE_VERSION,
-                    "ingested_at": processed_at,
-                    **chunk.metadata(),
-                },
-                "embedding": embedding,
-            }
-            for index, (chunk, embedding) in enumerate(zip(chunks, embeddings))
-        ]
+        items = build_document_items(
+            file_id=job.file_id,
+            version_id=job.version_id,
+            chunks=chunks,
+            embedder=self.embedder,
+            base_metadata={
+                "filename": job.filename,
+                "object_key": job.object_key,
+                "owner": job.owner,
+                "source_binding": job.source_binding,
+                "source_snapshot_key": job.source_snapshot_key,
+                "owner_authority": job.owner_authority,
+                "visible_depts": job.visible_depts,
+                "pipeline_version": PIPELINE_VERSION,
+                "ingested_at": processed_at,
+            },
+        )
 
         report("indexing", 90)
         previous_items = self.vector_store.get_doc(job.file_id)

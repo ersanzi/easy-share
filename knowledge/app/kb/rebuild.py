@@ -22,6 +22,7 @@ from app.config import Settings
 from app.jobs.store import JobStore
 from app.kb.chunker import chunk_document
 from app.kb.embedder import Embedder, build_embedder
+from app.kb.indexing import build_document_items
 from app.kb.store import VectorStore
 from app.parsing.models import DocumentBlock, ParsedDocument, SourceLocation
 from app.pipeline.service import PIPELINE_VERSION, artifact_keys
@@ -87,33 +88,24 @@ def rebuild_doc_items(
         doc_summary=doc_summary,
         heuristic_mode=heuristic_mode,
     )
-    embeddings = embedder.embed([chunk.text for chunk in chunks])
-    if len(embeddings) != len(chunks):
-        raise ValueError(f"{file_id}: embedding 数量与文本块数量不一致")
-
-    return [
-        {
-            "id": f"{file_id}:{version_id}:{index}",
-            "doc_id": file_id,
-            "file_id": file_id,
-            "version_id": version_id,
-            "text": chunk.text,
-            "metadata": {
-                "filename": manifest.get("filename"),
-                "object_key": manifest.get("object_key"),
-                "owner": manifest.get("owner"),
-                "owner_authority": manifest.get("owner_authority"),
-                "source_binding": manifest.get("source_binding"),
-                "source_snapshot_key": manifest.get("source_snapshot_key"),
-                "visible_depts": manifest.get("visible_depts"),
-                "pipeline_version": manifest.get("pipeline_version", PIPELINE_VERSION),
-                "ingested_at": manifest.get("processed_at"),
-                **chunk.metadata(),
-            },
-            "embedding": embedding,
-        }
-        for index, (chunk, embedding) in enumerate(zip(chunks, embeddings))
-    ]
+    return build_document_items(
+        file_id=file_id,
+        version_id=version_id,
+        chunks=chunks,
+        embedder=embedder,
+        base_metadata={
+            "filename": manifest.get("filename"),
+            "object_key": manifest.get("object_key"),
+            "owner": manifest.get("owner"),
+            "owner_authority": manifest.get("owner_authority"),
+            "source_binding": manifest.get("source_binding"),
+            "source_snapshot_key": manifest.get("source_snapshot_key"),
+            "visible_depts": manifest.get("visible_depts"),
+            "pipeline_version": manifest.get("pipeline_version", PIPELINE_VERSION),
+            "ingested_at": manifest.get("processed_at"),
+        },
+        mismatch_message=f"{file_id}: embedding 数量与文本块数量不一致",
+    )
 
 
 def collect_rebuild_targets(vector_store: VectorStore, job_store: JobStore) -> list[tuple[str, str]]:

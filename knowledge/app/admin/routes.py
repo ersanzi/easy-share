@@ -48,7 +48,7 @@ def update_ai_config(body: AiConfigBody, request: Request) -> dict:
         raw["llm_api_key"] = AiConfigStore(services.config.runtime_config_path).load().get("llm_api_key", "")
     overlay, errors = normalize_overlay(raw)
     if errors:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "；".join(errors))
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "；".join(errors))
 
     saved = AiConfigStore(services.config.runtime_config_path).save(overlay)
     applied, warnings = services.reload_ai_components(saved)

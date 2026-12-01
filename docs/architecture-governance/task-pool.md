@@ -78,9 +78,9 @@
   - 修复 `KnowledgeAclService` 反向依赖 `KnowledgeAclController.BindBo` 的倒置问题。
   - 新增 `SysConfigAndAiConfigTest`（3 用例），棘轮债务降至 4。
 
-- [ ] **T-10（统一发布资产存储助手：消除 `AppReleaseService` 与 `PluginService` 70% 重复）**
-  - 提取 `service/ReleaseArtifactHelper.java`（统一正则校验、时间格式化、对象前缀、O(1) `metadataAt` 发布校验、预签名下载、资产回滚清理）。
-  - 迁移 `AppReleaseService` 与 `PluginService` 删除重复代码，同时修复 `PluginService.marketList()` 的 O(P×A) 全表扫描与 `AppReleaseService.latest()` 的 N+1 查询。
+- [x] **T-10（统一发布资产存储助手：消除 `AppReleaseService` 与 `PluginService` 70% 重复）**
+  - 提取 `service/ReleaseArtifactSupport.java`（统一正则校验、时间格式化、对象前缀、O(1) `metadataAt` 发布校验、预签名下载）。
+  - 迁移 `AppReleaseService` 与 `PluginService` 删除重复代码，同时修复 `PluginService.marketList()` 的 O(P×A) 全表扫描与 `AppReleaseService.latest()` 的 N+1 查询，新增 `ReleaseArtifactServicesTest`。
 
 - [ ] **T-11（Java 领域基础工具与主体查询收口 + N+1 治理）**
   - 抽取 `service/DriveSpaceResolver.java`（空间归一、`ownerIdOf`、`prefixOf`）与 `service/DriveIds.java`（唯一 Snowflake 字符串 ID 解析、部门 CSV 编解码、时间转换）。
@@ -99,10 +99,10 @@
 
 ## 第五梯队：Python 知识服务与 Engine 治理（`knowledge/` + `engine/`）
 
-- [ ] **T-14（Python 向量入库管线、控制面客户端与 OpenAI 工厂归一）**
-  - 抽取统一的索引入库函数（`knowledge/app/kb/indexing.py`），迁移 `pipeline/service.py`、`kb/rebuild.py`、`api/routes.py`、`meetings/routes.py` 四处重复的切块→嵌入→Record 构造逻辑。
-  - 抽取统一的 RuoYi HTTP 客户端（`knowledge/app/auth/ruoyi_http.py`），迁移 `auth/sso.py` 与 `rag/access.py` 的重复 `urllib.request` / header / JSON 解码代码。
-  - 抽取统一的 OpenAI 客户端工厂（统一 `trust_env=False` 等配置策略）和 SQLite 连接初始化 helper（`knowledge/app/db.py`），迁移 3 个 SQLite Store 并消除 Starlette `HTTP_422_UNPROCESSABLE_ENTITY` 弃用警告。
+- [x] **T-14（Python 向量入库管线、控制面客户端与 OpenAI 工厂归一）**
+  - 新增 `knowledge/app/kb/indexing.py`（`build_document_items` / `build_text_items`），迁移 `pipeline/service.py`、`kb/rebuild.py`、`api/routes.py`、`meetings/routes.py` 四处重复的切块→嵌入→Record 构造逻辑。
+  - 新增 `knowledge/app/auth/ruoyi_http.py` 统一 RuoYi HTTP 客户端，迁移 `auth/sso.py` 与 `rag/access.py`。
+  - 新增 `knowledge/app/openai_client.py` 与 `knowledge/app/db.py`（统一 WAL + `busy_timeout` + 事务关闭），迁移 5 处 OpenAI 构造与 3 个 SQLite Store，全量清除 11 处 Starlette `HTTP_422_UNPROCESSABLE_ENTITY` 弃用警告；新增 4 个回归测试并在 `check-arch-boundaries.mjs` 锁定 4 条 Python 零违规守卫。
 
 - [ ] **T-15（Python `meetings` 路由与服务瘦身 + `engine/minutecraft` 局部解耦）**
   - 审查 `knowledge/app/meetings/routes.py`（668 行）与 `api/routes.py`（481 行）中可提取的鉴权/错误处理依赖，减少重复样板。
