@@ -1,0 +1,123 @@
+# 架构治理优化任务池（Optimization Task Pool）
+
+> 遵循七大工程原则：Single Source of Truth · Canonical Implementation · Deep Modules · High Cohesion / Low Coupling · Locality of Change · Deletion over Accumulation · Enforceable Architecture。  
+> 每项任务必须完成闭环：**基线测试 → 全量迁移 → 删除旧实现 → 复审验证 → 防回归约束 → 独立 commit**。
+
+## 状态图例
+- `[x]` 已完成并提交
+- `[~]` 进行中
+- `[ ]` 待执行
+- `[?]` 待产品/运维确认（不阻塞其余任务）
+
+---
+
+## 第一梯队：P0 缺陷止血 + 可执行架构约束（Enforceable Architecture）
+
+- [ ] **T-01（SQL/配置 SSOT + CI 门禁）**
+  - 新增唯一权威迁移清单 `deploy/ruoyi-db/migrations.txt`（补齐漏掉的 `easyshare-recycle-snapshot.sql`），改造 `scripts/ship-control-plane.ps1` 读取该清单而非硬编码数组。
+  - 修复 `deploy/ruoyi-db/easyshare-drive.yml` 遗漏 `/easyshare/profile/avatars/*` 的 `security.excludes` 缺陷。
+  - 新增可执行防回归守卫 `scripts/diag/check-control-plane-config.mjs`（含 `--self-test`）：强制校验（a）所有 `deploy/ruoyi-db/easyshare-*.sql` 均在 `migrations.txt` 中且文件存在；（b）所有 Java `@SaIgnore` 路由均登记在 `easyshare-drive.yml` 的 `security.excludes` 中。
+  - 接入 `.github/workflows/quality-gates.yml`。
+
+- [ ] **T-02（全仓架构边界静态守卫 + Go CI 门禁）**
+  - 新增 `scripts/diag/check-arch-boundaries.mjs`（含 `--self-test`），用机器可执行的防回归规则守住已收敛的架构不变量（随每批重构逐步收紧棘轮）：
+    1. Java：`Service` 不可依赖 `*Controller`；`Controller` 不可直接 import `*.mapper.*`（按批收紧白名单直至清零）；`Controller` 不可抛裸 `IllegalArgumentException`。
+    2. Frontend：UI 组件不可直接 import `wailsjs/runtime/runtime`（迁完 T-04 后收紧至 0）；禁止在组件内重复定义 `formatBytes`/`formatSize`/`formatDate`（迁完 T-03 后收紧至 0）。
+    3. Go：禁止在 `internal/` 新增重复的 RuoYi `pcClientID` 常量或独立 `ruoyiResp`/`ruoyiEnvelope` 结构体（迁完 T-06 后收紧至 0）。
+  - 在 `.github/workflows/quality-gates.yml` 增加架构边界守卫与 Go `go vet ./...` 检查。
+
+---
+
+## 第二梯队：Frontend 规范归一与解耦（UI / 状态 / 工具）
+
+- [ ] **T-03（前端通用格式化、错误提取与文件分类 SSOT）**
+  - 建立权威模块 `frontend/src/utils/format.ts`（`formatBytes`、`formatSpeed`、`formatDate`、`formatDateTime`、`formatDuration`、`extractErrorMessage`）和 `frontend/src/utils/fileMeta.ts`（文件扩展名、类型标签、图标分类、剪贴板复制辅助）。
+  - 保留 `frontend/src/utils/tasks.ts` 对 `formatBytes` 的重导出（或全量迁移所有调用方）并删除 `AdminPanel.vue`、`CloudPanel.vue`、`KnowledgeDocumentList.vue`、`KnowledgePanel.vue`、`KnowledgeReader.vue`、`MeetingPoster.vue`、`MeetingsPanel.vue`、`PluginMarket.vue`、`RecyclePanel.vue`、`SettingsPanel.vue`、`FileMemberEditor.vue`、`useEasyShare.ts`、`meetingSession.ts` 中的所有重复实现。
+  - 补充单元测试并激活 T-02 前端重复工具防回归规则。
+
+- [ ] **T-04（前端 Wails 事件适配层 + 统一知识会话 Composable）**
+  - 在 `frontend/src/services/events.ts` 收口 Wails `EventsOn` / `EventsOff` / `OnFileDrop` / 窗口控制调用，消除 8 个组件/composable 对 `wailsjs/runtime/runtime` 的散落直接依赖。
+  - 抽取 `frontend/src/composables/useKnowledgeSession.ts` 作为知识服务登录态的唯一真相源（状态、竞态保护、`knowledge:target-changed` / `knowledge:session-changed` 订阅、SSO/回环标记），迁移 `KnowledgePanel.vue` 与 `MeetingsPanel.vue` 删除双份状态机。
+  - 激活 T-02 前端 `wailsjs/runtime` 边界守卫。
+
+- [ ] **T-05（前端超大组件高内聚拆解）**
+  - 按清晰子域拆解 `MeetingsPanel.vue`（1,960 行）、`AdminPanel.vue`（1,414 行）、`CloudPanel.vue`（1,389 行）中的纯逻辑/子视图模块（仅拆出真正高内聚的子模块，避免浅封装）。
+
+---
+
+## 第三梯队：Go 核心层降熵与模块深化（HTTP 基础设施 / 代理样板 / `app.go` 拆解）
+
+- [ ] **T-06（Go RuoYi 控制面 HTTP 协议层 Canonical Implementation）**
+  - 引入深度内部包 `internal/ruoyi`（或 `internal/platformclient`）：唯一持有 `PCClientID`、统一 `Envelope` 解码、`SetAuthHeaders`、JSON 请求执行与统一状态码/业务码错误映射。
+  - 迁移 `internal/account/client.go`、`internal/drive/client.go`、`internal/plugin/market.go`、`internal/update/update.go`，彻底删除 4 处平行信封与重复常量/鉴权头代码。
+  - 同步收口 `internal/desktop/client.go` 中 7 处重复请求头设置至单一 `applyHeaders`。
+  - 激活 T-02 Go 重复控制面客户端守卫。
+
+- [ ] **T-07（Go 知识网关与 Core 代理层降熵）**
+  - 整理 `internal/knowledge/client.go`（916 行）：抽取统一 `doJSON` / `doRequest` / `newAuthRequest` 消除 7+ 处重复鉴权/错误读取样板。
+  - 整理 `internal/api/knowledge.go`（1,174 行）：按领域拆分为 `knowledge_auth.go`、`knowledge_docs.go`、`knowledge_meetings.go`，并抽取统一 session 校验+转发辅助函数消除 30+ 处重复样板（保留全部 HTTP 路由与 `docs/` 引用符号）。
+
+- [ ] **T-08（Go 根包 `app.go` 3,455 行高内聚按领域拆解）**
+  - 在不破坏任何 Wails 导出方法签名与 `docs/` 符号引用的前提下，将 `app.go` 按真实职责域拆分为清晰文件：
+    - `app.go`：结构体定义、构造、生命周期（`Startup`/`Shutdown`/`ShutdownAll`/事件流/watchdog/托盘）
+    - `app_account.go`：登录/登出/会话持久化/个人资料/服务配置
+    - `app_admin.go`：管理员用户/权限/角色/空间/配额/AI 配置
+    - `app_cloud.go`：网盘列表/预览/上传/下载/删除/改名/移动/星标/最近/回收站/分享/版本
+    - `app_knowledge.go`：知识状态/登录/问答/文档阅读与下载
+    - `app_transfers.go`：局域网传输/设置/文件对话框/本地打开
+  - 同时审查每组方法，消除内部重复（如 `adminSession` / `permissionAdminSession` / `accountAdminSession`、`CloudDownload` / `CloudDownloadInSpace`）。
+
+---
+
+## 第四梯队：Java 控制面治理（`platform-drive/`）
+
+- [ ] **T-09（提取 `SysConfigService` + 消灭 `AiConfigController` 手工 JSON 与临时 `HttpClient`）**
+  - 新增 `service/SysConfigService.java` 统一封装 `sys_config` 读写与 URL 校验（抛 `ServiceException` 而非裸 `IllegalArgumentException`）。
+  - 迁移 `AiConfigController` 与 `ServiceConfigController` 经由 `SysConfigService`，消除两处直接 Mapper 依赖。
+  - 用已引入的 Jackson `JsonMapper` 替换 `AiConfigController` 60 行手写正则 JSON；复用单例 `HttpClient`。
+  - 修复 `KnowledgeAclService` 反向依赖 `KnowledgeAclController.BindBo` 的倒置问题。
+
+- [ ] **T-10（统一发布资产存储助手：消除 `AppReleaseService` 与 `PluginService` 70% 重复）**
+  - 提取 `service/ReleaseArtifactHelper.java`（统一正则校验、时间格式化、对象前缀、O(1) `metadataAt` 发布校验、预签名下载、资产回滚清理）。
+  - 迁移 `AppReleaseService` 与 `PluginService` 删除重复代码，同时修复 `PluginService.marketList()` 的 O(P×A) 全表扫描与 `AppReleaseService.latest()` 的 N+1 查询。
+
+- [ ] **T-11（Java 领域基础工具与主体查询收口 + N+1 治理）**
+  - 抽取 `service/DriveSpaceResolver.java`（空间归一、`ownerIdOf`、`prefixOf`）与 `service/DriveIds.java`（唯一 Snowflake 字符串 ID 解析、部门 CSV 编解码、时间转换）。
+  - 路由 `FileRoleService` 和 `PermissionRoleService` 的有效账号/部门校验回归 `PermissionSubjectService`（唯一真相源），消除 `FileRoleService -> DriveFileService` 静态循环依赖，删除未使用的 `SpaceService.sysUserDeptMapper` 和死方法 `DriveFileService.bumpVersion`。
+  - 抽取批量展示名查询 `UserDisplayService` 消除 `DriveController.uploaderNamesOf`、`SpaceController.sharedMembers`、`FileRoleService.memberViewsOf` 的 N+1 与控制器直连 Mapper。
+
+- [ ] **T-12（Java 权限边界缺口闭合 + 单传/分片一致性）**
+  - 收口 `DriveController.versions` / `restoreVersion` / `share` / `recycle` 及 `ShareDownloadFilter` 的空间/文件角色权限检查，补齐完整 JUnit 契约测试。
+  - 为管理端点统一补齐 `subjects.requireActiveSuperAdmin()` 检查。
+  - 对齐 `DriveUploadService.complete()` 与 `presignPut` 的去重 `metadataAt` 核验与覆盖前 `versionService.snapshot()`。
+
+- [ ] **T-13（拆解 `DriveController` 1,126 行巨型控制器）**
+  - 保持所有 `/easyshare/drive/*` HTTP 路由、JSON 字段与 `DriveController · changes` 文档引用不变，将 `presignPut` 事务编排下沉到 `DriveUploadService`，将上传/回收站/协作（星标/最近/分享/版本/可见性）拆入高内聚控制器。
+
+---
+
+## 第五梯队：Python 知识服务与 Engine 治理（`knowledge/` + `engine/`）
+
+- [ ] **T-14（Python 向量入库管线、控制面客户端与 OpenAI 工厂归一）**
+  - 抽取统一的索引入库函数（`knowledge/app/kb/indexing.py`），迁移 `pipeline/service.py`、`kb/rebuild.py`、`api/routes.py`、`meetings/routes.py` 四处重复的切块→嵌入→Record 构造逻辑。
+  - 抽取统一的 RuoYi HTTP 客户端（`knowledge/app/auth/ruoyi_http.py`），迁移 `auth/sso.py` 与 `rag/access.py` 的重复 `urllib.request` / header / JSON 解码代码。
+  - 抽取统一的 OpenAI 客户端工厂（统一 `trust_env=False` 等配置策略）和 SQLite 连接初始化 helper（`knowledge/app/db.py`），迁移 3 个 SQLite Store 并消除 Starlette `HTTP_422_UNPROCESSABLE_ENTITY` 弃用警告。
+
+- [ ] **T-15（Python `meetings` 路由与服务瘦身 + `engine/minutecraft` 局部解耦）**
+  - 审查 `knowledge/app/meetings/routes.py`（668 行）与 `api/routes.py`（481 行）中可提取的鉴权/错误处理依赖，减少重复样板。
+  - 审查 `engine/minutecraft/summarizer.py`（1,179 行）内部高内聚拆分，并执行 `python scripts/check_skill_sync.py --apply` 保持副本严格一致。
+
+---
+
+## 第六梯队：文档与 ADR 对账收官
+
+- [ ] **T-16（更新陈旧 ADR/架构文档 + 全量四栈终验）**
+  - 同步刷新 `docs/adr/README.md`、`docs/adr/0007-account-control-plane-ruoyi.md`、`docs/benchmark-absorption.md`、`docs/architecture.md`。
+  - 跑全量四栈验证：Go 全包 + Frontend vitest/vue-tsc/build + Python knowledge/engine pytest + Java Maven 321+ tests + 全部 `scripts/diag/*` 守卫 + `check-doc-refs.mjs`。
+
+---
+
+## 待确认项（不阻断执行）
+- [?] **Q-01**：生产 `deploy/server-linux/compose.yaml` 中 `captcha.enable` / `api-decrypt.enabled` 与 ADR-0007 冲突，需运维/产品确认。
+- [?] **Q-02**：生产 `RUSTFS_CAPACITY_PATH` 容器挂载与 RustFS 镜像 digest 锁定，需运维确认。
+- [?] **Q-03**：GitHub Actions 是否需要接入 `platform-drive` Java 单测（需决定 RuoYi 父 POM 获取策略）。

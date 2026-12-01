@@ -1,0 +1,25 @@
+# 架构治理进度日志（Progress Log）
+
+> 工作分支：`arch-governance`（隔离 worktree，基线提交 `645700c`）  
+> 目标：系统性架构降熵、规范化归一、模块解耦、复杂度治理与可执行防回归约束。
+
+## 基线验证数据（2026-12-01）
+
+| 验证项 | 命令 | 基线结果 |
+| --- | --- | --- |
+| 文档引用守卫 | `node scripts/diag/check-doc-refs.mjs --self-test` & `docs` | 10/10 自检通过；156 条引用，0 失败 |
+| 静态 UI 动效守卫 | `node --test scripts/diag/static-ui-motion.test.mjs` | 18/18 通过 |
+| 发布链路回归 | `check-release-version` + `check-release-pipeline` + `node --test` | 89/89 通过 |
+| Engine/Skill 同步 | `python scripts/check_skill_sync.py` | 18 文件一致 |
+| 前端单测 + Token 守卫 | `npm --prefix frontend test` | 18 文件，150/150 通过 |
+| 前端类型检查 + 构建 | `npm --prefix frontend run build` | `vue-tsc` 0 错误，构建成功 |
+| Go 全仓单测 | `go test -p 1 ./...` | 全包通过（exit 0） |
+| Python 知识服务单测 | `pytest -m "not integration"`（`knowledge/`） | 242 passed, 1 skipped |
+| Python Engine 单测 | `PYTHONPATH=engine pytest engine/tests` | 70 passed |
+| Java 控制面单测 | `mvn -B -ntp -f platform-drive/pom.xml clean test ...` | 29 类，321 tests，0 failures |
+
+## 轮次与提交台账
+
+| 轮次 | 任务 | 改动摘要 | 验证结果 | Commit |
+| --- | --- | --- | --- | --- |
+| Round 1–2 | 基线测绘与治理建账 | 建立隔离 worktree、跑通四栈基线测试、完成四栈架构审计并落地治理文档 | 四栈全绿（见上表） | 待提交 |
