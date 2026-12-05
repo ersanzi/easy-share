@@ -37,9 +37,7 @@ func (c *cloudDirectoryClient) Objects(ctx context.Context, token, space string)
 }
 
 func TestProtectedCloudDirectoryHydrationAndWriteback(t *testing.T) {
-	if !cfapi.Available() {
-		t.Skip("本机无 CFAPI")
-	}
+	requireCFAPI(t)
 	base, err := os.MkdirTemp("", "es-isolated-cloud-")
 	if err != nil {
 		t.Fatal(err)

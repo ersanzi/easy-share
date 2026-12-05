@@ -45,9 +45,7 @@ func TestLiveMountUsesIncrementalListing(t *testing.T) {
 	if os.Getenv("EASYSHARE_LIVE_DRIVE") == "" {
 		t.Skip("未设 EASYSHARE_LIVE_DRIVE，跳过活栈测试")
 	}
-	if !cfapi.Available() {
-		t.Skip("本机无 CfApi")
-	}
+	requireCFAPI(t)
 	baseURL := os.Getenv("EASYSHARE_LIVE_BASE")
 	if baseURL == "" {
 		baseURL = "http://127.0.0.1:8090"

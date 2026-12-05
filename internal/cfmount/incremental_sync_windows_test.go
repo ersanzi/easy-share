@@ -56,9 +56,7 @@ func (c *changeCapableClient) addCreated(path string, size int64, id int64) {
 }
 
 func TestIncrementalSyncAddsPlaceholder(t *testing.T) {
-	if !cfapi.Available() {
-		t.Skip("本机无 CfApi")
-	}
+	requireCFAPI(t)
 	root := t.TempDir()
 	mod := time.Unix(1767225600, 0)
 

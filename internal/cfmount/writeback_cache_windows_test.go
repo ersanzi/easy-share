@@ -14,6 +14,7 @@ import (
 )
 
 func TestAutomaticVerifiedCacheWindows(t *testing.T) {
+	requireCFAPI(t)
 	// CFAPI 安全路径核对使用长路径，不把 ADMINI~1 别名当作规范根。
 	root, state := trustedDirectoryTemp(t), trustedDirectoryTemp(t)
 	f := &cacheFake{wbFake: &wbFake{data: map[string][]byte{}, versions: map[string]int64{}}, id: 123}

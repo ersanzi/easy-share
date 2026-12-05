@@ -112,9 +112,7 @@ func TestTrustedDirectoryProvenanceRejectsUncommittedAndForgery(t *testing.T) {
 }
 
 func TestTrustedDirectoryRealCFAPIProjectionPreservesLocal(t *testing.T) {
-	if !cfapi.Available() {
-		t.Skip("CFAPI unavailable")
-	}
+	requireCFAPI(t)
 	root, state := trustedDirectoryTemp(t), trustedDirectoryTemp(t)
 	sr, e := cfapi.NewSyncRoot(cfapi.ProviderInfo{Name: "TrustedDirectoryTest", Version: "1", ID: windows.GUID{Data1: 0x1caef7e1, Data2: 0x4343, Data3: 0x4151, Data4: [8]byte{0xa4, 0x51, 1, 2, 3, 4, 5, 6}}}, []byte("trusted-directory-isolated-test"), []byte("esf:"), nil)
 	if e != nil {

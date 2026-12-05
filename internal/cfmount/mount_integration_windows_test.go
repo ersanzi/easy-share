@@ -65,9 +65,7 @@ var testGUID = windows.GUID{
 //
 // 断言三件事：树结构对、全部零字节、读到的内容对。
 func TestMountThroughAdapter(t *testing.T) {
-	if !cfapi.Available() {
-		t.Skip("本机无 CfApi")
-	}
+	requireCFAPI(t)
 	root := t.TempDir()
 
 	mod := time.Unix(1767225600, 0)
@@ -214,9 +212,7 @@ func (c *rangeClient) PresignGet(ctx context.Context, token, space, path string)
 //
 // 断言重点：建树阶段零请求、读文件时发出的是**带 Range 的请求**（而不是整份）。
 func TestMountThroughAdapterRange(t *testing.T) {
-	if !cfapi.Available() {
-		t.Skip("本机无 CfApi")
-	}
+	requireCFAPI(t)
 	root := t.TempDir()
 
 	mod := time.Unix(1767225600, 0)

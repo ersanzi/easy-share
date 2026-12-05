@@ -496,4 +496,6 @@ knowledge/.venv/Scripts/python.exe -m pytest knowledge/tests/integration -q -m i
 9. **Wails 构建下载依赖超时**：本轮默认 Go 代理连接超时导致完整构建中断；在当前构建进程临时使用可访问代理补齐既定版本的模块，未改产品依赖版本或机器全局配置。不要据此把普通 Go 测试成功当作桌面/NSIS 已构建成功。
 ## Hosted CI 原生能力与 Linux 构建
 
-Windows hosted runner 可能缺少 Cloud Files 查询能力，或返回 Shell 属性服务禁用 `0x80070422`。`internal/cfapi/availability_windows.go` · `CheckAvailable` 只读探测并缓存实际支持性，测试只跳过明确不支持；`internal/shellstatus/property_windows.go` · `IsUnavailable` 只接受包内 typed 服务禁用错误。权限、未知错误及伪错误文字必须失败，不应整包跳过。Linux Core 需要 `internal/desktop/process_linux.go` · `configureProcess`，不能只验证 Windows 构建。实际失败及 0.5.4 修复见[发布记录](iterations/2026-12-05-v0.5.3发布.md)。
+Windows hosted runner 可能缺少 Cloud Files 查询能力，或返回 Shell 属性服务禁用 `0x80070422`。`internal/cfapi/availability_windows.go` · `CheckAvailable` 只读探测并缓存实际支持性，测试只跳过明确不支持；`internal/cfmount/testhelpers_windows_test.go` · `requireCFAPI` 将同一探测用于跨包挂载、同步和缓存回收集成测试。`internal/shellstatus/property_windows.go` · `IsUnavailable` 只接受包内 typed 服务禁用错误。权限、未知错误及伪错误文字必须失败，不应整包跳过。Linux Core 需要 `internal/desktop/process_linux.go` · `configureProcess`，不能只验证 Windows 构建。实际失败及 0.5.4/0.5.5 修复见[发布记录](iterations/2026-12-05-v0.5.3发布.md)。
+
+发布登录返回 HTTP 200 仍可能是业务失败，必须同时检查业务 code。管理员口令文件是留存记录，账号实际密码以控制面数据库为准；先离线 bcrypt 校验候选来源，避免反复请求触发锁定。来源不匹配时取得当前口令或重设授权，验证登录成功后同步 CI Secret。不能为了通过发版恢复初始默认密码或关闭认证。
