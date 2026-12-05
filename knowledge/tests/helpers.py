@@ -25,6 +25,9 @@ class FakeStorage:
     content_types: dict[str, str] = field(default_factory=dict)
     fail_on_write: str | None = None
 
+    def check_ready(self) -> None:
+        pass
+
     def read(self, key: str, *, max_bytes: int | None = None) -> bytes:
         if key not in self.objects:
             raise FileNotFoundError(key)

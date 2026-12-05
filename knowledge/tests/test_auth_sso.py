@@ -39,7 +39,7 @@ def _stub_introspect(services, payload, calls=None):
 
 def test_sso_token_grants_access_and_jit_provisions(tmp_path) -> None:
     app, services = _sso_app(tmp_path)
-    _stub_introspect(services, {"username": "wang", "is_admin": False, "dept": "103", "features": {"knowledge": True}})
+    _stub_introspect(services, {"username": "wang", "subject_id": "71", "is_admin": False, "dept": "103", "features": {"knowledge": True}})
     with TestClient(app) as client:
         headers = {"Authorization": "Bearer ctrl-token-1"}
         me = client.get("/auth/me", headers=headers)

@@ -94,7 +94,7 @@ async function fixture(t, options = {}) {
   return {
     calls, asset, warnings,
     args: { platformUrl: baseUrl, username: 'mock-admin', password: 'password-secret-do-not-log', installerPath, version, notes: '正式发布：修复更新链路', platform, kind },
-    dependencies: { warn: message => warnings.push(message) },
+    dependencies: { allowLoopbackForTests: true, warn: message => warnings.push(message) },
     get preparedBody() { return preparedBody },
   }
 }
@@ -371,8 +371,13 @@ for (const timeoutStage of ['login', 'upload', 'verify-download']) {
   })
 }
 
-async function cli(args, env) {
-  const child = spawn(process.execPath, [fileURLToPath(new URL('../publish-release.mjs', import.meta.url)), ...args], {
+// 测试 helper 显式注入 loopback 支持；生产 CLI 没有此参数或环境开关。
+const fixtureCli = 'import { runCli } from ' + JSON.stringify(new URL('../publish-release.mjs', import.meta.url).href) +
+  '; process.exitCode = await runCli(process.argv.slice(1), process.env, { allowLoopbackForTests: true })'
+async function cli(args, env, { loopbackFixture = false } = {}) {
+  const command = loopbackFixture ? ['--input-type=module', '--eval', fixtureCli, '--', ...args] :
+    [fileURLToPath(new URL('../publish-release.mjs', import.meta.url)), ...args]
+  const child = spawn(process.execPath, command, {
     env: { ...process.env, EASYSHARE_RELEASE_URL: '', PLATFORM_URL: '', EASYSHARE_RELEASE_USERNAME: '', EASYSHARE_RELEASE_PASSWORD: '', ...env },
     stdio: ['ignore', 'pipe', 'pipe'],
   })
@@ -402,7 +407,7 @@ for (const urlEnv of ['EASYSHARE_RELEASE_URL', 'PLATFORM_URL']) {
     const env = cliEnv(f)
     delete env.EASYSHARE_RELEASE_URL
     env[urlEnv] = f.args.platformUrl
-    const result = await cli(cliArgs(f), env)
+    const result = await cli(cliArgs(f), env, { loopbackFixture: true })
     assert.equal(result.code, 0, result.stderr)
     assert.match(result.stdout, /SHA256 验证通过/)
     assert.match(result.stderr, /HTTP/)
@@ -412,7 +417,7 @@ for (const urlEnv of ['EASYSHARE_RELEASE_URL', 'PLATFORM_URL']) {
 
 test('CLI --platform-url 优先于环境 URL', async t => {
   const f = await fixture(t)
-  const result = await cli([...cliArgs(f), '--platform-url', f.args.platformUrl], { ...cliEnv(f), EASYSHARE_RELEASE_URL: 'invalid' })
+  const result = await cli([...cliArgs(f), '--platform-url', f.args.platformUrl], { ...cliEnv(f), EASYSHARE_RELEASE_URL: 'invalid' }, { loopbackFixture: true })
   assert.equal(result.code, 0, result.stderr)
   assertSecretFree(result.stdout + result.stderr)
 })
@@ -445,7 +450,7 @@ test('CLI 认证错误不输出 R.msg、口令或响应正文', async t => {
     json({ token: 'token-secret-do-not-log' }, 500)
     return true
   } })
-  const result = await cli(cliArgs(f), cliEnv(f))
+  const result = await cli(cliArgs(f), cliEnv(f), { loopbackFixture: true })
   assert.equal(result.code, 1)
   assert.match(result.stderr, /\[login\].*认证失败.*code=500/)
   assertSecretFree(result.stdout + result.stderr)
@@ -511,11 +516,22 @@ test('Windows PowerShell 5.1 wrapper 通过环境凭据调用 Node 并完成匿�
   const f = await fixture(t, { version })
   const executable = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
   const wrapper = fileURLToPath(new URL('../publish-release.ps1', import.meta.url))
-  const child = spawn(executable, [
-    '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', wrapper,
-    '-PlatformUrl', f.args.platformUrl, '-InstallerPath', f.args.installerPath,
-    '-Version', version, '-Notes', f.args.notes,
-  ], { env: { ...process.env, ...cliEnv(f), GITHUB_REF_TYPE: '', GITHUB_REF_NAME: '' }, stdio: ['ignore', 'pipe', 'pipe'] })
+  const fixtureFile = path.join(path.dirname(f.args.installerPath), 'fixture-cli.mjs')
+  await writeFile(fixtureFile, fixtureCli.replace('process.argv.slice(1)', 'process.argv.slice(2)'))
+  // 保留真实 PowerShell wrapper；只有测试进程中的 node 函数转入 fixture helper。
+  const command = [
+    'function node {',
+    '  if ($args[0] -eq "scripts/publish-release.mjs") {',
+    '    & $env:FIXTURE_NODE $env:FIXTURE_CLI_FILE @($args | Select-Object -Skip 1)',
+    '  } else { & $env:FIXTURE_NODE @args }',
+    '}',
+    '& $env:FIXTURE_WRAPPER -PlatformUrl $env:EASYSHARE_RELEASE_URL -InstallerPath $env:FIXTURE_INSTALLER -Version $env:FIXTURE_VERSION -Notes $env:FIXTURE_NOTES',
+  ].join('\n')
+  const child = spawn(executable, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', command], {
+    env: { ...process.env, ...cliEnv(f), GITHUB_REF_TYPE: '', GITHUB_REF_NAME: '', FIXTURE_NODE: process.execPath,
+      FIXTURE_CLI_FILE: fixtureFile, FIXTURE_WRAPPER: wrapper, FIXTURE_INSTALLER: f.args.installerPath, FIXTURE_VERSION: version, FIXTURE_NOTES: f.args.notes },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
   t.after(() => { if (child.exitCode === null) child.kill() })
   let stdout = ''
   let stderr = ''
@@ -527,4 +543,58 @@ test('Windows PowerShell 5.1 wrapper 通过环境凭据调用 Node 并完成匿�
   assert.equal(f.preparedBody.version, version)
   assert.equal(f.calls.filter(c => c.path.endsWith('/publish')).length, 1)
   assert.equal(f.calls.filter(c => c.path === '/object' && c.method === 'GET').length, 1)
+})
+
+
+for (const platformUrl of ['', ' ', 'http://192.0.2.1:8090', 'http://10.0.0.1', 'https://localhost',
+  'https://127.0.0.1', 'https://[::1]', 'https://drive.example.com/api', 'https://drive.example.com/?']) {
+  test('生产发布拒绝不安全或空控制面地址且没有任何请求: ' + JSON.stringify(platformUrl), async t => {
+    const f = await fixture(t)
+    await assert.rejects((await publisher())({ ...f.args, platformUrl }), /\[validation\]/)
+    const result = await cli([...cliArgs(f), '--platform-url', platformUrl], cliEnv(f))
+    assert.equal(result.code, 1)
+    assert.match(result.stderr, /\[validation\]/)
+    assertSecretFree(result.stdout + result.stderr)
+    assert.equal(f.calls.length, 0)
+  })
+}
+
+test('生产 CLI 没有 fixture 开关，loopback 和空环境配置都不能发布', async t => {
+  const f = await fixture(t)
+  for (const env of [cliEnv(f), { ...cliEnv(f), EASYSHARE_RELEASE_URL: '', PLATFORM_URL: '' },
+    { ...cliEnv(f), EASYSHARE_RELEASE_URL: 'http://192.0.2.1', EASYSHARE_ALLOW_HTTP: 'true', EASYSHARE_TEST_LOOPBACK: 'true' }]) {
+    const result = await cli(cliArgs(f), env)
+    assert.equal(result.code, 1)
+    assert.match(result.stderr, /\[validation\]/)
+    assertSecretFree(result.stdout + result.stderr)
+  }
+  const flag = await cli([...cliArgs(f), '--allow-loopback-for-tests'], cliEnv(f))
+  assert.equal(flag.code, 1)
+  assert.match(flag.stderr, /不支持的 CLI 参数/)
+  assert.equal(f.calls.length, 0)
+})
+
+test('loopback fixture helper 无法放行公网 HTTP 或远端 HTTPS', async t => {
+  const f = await fixture(t)
+  for (const platformUrl of ['http://192.0.2.1', 'https://drive.example.com']) {
+    await assert.rejects((await publisher())({ ...f.args, platformUrl }, f.dependencies), /\[validation\]/)
+  }
+  assert.equal(f.calls.length, 0)
+})
+
+
+test('严格 HTTPS 发布可成功；传输层替身仅连接本机，不需要生产门禁豁免', async t => {
+  const f = await fixture(t)
+  const result = await (await publisher())({ ...f.args, platformUrl: 'https://drive.example.test' }, {
+    warn: f.dependencies.warn,
+    fetch: (input, options) => {
+      const url = new URL(input)
+      assert.ok(url.origin === 'https://drive.example.test' || url.origin === f.args.platformUrl)
+      const target = url.origin === 'https://drive.example.test' ? new URL(url.pathname + url.search, f.args.platformUrl) : url
+      return fetch(target, options)
+    },
+  })
+  assert.equal(result.assetId, ASSET_ID)
+  assert.equal(f.calls.filter(call => call.path.endsWith('/publish')).length, 1)
+  assert.equal(f.warnings.length, 0)
 })

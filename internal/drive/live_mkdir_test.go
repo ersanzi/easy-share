@@ -1,7 +1,7 @@
 package drive_test
 
 // 新建文件夹的活栈验证：Mkdir → 带目录列举能看到 → 默认列举不传染 →
-// 重复创建幂等 → 非法路径被拒 → 空目录可删且不进回收站。
+// 重复创建幂等 → 非法路径被拒 → 非空目录拒删 → 空目录可回收。
 //
 // 默认跳过，需要活栈时显式开启（与 live_integration_test.go 同环境）：
 //
@@ -12,7 +12,6 @@ package drive_test
 import (
 	"context"
 	"fmt"
-	"strings"
 	"testing"
 	"time"
 
@@ -27,15 +26,8 @@ func TestLiveDriveMkdirAndDirVisibility(t *testing.T) {
 	ctx := context.Background()
 
 	relDir := fmt.Sprintf("live-dir-%d", time.Now().UnixNano())
-	// 目录标记对象没有 es_file 行，删除即直接删对象；失败时也要清（t.Cleanup 的理由
-	// 见 live_cas_test.go 的 cleanupPath 注释）
-	t.Cleanup(func() {
-		cleanCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		defer cancel()
-		if err := client.Delete(cleanCtx, token, drive.SpacePersonal, relDir+"/"); err != nil {
-			t.Logf("清理目录 %s 失败（跳过）：%v", relDir, err)
-		}
-	})
+	// 目录现在是持久实体，失败也须清理对应回收站行。
+	cleanupPath(t, client, ctx, token, relDir)
 
 	// ① 新建：返回路径带尾斜杠（与列举出口的目录对象同形）
 	created, err := client.Mkdir(ctx, token, drive.SpacePersonal, relDir)
@@ -96,15 +88,16 @@ func TestLiveDriveMkdirAndDirVisibility(t *testing.T) {
 	if deepCreated != deep+"/" {
 		t.Errorf("深层返回路径错误：%q", deepCreated)
 	}
-	t.Cleanup(func() {
-		cleanCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		defer cancel()
-		// 先删叶子再删中间层：目录标记各自独立，父层删掉不影响子层键
-		_ = client.Delete(cleanCtx, token, drive.SpacePersonal, deep+"/")
-		_ = client.Delete(cleanCtx, token, drive.SpacePersonal, relDir+"/mid/")
-	})
+	cleanupPath(t, client, ctx, token, deep)
+	if err := client.Delete(ctx, token, drive.SpacePersonal, relDir); err == nil {
+		t.Fatal("含子目录的根目录被当作空目录删除")
+	}
+	if err := client.Delete(ctx, token, drive.SpacePersonal, deep); err != nil {
+		t.Fatalf("删除叶目录失败：%v", err)
+	}
+	purgeRecycledFor(t, client, ctx, token, deep)
 
-	// ⑦ 删除空目录：直接删对象，不进回收站（目录无 es_file 行）。
+	// ⑦ 删除空目录：持久目录实体进入回收站，便于用户恢复。
 	// 删除后要用带目录列举查——默认列举本来就看不到目录，拿它断言等于永远通过。
 	if err := client.Delete(ctx, token, drive.SpacePersonal, relDir+"/"); err != nil {
 		t.Fatalf("删除目录失败：%v", err)
@@ -122,9 +115,13 @@ func TestLiveDriveMkdirAndDirVisibility(t *testing.T) {
 	if err != nil {
 		t.Fatalf("读回收站失败：%v", err)
 	}
+	foundRecycled := false
 	for _, e := range entries {
-		if strings.HasSuffix(e.Path, "/") || strings.HasSuffix(e.OriginPath, "/") {
-			t.Errorf("回收站出现目录行：%+v", e)
+		if e.Path == relDir || e.OriginPath == relDir {
+			foundRecycled = true
 		}
+	}
+	if !foundRecycled {
+		t.Error("已删除的持久目录未进入回收站")
 	}
 }

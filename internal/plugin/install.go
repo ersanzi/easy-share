@@ -30,7 +30,19 @@ const (
 // 用户主动选择的文件；商城路径走 PreviewInstall + InstallWithConsent）。
 // 流程：解压到临时 staging 目录 → 解析并校验 manifest → 原子换入 plugins/{id}/ → 登记。
 func (m *Manager) InstallZip(zipPath string) (Manifest, error) {
-	data, err := os.ReadFile(zipPath)
+	file, err := os.Open(zipPath)
+	if err != nil {
+		return Manifest{}, fmt.Errorf("读插件包: %w", err)
+	}
+	defer file.Close()
+	stat, err := file.Stat()
+	if err != nil {
+		return Manifest{}, fmt.Errorf("检查插件包: %w", err)
+	}
+	if !stat.Mode().IsRegular() || stat.Size() > maxPluginZipBytes {
+		return Manifest{}, fmt.Errorf("插件包必须为不超过 %dMB 的普通文件", maxPluginZipBytes>>20)
+	}
+	data, err := io.ReadAll(io.LimitReader(file, maxPluginZipBytes+1))
 	if err != nil {
 		return Manifest{}, fmt.Errorf("读插件包: %w", err)
 	}
@@ -46,7 +58,7 @@ func (m *Manager) InstallBytes(data []byte, expectedSHA256 string) (Manifest, er
 type PreviewResult struct {
 	ID               string   `json:"id"`
 	Name             string   `json:"name"`
-	Version          string   `json:"version"`      // 待安装版本
+	Version          string   `json:"version"`          // 待安装版本
 	InstalledVersion string   `json:"installedVersion"` // 本地已装版本（首装为空）
 	IsUpdate         bool     `json:"isUpdate"`
 	NewPermissions   []string `json:"newPermissions"` // 需用户确认的权限：首装=全部声明，更新=相对本地新增
@@ -207,19 +219,24 @@ func extractZip(reader *zip.Reader, dest string) error {
 		if totalFiles > maxUnpackedFiles {
 			return fmt.Errorf("插件包文件数超过 %d", maxUnpackedFiles)
 		}
-		name := filepath.ToSlash(f.Name)
+		// ZIP 使用 / 分隔目录；拒绝盘符和 NTFS 备用数据流，目录标记保留合法性。
+		name := strings.TrimSuffix(f.Name, "/")
 		// 防路径逃逸：拒绝绝对路径、盘符与 .. 段。
-		clean := strings.TrimPrefix(filepath.ToSlash(filepath.Clean(name)), "./")
-		if name == "" || strings.HasPrefix(name, "/") || clean != name || strings.Contains(clean, "../") ||
-			filepath.IsAbs(name) || (len(name) > 1 && name[1] == ':') {
+		if !fs.ValidPath(name) || strings.ContainsAny(name, ":\\") {
 			return fmt.Errorf("插件包含非法路径 %q", f.Name)
 		}
+		clean := name
 		target := filepath.Join(dest, filepath.FromSlash(clean))
 		if f.FileInfo().IsDir() {
 			if err := os.MkdirAll(target, 0o700); err != nil {
 				return fmt.Errorf("创建目录 %s: %w", clean, err)
 			}
 			continue
+		}
+		// 先检查声明大小，并限制实际读取；不能等整份炸弹写盘后才判断超限。
+		remaining := min(int64(maxSingleFileBytes), int64(maxUnpackedBytes)-totalBytes)
+		if f.UncompressedSize64 > uint64(remaining) {
+			return fmt.Errorf("包内文件 %s 超过解压上限", clean)
 		}
 		if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
 			return fmt.Errorf("创建目录: %w", err)
@@ -233,7 +250,7 @@ func extractZip(reader *zip.Reader, dest string) error {
 			_ = src.Close()
 			return fmt.Errorf("写文件 %s: %w", clean, err)
 		}
-		written, err := io.Copy(dst, src)
+		written, err := io.Copy(dst, io.LimitReader(src, remaining+1))
 		if err != nil {
 			_ = src.Close()
 			_ = dst.Close()
@@ -263,15 +280,24 @@ func swapIn(final, staging string) error {
 	if err := os.MkdirAll(filepath.Dir(final), 0o700); err != nil {
 		return fmt.Errorf("创建插件根目录: %w", err)
 	}
+	trash := ""
 	if _, err := os.Stat(final); err == nil {
-		trash := final + ".trash-" + fmt.Sprintf("%d", time.Now().UnixNano())
+		trash = final + ".trash-" + fmt.Sprintf("%d", time.Now().UnixNano())
 		if err := os.Rename(final, trash); err != nil {
 			return fmt.Errorf("移开旧插件目录: %w", err)
 		}
-		defer os.RemoveAll(trash)
 	}
 	if err := os.Rename(staging, final); err != nil {
+		// 换入失败仍保留旧版本。回滚失败时保留备份目录并返回完整原因。
+		if trash != "" {
+			if restoreErr := os.Rename(trash, final); restoreErr != nil {
+				return fmt.Errorf("放入插件目录: %w；恢复旧版本失败（保留于 %s）: %v", err, trash, restoreErr)
+			}
+		}
 		return fmt.Errorf("放入插件目录: %w", err)
+	}
+	if trash != "" {
+		_ = os.RemoveAll(trash)
 	}
 	return nil
 }

@@ -27,8 +27,7 @@ class Retriever:
             if self.bm25 is None:
                 raise
             logger.warning("Embedding 调用失败，降级 BM25 检索: %s", exc)
-            self._ensure_bm25_index()
-            return self.bm25.query(question, top_k, doc_ids)
+            return self.bm25.query_store(self.store, question, top_k, doc_ids)
         return self.store.query(qvec, top_k=top_k, doc_ids=doc_ids)
 
     def _ensure_bm25_index(self) -> None:
@@ -37,5 +36,4 @@ class Retriever:
         走 count()/snapshot_records() 双后端协议（JSON 与 Milvus 均实现），
         不能直接读 store.records——Milvus 后端没有该属性。
         """
-        if self.bm25.n_docs != self.store.count():
-            self.bm25.rebuild(self.store.snapshot_records())
+        self.bm25.ensure_current(self.store)

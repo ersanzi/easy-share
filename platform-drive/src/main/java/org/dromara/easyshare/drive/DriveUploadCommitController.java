@@ -13,6 +13,8 @@ import org.dromara.common.satoken.utils.LoginHelper;
 import org.dromara.easyshare.drive.domain.EsFile;
 import org.dromara.easyshare.drive.domain.EsSpace;
 import org.dromara.easyshare.drive.service.DriveFileService;
+import org.dromara.easyshare.drive.service.FileRoleService;
+import org.dromara.easyshare.drive.service.PermissionWriteService;
 import org.dromara.easyshare.drive.service.SpaceService;
 import org.dromara.easyshare.drive.service.SpaceUsageService;
 import org.springframework.transaction.annotation.Transactional;
@@ -35,12 +37,14 @@ public class DriveUploadCommitController {
     private final SpaceService spaceService;
     private final SpaceUsageService usageService;
     private final DriveFileService fileService;
+    private final FileRoleService fileRoleService;
+    private final PermissionWriteService writes;
 
     @PostMapping("/upload-commit")
     @Transactional(rollbackFor = Exception.class)
     public R<CommitVo> commit(@Valid @RequestBody CommitBo body) {
         Long userId = LoginHelper.getUserId();
-        if (userId == null) {
+        if (userId == null || userId <= 0) {
             throw new ServiceException("未登录，无法核验上传");
         }
         if (body == null || body.size() == null || body.size() < 0
@@ -52,16 +56,18 @@ public class DriveUploadCommitController {
         if (!EsSpace.TYPE_PERSONAL.equals(space) && !EsSpace.TYPE_SHARED.equals(space)) {
             throw new ServiceException("未知空间类型");
         }
+        // 与授权写统一按 guard → 主体/空间权限 → 文件行锁取锁，避免反序死锁及撤权竞态。
+        writes.begin(userId);
         // 字节已经写入；只复核空间权限，不能把本次大小再加到已用容量上。
-        String prefix = EsSpace.TYPE_SHARED.equals(space)
-            ? spaceService.checkSharedWritable(userId, 0L)
-            : spaceService.checkPersonalWritable(userId, 0L);
+        spaceService.requireUploadPermission(userId, EsSpace.TYPE_SHARED.equals(space));
+        String prefix = EsSpace.TYPE_SHARED.equals(space) ? DriveKeys.sharedPrefix() : DriveKeys.userPrefix(userId);
         Long ownerId = EsSpace.TYPE_SHARED.equals(space) ? EsFile.SHARED_OWNER : userId;
         // 与签发共用行锁，事务覆盖身份检查、HEAD 和缓存失效；不推进版本。
         EsFile row = fileService.lockActiveForPresign(space, ownerId, path);
         if (row == null || row.directoryEntry() || !EsFile.STATE_ACTIVE.equals(row.getState())
             || !Objects.equals(row.getSpaceType(), space) || !Objects.equals(row.getOwnerId(), ownerId)
-            || !Objects.equals(row.getFilePath(), path) || !Objects.equals(row.getUploadBy(), userId)
+            || !Objects.equals(row.getFilePath(), path)
+            || (!EsSpace.TYPE_SHARED.equals(space) && !Objects.equals(row.getUploadBy(), userId))
             || row.getFileId() == null || row.getFileId() <= 0
             || row.getVersionId() == null || row.getVersionId() <= 0
             || (body.fileId() != null && !Objects.equals(body.fileId(), row.getFileId()))
@@ -69,6 +75,8 @@ public class DriveUploadCommitController {
             || row.getContentMd5() == null || !body.contentMd5().equalsIgnoreCase(row.getContentMd5())) {
             throw new ServiceException("上传文件身份或当前版本不匹配，请刷新后重试");
         }
+        // 共享文件允许非上传者编辑，但同一路径、同一当前版本不能替代实际编辑授权。
+        if (EsSpace.TYPE_SHARED.equals(space)) fileRoleService.assertEditable(row, userId);
         DriveStorage.ObjectMetadata metadata = storage.metadataAt(prefix, path);
         if (metadata == null || metadata.size() != body.size()) {
             throw new ServiceException("上传对象缺失或真实大小不匹配");

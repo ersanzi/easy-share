@@ -116,7 +116,8 @@ public final class DriveKeys {
     public static String requireUserPath(String raw) {
         String path = normalizeRelative(raw);
         String first = path.split("/", 2)[0];
-        if (".recycle".equalsIgnoreCase(first) || ".versions".equalsIgnoreCase(first)) {
+        if (".recycle".equalsIgnoreCase(first) || ".versions".equalsIgnoreCase(first)
+            || ".uploads".equalsIgnoreCase(first) || ".content".equalsIgnoreCase(first)) {
             throw new ServiceException("该路径为网盘内部保留位置，不能直接操作");
         }
         return path;

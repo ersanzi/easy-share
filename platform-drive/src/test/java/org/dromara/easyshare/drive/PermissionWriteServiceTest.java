@@ -131,7 +131,7 @@ class PermissionWriteServiceTest {
         when(connection.getAutoCommit()).thenReturn(true);
         var permissions = mock(EsUserPermissionMapper.class);
         var bindings = mock(EsUserRoleMapper.class);
-        FeaturePermissionService target = new FeaturePermissionService(permissions, bindings, subjects, writes);
+        FeaturePermissionService target = new FeaturePermissionService(permissions, bindings, subjects, writes, PermissionTestFixtures.legacyBaseline());
         var proxyFactory = new ProxyFactory(target);
         proxyFactory.setProxyTargetClass(true);
         proxyFactory.addAdvice(new TransactionInterceptor(new DataSourceTransactionManager(dataSource),

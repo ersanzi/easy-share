@@ -1,0 +1,17 @@
+[Unit]
+Description=EasyShare daily verified consistent backup
+After=docker.service
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+WorkingDirectory=/data/easyshare
+ExecStart=/bin/bash /data/easyshare/tools/server-linux/daily-backup.sh --root /data/easyshare --backup-root /data/easyshare-backups
+UMask=0077
+# 不用超时强杀中断解冻；失败由非零退出、journal 与安装目录日志可见。
+TimeoutStartSec=0
+TimeoutStopSec=infinity
+KillMode=control-group
+StandardOutput=journal
+StandardError=journal

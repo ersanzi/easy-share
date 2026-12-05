@@ -5,12 +5,12 @@ import KnowledgePanel from '../KnowledgePanel.vue'
 import type { KnowledgeDocumentView } from '../../types/core'
 
 const knowledgeMocks = vi.hoisted(() => ({
-  status: vi.fn(), ask: vi.fn(), documents: vi.fn(), document: vi.fn(),
+  status: vi.fn(), health: vi.fn(), ask: vi.fn(), documents: vi.fn(), document: vi.fn(),
   events: new Map<string, () => unknown>(), stop: vi.fn(),
 }))
 vi.mock('../../services/core', () => ({ core: {
   knowledgeStatus: knowledgeMocks.status,
-  knowledgeHealth: vi.fn().mockResolvedValue(null),
+  knowledgeHealth: knowledgeMocks.health,
   knowledgeAsk: knowledgeMocks.ask,
   knowledgeDocuments: knowledgeMocks.documents,
   knowledgeDocument: knowledgeMocks.document,
@@ -26,6 +26,7 @@ enableAutoUnmount(afterEach)
 const loggedIn = { configured: true, loggedIn: true, serverUrl: 'https://knowledge.test', username: 'employee', role: 'user', mode: 'sso' }
 beforeEach(() => {
   knowledgeMocks.status.mockReset().mockResolvedValue(loggedIn)
+  knowledgeMocks.health.mockReset().mockResolvedValue(null)
   knowledgeMocks.ask.mockReset()
   knowledgeMocks.documents.mockReset().mockResolvedValue({ documents: [] })
   knowledgeMocks.document.mockReset()
@@ -109,6 +110,16 @@ describe('KnowledgeReader', () => {
 
 
 describe('KnowledgePanel session lifecycle', () => {
+  it('区别未知文档数量与真实零，不把未统计显示为空库', async () => {
+    knowledgeMocks.health.mockResolvedValue({ records: null, documents: null, llm: 'configured', watch_dirs: 0 })
+    const unknown = mount(KnowledgePanel); await flushPromises()
+    expect(unknown.text()).toContain('文档数量待统计')
+    expect(unknown.text()).not.toContain('0 份文档')
+    unknown.unmount()
+    knowledgeMocks.health.mockResolvedValue({ records: 0, documents: 0, llm: 'configured', watch_dirs: 0 })
+    const empty = mount(KnowledgePanel); await flushPromises()
+    expect(empty.text()).toContain('0 份文档')
+  })
   it('discards an answer if the session ends while the request is pending', async () => {
     let finish!: (value: { answer: string; contexts: never[] }) => void
     knowledgeMocks.ask.mockImplementation(() => new Promise(resolve => { finish = resolve }))

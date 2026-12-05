@@ -18,6 +18,16 @@ import org.dromara.common.mybatis.core.domain.BaseEntity;
 @EqualsAndHashCode(callSuper = true)
 @TableName("es_upload_session")
 public class EsUploadSession extends BaseEntity {
+    /** 客户端仅能写暂存键，完成后发布到另一个不可写的正文键。 */
+    private String stagingPath;
+    private String sealedPath;
+    private String uploadMode;
+    private Long committedFileId;
+    private String visibleDepts;
+    /** 签发时捕获稳定身份，防止同一路径删除重建后误覆盖。 */
+    private Long expectedFileId;
+    /** 首次成功提交的分片清单摘要；重放不得改写已确认意图。 */
+    private String completionDigest;
 
     /** 个人空间 */
     public static final String TYPE_PERSONAL = EsSpace.TYPE_PERSONAL;

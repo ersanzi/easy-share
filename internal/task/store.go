@@ -21,6 +21,9 @@ func NewStore() *Store {
 }
 
 func (s *Store) Create(value Task) (Task, error) {
+	if value.Resume != nil || value.Execution != nil {
+		return Task{}, ErrManagedTask
+	}
 	if !validStatus(value.Status) || !validDirection(value.Direction) || !validKind(value.Kind) {
 		return Task{}, ErrInvalidTask
 	}
@@ -57,7 +60,7 @@ func (s *Store) Get(id string) (Task, bool) {
 	s.mutex.RLock()
 	defer s.mutex.RUnlock()
 	value, ok := s.tasks[id]
-	return value, ok
+	return taskView(value), ok
 }
 
 func (s *Store) Delete(id string) error {
@@ -65,6 +68,10 @@ func (s *Store) Delete(id string) error {
 	if _, ok := s.tasks[id]; !ok {
 		s.mutex.Unlock()
 		return ErrTaskNotFound
+	}
+	if executionAlive(s.tasks[id]) {
+		s.mutex.Unlock()
+		return ErrTaskBusy
 	}
 	delete(s.tasks, id)
 	s.mutex.Unlock()
@@ -76,7 +83,7 @@ func (s *Store) List() []Task {
 	s.mutex.RLock()
 	values := make([]Task, 0, len(s.tasks))
 	for _, value := range s.tasks {
-		values = append(values, value)
+		values = append(values, taskView(value))
 	}
 	s.mutex.RUnlock()
 	sort.Slice(values, func(left, right int) bool {
@@ -96,6 +103,10 @@ func (s *Store) Update(id string, update func(*Task) error) (Task, error) {
 		s.mutex.Unlock()
 		return Task{}, ErrTaskNotFound
 	}
+	if current.Resume != nil {
+		s.mutex.Unlock()
+		return Task{}, ErrManagedTask
+	}
 	next := current
 	if err := update(&next); err != nil {
 		s.mutex.Unlock()
@@ -105,7 +116,7 @@ func (s *Store) Update(id string, update func(*Task) error) (Task, error) {
 		s.mutex.Unlock()
 		return Task{}, ErrImmutableID
 	}
-	if next.Hidden != current.Hidden || next.OwnerID != current.OwnerID || next.CreatedAt != current.CreatedAt || next.TotalBytes != current.TotalBytes || next.Direction != current.Direction || next.FileName != current.FileName || next.LocalPath != current.LocalPath || next.Peer != current.Peer || next.Kind != current.Kind {
+	if next.Resume != nil || next.Execution != nil || next.Attempt != current.Attempt || next.Hidden != current.Hidden || next.OwnerID != current.OwnerID || next.CreatedAt != current.CreatedAt || next.TotalBytes != current.TotalBytes || next.Direction != current.Direction || next.FileName != current.FileName || next.LocalPath != current.LocalPath || next.Peer != current.Peer || next.Kind != current.Kind {
 		s.mutex.Unlock()
 		return Task{}, ErrImmutableField
 	}

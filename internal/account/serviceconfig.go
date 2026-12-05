@@ -101,14 +101,39 @@ func normalizeServerURL(raw string) (string, bool) {
 // AiConfig 控制面登记的 AI 能力配置。AsrEnabled/AsrSpeakerEnabled 为 null 表示
 // 未设置（知识服务沿用 .env）；Pushed=false 时 PushError 说明原因（保存已生效）。
 type AiConfig struct {
+	LlmBaseUrl            string `json:"llmBaseUrl"`
+	LlmModel              string `json:"llmModel"`
+	ApiKeySet             bool   `json:"apiKeySet"`
+	ApiKeyMasked          string `json:"apiKeyMasked"`
+	EmbeddingBaseUrl      string `json:"embeddingBaseUrl"`
+	EmbeddingModel        string `json:"embeddingModel"`
+	EmbeddingDim          *int   `json:"embeddingDim"`
+	EmbeddingApiKeySet    bool   `json:"embeddingApiKeySet"`
+	EmbeddingApiKeyMasked string `json:"embeddingApiKeyMasked"`
+	RerankBaseUrl         string `json:"rerankBaseUrl"`
+	RerankModel           string `json:"rerankModel"`
+	RerankApiKeySet       bool   `json:"rerankApiKeySet"`
+	RerankApiKeyMasked    string `json:"rerankApiKeyMasked"`
+	AsrEnabled            *bool  `json:"asrEnabled"`
+	AsrSpeakerEnabled     *bool  `json:"asrSpeakerEnabled"`
+	Pushed                bool   `json:"pushed"`
+	PushError             string `json:"pushError"`
+}
+
+// AiConfigSave 管理员提交的配置；所有密钥留空均保留服务端原值。
+type AiConfigSave struct {
 	LlmBaseUrl        string `json:"llmBaseUrl"`
 	LlmModel          string `json:"llmModel"`
-	ApiKeySet         bool   `json:"apiKeySet"`
-	ApiKeyMasked      string `json:"apiKeyMasked"`
+	LlmApiKey         string `json:"llmApiKey"`
+	EmbeddingBaseUrl  string `json:"embeddingBaseUrl"`
+	EmbeddingModel    string `json:"embeddingModel"`
+	EmbeddingApiKey   string `json:"embeddingApiKey"`
+	EmbeddingDim      *int   `json:"embeddingDim"`
+	RerankBaseUrl     string `json:"rerankBaseUrl"`
+	RerankModel       string `json:"rerankModel"`
+	RerankApiKey      string `json:"rerankApiKey"`
 	AsrEnabled        *bool  `json:"asrEnabled"`
 	AsrSpeakerEnabled *bool  `json:"asrSpeakerEnabled"`
-	Pushed            bool   `json:"pushed"`
-	PushError         string `json:"pushError"`
 }
 
 // AiConfig 拉取 AI 能力配置（超管）。
@@ -122,7 +147,7 @@ func (c *Client) AiConfig(ctx context.Context, token string) (*AiConfig, error) 
 
 // SetAiConfig 保存 AI 能力配置并触发知识服务热生效（超管；控制面负责推送）。
 // llmApiKey 传空串 = 保持已有密钥不变。
-func (c *Client) SetAiConfig(ctx context.Context, token string, body map[string]any) (*AiConfig, error) {
+func (c *Client) SetAiConfig(ctx context.Context, token string, body AiConfigSave) (*AiConfig, error) {
 	var vo AiConfig
 	if err := c.putValue(ctx, "/easyshare/service/ai-config", token, body, &vo); err != nil {
 		return nil, err

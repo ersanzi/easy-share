@@ -5,6 +5,8 @@ stdio→HTTP 薄桥模式）。
 """
 from __future__ import annotations
 
+from urllib.parse import urlsplit
+
 import httpx
 
 DEFAULT_BASE_URL = "http://127.0.0.1:8000"
@@ -17,12 +19,19 @@ def query_knowledge(
     *,
     base_url: str = DEFAULT_BASE_URL,
     client: httpx.Client | None = None,
+    bearer_token: str = "",
 ) -> dict:
     """POST /query：检索 + 生成，返回 answer/contexts/sources。"""
+    if bearer_token:
+        target = urlsplit(base_url)
+        local_http = target.scheme == "http" and target.hostname in {"127.0.0.1", "localhost", "::1"}
+        if target.username is not None or target.password is not None or (target.scheme != "https" and not local_http):
+            raise ValueError("带登录态的知识请求需要 HTTPS，或本机回环 HTTP 地址")
     owned = client is None
     client = client or httpx.Client(timeout=_TIMEOUT_SECONDS)
     try:
-        response = client.post(f"{base_url}/query", json={"question": question, "top_k": top_k})
+        response = client.post(f"{base_url}/query", json={"question": question, "top_k": top_k},
+                               headers={"Authorization": f"Bearer {bearer_token}"} if bearer_token else {})
         response.raise_for_status()
         return response.json()
     finally:

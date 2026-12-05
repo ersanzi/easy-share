@@ -38,6 +38,8 @@ public record AdminMemberVo(
     boolean plugin,
     List<Long> roleIds,
     List<String> roleNames,
-    String adminScope
+    String adminScope,
+    String permissionSource,
+    Long baselineRevision
 ) {
 }

@@ -59,14 +59,13 @@ func (c *Client) UploadFile(ctx context.Context, token, space, objectPath, local
 // UploadFileIfVersion 与 UploadFile 相同，但带上乐观并发校验（路线图切片 1 的 CAS）
 // 与内容哈希秒传判定（切片 6）。
 //
-// expectedVersion 语义与 PresignPutIfVersion 完全一致：nil 不校验、0 = 「我认为不存在」、
+// expectedVersion 不提供时由服务端捕获签发时版本；0 = 「我认为不存在」、
 // n>0 = 「我看到的是第 n 版」。**单请求与分片两条路径都受它约束**——
 // 分片路径把版本寄存在服务端会话上，在 complete（字节真正落地）时校验，
 // 不会因为文件大就绕过 CAS。
 //
-// 上传前对本地文件整读算一次 MD5 并随签发上报：同空间已有同哈希内容时
-// 服务端直接复制既有对象（秒传），本次不传输任何字节。
-// 读取失败不影响上传正确性——退回「不带哈希」的上传（服务端不判秒传）。
+// 上传前计算整文件 MD5；服务端封存后独立核验，摘要不用于绕过上传。
+// 文件读取失败直接停止，不会把无法验证的内容标成完成。
 func (c *Client) UploadFileIfVersion(ctx context.Context, token, space, objectPath, localPath string,
 	expectedVersion *int64, onProgress ProgressFunc) error {
 	info, err := os.Stat(localPath)
@@ -83,10 +82,10 @@ func (c *Client) UploadFileIfVersion(ctx context.Context, token, space, objectPa
 	defer file.Close()
 
 	size := info.Size()
-	// 哈希尽量算（秒传判定键）；本地读失败不拦上传，只放弃秒传
+	// 上传意图包含完整摘要，本地读取错误必须在签发前报告。
 	hash, hashErr := fileMD5(file)
 	if hashErr != nil {
-		hash = ""
+		return fmt.Errorf("读取上传文件摘要失败：%w", hashErr)
 	}
 	// 大文件走 Upload Session 分片（断点续传）；小文件单请求直传更省往返。
 	// 分流阈值与会话恢复逻辑都封装在包内，调用方无感。
@@ -98,11 +97,15 @@ func (c *Client) UploadFileIfVersion(ctx context.Context, token, space, objectPa
 		}
 		return err
 	}
-	var body io.Reader = file
-	if onProgress != nil {
-		body = &progressReader{reader: file, total: size, onReport: onProgress}
-	}
-	_, err = c.upload(ctx, token, space, objectPath, body, size, expectedVersion, hash)
+	// 每次重试使用独立的只读窗口，进度包装不能吞掉重置能力。
+	_, err = c.putOnceWithRetry(ctx, "上传到对象存储", token, space, objectPath, size, expectedVersion, hash,
+		func() io.Reader {
+			var reader io.Reader = io.NewSectionReader(file, 0, size)
+			if onProgress != nil {
+				reader = &progressReader{reader: reader, total: size, onReport: onProgress}
+			}
+			return reader
+		})
 	if err == nil && c.VerifyUploadCommit {
 		_, err = c.CommitUpload(ctx, token, space, objectPath, size, hash)
 	}

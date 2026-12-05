@@ -17,7 +17,7 @@ export function AcceptTransferAs(arg1:string):Promise<void>;
 
 export function AdminAiConfigGet():Promise<account.AiConfig>;
 
-export function AdminAiConfigSave(arg1:string,arg2:string,arg3:string,arg4:any,arg5:any):Promise<account.AiConfig>;
+export function AdminAiConfigSave(arg1:account.AiConfigSave):Promise<account.AiConfig>;
 
 export function AdminAssignRoles(arg1:string,arg2:Array<string>):Promise<void>;
 
@@ -39,6 +39,14 @@ export function AdminListSpaces():Promise<Array<account.Space>>;
 
 export function AdminListUsers(arg1:number,arg2:number):Promise<account.UserPage>;
 
+export function AdminPermissionAudit(arg1:account.PermissionAuditQuery):Promise<account.PermissionAuditPage>;
+
+export function AdminPermissionAuditExport(arg1:account.PermissionAuditQuery):Promise<account.PermissionAuditExport>;
+
+export function AdminPermissionBaseline():Promise<account.PermissionBaseline>;
+
+export function AdminPermissionHandoverSummary(arg1:string):Promise<account.PermissionHandoverSummary>;
+
 export function AdminPermissionMembers():Promise<Array<account.AdminMember>>;
 
 export function AdminPermissionRoles():Promise<Array<account.AdminRole>>;
@@ -46,6 +54,8 @@ export function AdminPermissionRoles():Promise<Array<account.AdminRole>>;
 export function AdminRegisterEnabled():Promise<boolean>;
 
 export function AdminResetPassword(arg1:string,arg2:string):Promise<void>;
+
+export function AdminSavePermissionBaseline(arg1:account.PermissionBaseline):Promise<account.PermissionBaseline>;
 
 export function AdminSavePermissionRole(arg1:account.AdminRole):Promise<void>;
 
@@ -173,6 +183,8 @@ export function KnowledgeLogout():Promise<void>;
 
 export function KnowledgeProcessDriveFile(arg1:string,arg2:string):Promise<knowledge.ProcessingJob>;
 
+export function KnowledgeRetryJob(arg1:string,arg2:number):Promise<knowledge.ProcessingJob>;
+
 export function KnowledgeStatus():Promise<knowledge.StatusView>;
 
 export function ListDir(arg1:string):Promise<Array<fsutil.FileEntry>>;
@@ -282,6 +294,8 @@ export function RejectTransfer(arg1:string):Promise<void>;
 export function RemoveAvatar():Promise<main.AuthUser>;
 
 export function ReportFrontendError(arg1:string,arg2:string):Promise<void>;
+
+export function RetryTask(arg1:string):Promise<void>;
 
 export function SaveServiceConfig(arg1:string):Promise<void>;
 

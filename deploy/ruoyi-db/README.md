@@ -17,33 +17,25 @@
 $OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 docker compose -f deploy/ruoyi-db/compose.yaml up -d
 
-# RuoYi 基础表，再按业务依赖顺序迁移；psql 任一错误立即停止
-$baseSql = @("postgres_ry_vue.sql", "postgres_ry_workflow.sql", "postgres_ry_job.sql", "postgres_ry_ai.sql")
-foreach ($file in $baseSql) {
-    Get-Content -LiteralPath "platform/script/sql/postgres/$file" -Raw -Encoding UTF8 |
+# 首次空库按同一迁移清单执行；不维护易遗漏的新 SQL 副本列表
+python deploy/server-linux/ops.py sql-manifest --repo . --output build/local-sql-manifest.json
+if ($LASTEXITCODE -ne 0) { throw "生成迁移清单失败" }
+$migrationFiles = (Get-Content build/local-sql-manifest.json -Raw -Encoding UTF8 | ConvertFrom-Json).files
+foreach ($migrationFile in $migrationFiles) {
+    if ((Get-FileHash -LiteralPath $migrationFile.source -Algorithm SHA256).Hash.ToLowerInvariant() -ne $migrationFile.sha256) {
+        throw "SQL 摘要不一致：$($migrationFile.name)"
+    }
+    Get-Content -LiteralPath $migrationFile.source -Raw -Encoding UTF8 |
         docker exec -i easyshare-ruoyi-pg psql -v ON_ERROR_STOP=1 -U ruoyi -d ryvue
-    if ($LASTEXITCODE -ne 0) { throw "基础迁移失败：$file" }
-}
-$businessSql = @(
-    "easyshare-space.sql", "easyshare-file.sql", "easyshare-file-visibility.sql",
-    "easyshare-space-member-type.sql", "easyshare-upload-session.sql",
-    "easyshare-app-release.sql", "easyshare-plugin.sql", "easyshare-file-recycle.sql",
-    "easyshare-content-hash.sql", "easyshare-incremental-list.sql",
-    "easyshare-file-mark.sql", "easyshare-share.sql", "easyshare-file-version.sql",
-    "easyshare-client-session.sql", "easyshare-directory.sql",
-    "easyshare-user-permission.sql", "easyshare-user-profile.sql",
-    "easyshare-permission-role.sql", "easyshare-file-member.sql", "easyshare-permission-hardening.sql"
-)
-foreach ($file in $businessSql) {
-    Get-Content -LiteralPath "deploy/ruoyi-db/$file" -Raw -Encoding UTF8 |
-        docker exec -i easyshare-ruoyi-pg psql -v ON_ERROR_STOP=1 -U ruoyi -d ryvue
-    if ($LASTEXITCODE -ne 0) { throw "业务迁移失败：$file" }
+    if ($LASTEXITCODE -ne 0) { throw "迁移失败：$($migrationFile.name)" }
 }
 
 # 构建；首建需要下载依赖，须使用 JDK21
 $env:JAVA_HOME = "D:/Develop/java21"
 mvn -B -ntp -f platform/pom.xml -pl ruoyi-admin -am clean package -DskipTests
 ```
+
+以上初始化只用于新建空库，已有库升级遵循部署备份与迁移门禁。构建不要传全局 `-Drevision=6.0.0`：父 POM 已固定该值；LiteFlow 发布 POM 的内部依赖也使用 `${revision}`，全局覆盖会把其依赖错误改为 6.0.0。运行中的 JAR 必须先停止或使用独立构建目录，否则 Windows 会阻止重打包替换。
 
 ## 日常启动
 
@@ -79,7 +71,7 @@ curl -X POST http://localhost:8090/auth/login -H "Content-Type: application/json
 ```powershell
 # 在仓库根执行，-am带上父工程与依赖模块；不要把BUILD SUCCESS当作已跑测试
 mvn -B -ntp -f platform/pom.xml -pl ../platform-drive -am clean test `
-  -Dmaven.test.skip=false -DskipTests=false -Drevision=6.0.0
+  -Dmaven.test.skip=false -DskipTests=false
 ```
 
 检查Surefire输出/报告中的实际用例数、Failures/Errors/Skipped。目录反射、预签重试及兼容回归均不连接生产数据库；SQL迁移回归只能在新建测试库执行。此次基于已准备的RuoYi6.0基础工程验证，不宣称已经完成全新服务器安装演练。

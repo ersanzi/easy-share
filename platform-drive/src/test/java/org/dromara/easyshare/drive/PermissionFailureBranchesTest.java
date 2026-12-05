@@ -18,7 +18,7 @@ class PermissionFailureBranchesTest {
     private final SysUserDeptMapper users = mock(SysUserDeptMapper.class);
     private final SysDeptRowMapper depts = mock(SysDeptRowMapper.class);
     private final PermissionRoleService service = new PermissionRoleService(roles, bindings, flags, users, depts,
-        new PermissionSubjectService(users, depts), mock(PermissionWriteService.class));
+        new PermissionSubjectService(users, depts), mock(PermissionWriteService.class), PermissionTestFixtures.legacyBaseline());
 
     private SysUserDept user(long id, String status) {
         SysUserDept user = new SysUserDept();

@@ -9,6 +9,8 @@ import threading
 
 import numpy as np
 
+from app.kb.revision import content_revision
+
 
 class VectorStore:
     def __init__(self, path: str) -> None:
@@ -33,20 +35,32 @@ class VectorStore:
 
     def add(self, items: list[dict]) -> None:
         with self.lock:
-            self.records.extend(items)
-            self._save()
+            self._commit(self.records + copy.deepcopy(items))
 
     def delete_doc(self, doc_id: str) -> None:
         with self.lock:
-            self.records = [record for record in self.records if record.get("doc_id") != doc_id]
-            self._save()
+            self._commit([record for record in self.records if record.get("doc_id") != doc_id])
 
     def replace_doc(self, doc_id: str, items: list[dict]) -> None:
         """在同一个锁内替换文档索引，避免先删后加导致查询短暂看不到数据。"""
         with self.lock:
             retained = [record for record in self.records if record.get("doc_id") != doc_id]
-            self.records = retained + items
+            self._commit(retained + copy.deepcopy(items))
+
+    def _commit(self, records: list[dict]) -> None:
+        """落盘失败不发布内存新版本，否则失败任务仍会改变检索内容。"""
+        previous = self.records
+        self.records = records
+        try:
             self._save()
+        except Exception:
+            self.records = previous
+            raise
+
+    def snapshot_with_revision(self) -> tuple[str, list[dict]]:
+        with self.lock:
+            records = copy.deepcopy(self.records)
+        return content_revision(records), records
 
     def get_doc(self, doc_id: str) -> list[dict]:
         """Return a document index snapshot for cross-storage rollback."""
@@ -63,7 +77,7 @@ class VectorStore:
     def snapshot_records(self) -> list[dict]:
         """索引记录快照（含 embedding），供 BM25 等派生索引全量重建。"""
         with self.lock:
-            return list(self.records)
+            return copy.deepcopy(self.records)
 
     def doc_visible_depts(self) -> dict[str, list[str]]:
         """聚合 doc_id → 可见部门列表（文档级可见性的检索过滤数据源）。

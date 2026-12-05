@@ -22,6 +22,7 @@ func newSessionEnv(t *testing.T, state *serverState) (*Client, *SessionStore, st
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		state.serveHTTP(t, w, r)
 	}))
+	t.Cleanup(server.Close)
 	dir := t.TempDir()
 	client := New(server.URL)
 	store := NewSessionStore(filepath.Join(dir, "sessions"))
@@ -44,7 +45,7 @@ func (s *serverState) serveHTTP(t *testing.T, w http.ResponseWriter, r *http.Req
 	switch {
 	case r.URL.Path == "/easyshare/drive/upload-session/create":
 		s.createCalls.Add(1)
-		w.Write([]byte(`{"code":200,"data":{"sessionId":9,"uploadId":"uid-1","partSize":4}}`))
+		w.Write([]byte(`{"code":200,"data":{"sessionId":9,"uploadId":"uid-1","partSize":4,"commitProtocol":2}}`))
 	case r.URL.Path == "/easyshare/drive/upload-session/part":
 		s.partCalls.Add(1)
 		var body struct {
@@ -108,7 +109,7 @@ func TestMultipartResumesFromSavedSession(t *testing.T) {
 	state0 := &sessionState{
 		SessionID: 9, UploadID: "uid-1", PartSize: 4,
 		Path: "big.bin", Space: SpacePersonal,
-		Size: int64(len(content)), ModTime: modTime.Unix(),
+		Size: int64(len(content)), ModTime: modTime.UnixNano(), CommitProtocol: 2,
 		Done: []PartETag{{PartNumber: 1, ETag: "\"pre\""}},
 	}
 	if err := store.Save(state0); err != nil {
@@ -126,7 +127,7 @@ func TestMultipartResumesFromSavedSession(t *testing.T) {
 		t.Fatalf("应只补签 2 个分片，实际 %d 次", state.partCalls.Load())
 	}
 	// 完成后会话快照应被清理
-	if _, err := os.Stat(store.fileOf(SpacePersonal, "big.bin", int64(len(content)), modTime.Unix())); !os.IsNotExist(err) {
+	if _, err := os.Stat(store.fileOf(SpacePersonal, "big.bin", int64(len(content)), modTime.UnixNano())); !os.IsNotExist(err) {
 		t.Fatal("完成后应清理会话快照")
 	}
 }
@@ -140,7 +141,7 @@ func TestMultipartFingerprintChangeAbortsOldSession(t *testing.T) {
 	state0 := &sessionState{
 		SessionID: 9, UploadID: "uid-old", PartSize: 4,
 		Path: "big.bin", Space: SpacePersonal,
-		Size: int64(len(content)), ModTime: modTime.Unix(),
+		Size: int64(len(content)), ModTime: modTime.UnixNano(), CommitProtocol: 2,
 		Done: []PartETag{{PartNumber: 1, ETag: "\"pre\""}},
 	}
 	if err := store.Save(state0); err != nil {

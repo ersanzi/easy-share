@@ -5,6 +5,9 @@ owner 可见性口径与 2b/2c 一致：owner 为空=共享，非空仅本人与
 """
 from __future__ import annotations
 
+from app.auth.identity import personal_identity
+from app.rag.permissions import can_view_document
+
 import logging
 import threading
 import time
@@ -55,14 +58,17 @@ def _is_admin(user: dict | None) -> bool:
 
 def _ensure_visible(meta: dict, user: dict | None) -> None:
     """owner 为空=共享；非空仅本人与 admin 可见（auth 未启用时 user 为 None，全部可见）。"""
-    owner = meta.get("owner")
-    if owner and user and user.get("username") != owner and not _is_admin(user):
+    if not can_view_document(meta, user):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "会议不存在")
 
 
 def _ensure_manageable(meta: dict, user: dict | None) -> None:
     """删除/改名/归档要求本人或 admin；共享会议（owner 空）仅 admin 可管理。"""
     owner = meta.get("owner")
+    if (user or {}).get("authority") == "ruoyi" or meta.get("owner_authority") == "ruoyi":
+        if can_view_document(meta, user) and (owner or _is_admin(user)):
+            return
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "会议不存在")
     if not user:
         return  # auth 关闭的本机/实验场景
     if _is_admin(user):
@@ -95,6 +101,12 @@ async def transcribe_meeting(
     service = _meetings(request)
     user = _current_user(request)
     owner = (user or {}).get("username")
+    identity = personal_identity(user)
+    if meeting_id.strip():
+        try:
+            _ensure_manageable(service.store.get(meeting_id.strip()), user)
+        except KeyError as exc:
+            raise HTTPException(404, "会议不存在") from exc
     meta = await service.save_upload(
         audio,
         title=title.strip(),
@@ -103,6 +115,8 @@ async def transcribe_meeting(
         template_id=template_id.strip() or None,
         meeting_id=meeting_id.strip() or None,
     )
+    if not meeting_id.strip():
+        meta = service.store.update(meta["id"], **identity)
     service.submit(meta["id"])
     logger.info("会议听记已受理: id=%s owner=%s title=%s", meta["id"], owner, meta["title"])
     return meta
@@ -138,6 +152,7 @@ def open_stream_session(
         owner=(user or {}).get("username"),
         template_id=template_id.strip() or None,
     )
+    meta = service.store.update(meta["id"], **personal_identity(user))
     return meta
 
 
@@ -337,10 +352,7 @@ def list_meetings(request: Request, limit: int = 50) -> dict:
 
 
 def _visible(meta: dict, user: dict | None) -> bool:
-    owner = meta.get("owner")
-    if not owner or not user:
-        return True
-    return owner == user.get("username") or _is_admin(user)
+    return can_view_document(meta, user)
 
 
 @router.get("/meetings/{meeting_id}")
@@ -652,17 +664,20 @@ def archive_meeting(meeting_id: str, request: Request) -> IngestResponse:
     if not chunks:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "归档内容为空")
     doc_id = f"meeting-{meeting_id}"
-    embeddings = services.embedder.embed(chunks)
-    items = [
-        {
-            "id": f"{doc_id}:{index}",
-            "doc_id": doc_id,
-            "text": chunk,
-            "metadata": {"filename": filename, "owner": owner},
-            "embedding": embedding,
-        }
-        for index, (chunk, embedding) in enumerate(zip(chunks, embeddings))
-    ]
-    services.vector_store.replace_doc(doc_id, items)
+    # 同步归档不经过任务队列，计算到写入须与管理员模型切换共用同一把锁。
+    with services.ai_config_lock:
+        embeddings = services.embedder.embed(chunks)
+        items = [
+            {
+                "id": f"{doc_id}:{index}",
+                "doc_id": doc_id,
+                "text": chunk,
+                "metadata": {"filename": filename, "owner": owner,
+                    **{key: meta.get(key) for key in ("owner_authority", "owner_subject", "owner_issuer")}},
+                "embedding": embedding,
+            }
+            for index, (chunk, embedding) in enumerate(zip(chunks, embeddings))
+        ]
+        services.vector_store.replace_doc(doc_id, items)
     logger.info("会议归档入库: id=%s doc_id=%s chunks=%d", meeting_id, doc_id, len(chunks))
     return IngestResponse(doc_id=doc_id, filename=filename, chunks=len(chunks), chars=len(markdown))

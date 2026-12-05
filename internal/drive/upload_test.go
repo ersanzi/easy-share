@@ -21,7 +21,10 @@ func uploadFixture(t *testing.T) (*Client, *string, func()) {
 		w.WriteHeader(http.StatusOK)
 	}))
 	control := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte(`{"code":200,"data":{"url":"` + store.URL + `/k","path":"a.txt"}}`))
+		if publicationReply(w, r) {
+			return
+		}
+		w.Write([]byte(`{"code":200,"data":{"commitProtocol":2,"sessionId":9,"url":"` + store.URL + `/k","path":"a.txt"}}`))
 	}))
 	client := New(control.URL)
 	return client, received, func() {
@@ -138,7 +141,10 @@ func TestUploadEmptyFileUsesExplicitZeroLength(t *testing.T) {
 	}))
 	defer store.Close()
 	control := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte(`{"code":200,"data":{"url":"` + store.URL + `/empty","path":"empty.txt"}}`))
+		if publicationReply(w, r) {
+			return
+		}
+		w.Write([]byte(`{"code":200,"data":{"commitProtocol":2,"sessionId":9,"url":"` + store.URL + `/empty","path":"empty.txt"}}`))
 	}))
 	defer control.Close()
 	path := filepath.Join(t.TempDir(), "empty.txt")

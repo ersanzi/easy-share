@@ -13,6 +13,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -154,9 +155,11 @@ type ruoyiResp struct {
 // Deduped 是秒传命中标记（切片 6）：true 表示服务端已用既有对象复制到目标键，
 // url 为空、客户端跳过字节上传。
 type presignData struct {
-	URL     string `json:"url"`
-	Path    string `json:"path"`
-	Deduped bool   `json:"deduped"`
+	URL            string    `json:"url"`
+	Path           string    `json:"path"`
+	Deduped        bool      `json:"deduped"`
+	SessionID      FlexInt64 `json:"sessionId"`
+	CommitProtocol int       `json:"commitProtocol"`
 }
 
 // Objects 列举指定空间内的对象。space 传空按个人空间。
@@ -307,22 +310,32 @@ func (c *Client) PresignPutIfVersion(ctx context.Context, token, space, path str
 	return url, err
 }
 
-// presignPutFull 是 presign-put 的完整调用（CAS + 秒传哈希一起带）。
-//
-// 返回 URL 与秒传标记：deduped=true 时 URL 为空、调用方跳过字节上传。
-// contentMd5 为空串时不带该字段（服务端不判秒传，行为与旧调用方一致）。
+// presignPutFull 兼容仅取旧 URL 的外部调用；新协议需要会话确认，不能丢掉 sessionId。
 func (c *Client) presignPutFull(ctx context.Context, token, space, path string,
 	size int64, expectedVersion *int64, contentMd5 string) (string, bool, error) {
+	data, err := c.preparePut(ctx, token, space, path, size, expectedVersion, contentMd5)
+	if err != nil {
+		return "", false, err
+	}
+	if data.SessionID.Int64() != 0 {
+		return "", false, fmt.Errorf("此上传需要完成确认，请使用 Upload 或 UploadFile 接口")
+	}
+	return data.URL, data.Deduped, nil
+}
+
+// preparePut 保留会话身份；签发与完成之间绝不丢掉发布所需的回执。
+func (c *Client) preparePut(ctx context.Context, token, space, path string,
+	size int64, expectedVersion *int64, contentMd5 string) (presignData, error) {
 	if size < 0 {
 		size = 0
 	}
 	payload := map[string]any{
-		"path":  path,
-		"space": normalizeSpace(space),
-		"size":  size,
+		"path":           path,
+		"space":          normalizeSpace(space),
+		"size":           size,
+		"commitProtocol": 2,
 	}
-	// 只在给了期望版本时才带这个字段：不带给服务端「不做校验」的语义，
-	// 从而保证新旧客户端行为一致（升级不必同时上线）。
+	// 客户端未指定时，服务端捕获签发时的版本和身份，完成时仍校验。
 	if expectedVersion != nil {
 		payload["expectedVersion"] = *expectedVersion
 	}
@@ -331,19 +344,19 @@ func (c *Client) presignPutFull(ctx context.Context, token, space, path string,
 	}
 	body, err := json.Marshal(payload)
 	if err != nil {
-		return "", false, err
+		return presignData{}, err
 	}
 	var data presignData
 	if err := c.call(ctx, http.MethodPost, "/easyshare/drive/presign-put", token, body, &data); err != nil {
-		return "", false, err
+		return presignData{}, err
 	}
 	if data.Deduped {
-		return "", true, nil
+		return data, nil
 	}
 	if data.URL == "" {
-		return "", false, fmt.Errorf("控制面未返回预签名地址")
+		return presignData{}, fmt.Errorf("控制面未返回预签名地址")
 	}
-	return data.URL, false, nil
+	return data, nil
 }
 
 // PresignGet 取下载用预签名 URL。
@@ -486,7 +499,7 @@ func normalizeSpace(space string) string {
 
 // Upload 换取预签名 URL 后把内容直传对象存储。size 为负表示长度未知。
 //
-// 不带 CAS（等价于 expectedVersion=nil）。要防「静默覆盖他人修改」用 UploadIfVersion。
+// 未指定调用方版本时，由服务端捕获签发时的身份/版本；指定已读版本使用 UploadIfVersion。
 func (c *Client) Upload(ctx context.Context, token, space, path string, body io.Reader, size int64) error {
 	_, err := c.upload(ctx, token, space, path, body, size, nil, "")
 	return err
@@ -494,7 +507,7 @@ func (c *Client) Upload(ctx context.Context, token, space, path string, body io.
 
 // UploadIfVersion 与 Upload 相同，但带乐观并发校验（路线图切片 1 的 CAS）。
 //
-// expectedVersion：nil 不校验、0 = 「我认为文件还不存在」、n>0 = 「我看到的是第 n 版」。
+// expectedVersion：nil = 服务端捕获签发版本、0 = 「我认为文件还不存在」、n>0 = 「我看到的是第 n 版」。
 // 版本不匹配时**在签发阶段就被拒绝**，字节根本不会写入对象存储——
 // 这是与「先写后比对」的关键差别：拒绝发生在数据路径之前。
 func (c *Client) UploadIfVersion(ctx context.Context, token, space, path string,
@@ -503,14 +516,37 @@ func (c *Client) UploadIfVersion(ctx context.Context, token, space, path string,
 	return err
 }
 
-// upload 是单请求直传的内部实现；contentMd5 非空时随签发上报做秒传判定。
+// upload 是单请求直传的内部实现；contentMd5 非空时由服务端核验封存正文。
 func (c *Client) upload(ctx context.Context, token, space, path string,
 	body io.Reader, size int64, expectedVersion *int64, contentMd5 string) (UploadResult, error) {
+	if _, ok := body.(io.ReadSeeker); !ok {
+		// 不可回读的网络流先落独立临时文件；中途失败不能从已消耗的 reader 继续假重试。
+		file, err := os.CreateTemp("", "easyshare-upload-*")
+		if err != nil {
+			return UploadResult{}, fmt.Errorf("准备上传临时文件失败：%w", err)
+		}
+		defer os.Remove(file.Name())
+		defer file.Close()
+		n, err := io.Copy(file, &uploadContextReader{ctx: ctx, reader: body})
+		if err != nil {
+			return UploadResult{}, fmt.Errorf("读取上传内容失败：%w", err)
+		}
+		if size >= 0 && size != n {
+			return UploadResult{}, fmt.Errorf("上传内容长度发生变化，请重新选择文件")
+		}
+		size = n
+		body = file
+	}
+	if size < 0 {
+		return UploadResult{}, fmt.Errorf("上传文件长度未知，请先读取完整文件")
+	}
 	// 单请求上传固定从流的开头读，重试时必须能**重建** reader。
 	bodyFn := func() io.Reader { return body }
 	if seeker, ok := body.(io.Seeker); ok {
 		bodyFn = func() io.Reader {
-			_, _ = seeker.Seek(0, io.SeekStart)
+			if _, err := seeker.Seek(0, io.SeekStart); err != nil {
+				return uploadReadError{err}
+			}
 			return body
 		}
 	}
@@ -522,36 +558,27 @@ func (c *Client) upload(ctx context.Context, token, space, path string,
 // presignFn 每次尝试重新签发预签名 URL（仅分片路径需要，见 putOnceWithRetry 的说明）。
 type presignFn func() (string, error)
 
-// putOnceWithRetry 单请求直传，带**停滞检测 + 重试**。
-//
-// <p><b>为什么必须重试，而且必须复用同一个 URL</b>：
-//
-// <p>① **重试**：`transfer` 客户端的超时是 30 分钟（给整次传输的），
-// 对一次 PUT 是上万倍余量。连接挂住时它会一直等到 30 分钟——
-// 实测（2026-10-16，8 MiB 单请求，8 次里 1 次挂死）：
-// 挂住的那次给 60 秒也不动，**没有任何自愈**。所以这层必须自己判停滞。
-//
-// <p>② **复用 URL**（关键，且容易写错）：控制面在**签发预签名时就登记并推进版本**
-// （`registerOnPresign`）。实测确认：连着签发两次、一个字节都没写，
-// 数据库里 `version_id` 已经变成 **2**。因此若重试时重新签发，
-// 版本会被虚增，CAS 语义随之失真；更糟的是**旧 URL 仍在有效期内且指向同一对象**，
-// 两条路径都能写，语义彻底乱掉。
-// 所以重试**只重用第一次签发的 URL**：登记只发生一次，版本只推进一次。
-//
-// <p>`presignFn` 参数是留给分片路径的：分片的每个 part 各自有独立 URL、
-// 且不做版本登记，重新签发是安全的。
+// putOnceWithRetry 复用同一暂存地址重试字节，再以同一会话确认发布。
+// 签发不推进可见版本；迟到的 PUT 只能改暂存，不能覆盖已发布正文。
 func (c *Client) putOnceWithRetry(ctx context.Context, what, token, space, path string,
 	size int64, expectedVersion *int64, contentMd5 string,
 	bodyFn func() io.Reader) (UploadResult, error) {
-	target, deduped, err := c.presignPutFull(ctx, token, space, path, size, expectedVersion, contentMd5)
+	prepared, err := c.preparePut(ctx, token, space, path, size, expectedVersion, contentMd5)
 	if err != nil {
 		return UploadResult{}, err
 	}
-	if deduped {
-		// 秒传命中：服务端已复制既有对象，字节路径整段跳过
-		return UploadResult{Deduped: true}, nil
+	if prepared.CommitProtocol != 2 || prepared.SessionID.Int64() <= 0 || prepared.Deduped {
+		return UploadResult{}, fmt.Errorf("服务端尚未支持安全上传发布，请联系管理员升级控制面")
 	}
-	return UploadResult{}, c.putURLWithRetry(ctx, what, path, target, size, bodyFn)
+	if err := c.putURLWithRetry(ctx, what, path, prepared.URL, size, bodyFn); err != nil {
+		return UploadResult{}, err
+	}
+	// PUT 成功只是暂存成功；只有会话确认成功才向调用方报告上传完成。
+	_, err = c.completeSession(ctx, token, &sessionState{SessionID: prepared.SessionID.Int64(), Done: []PartETag{}})
+	if err != nil {
+		return UploadResult{}, fmt.Errorf("文件已传送，发布确认未完成：%w", err)
+	}
+	return UploadResult{}, nil
 }
 
 // putURLWithRetry 针对一个**已签发的** URL 做「停滞检测 + 重试」。
@@ -670,7 +697,9 @@ func (c *Client) call(ctx context.Context, method, path, token string, body []by
 
 	control := c.http
 	if path == "/easyshare/drive/object" && method == http.MethodDelete ||
-		strings.HasPrefix(path, "/easyshare/drive/recycle/") && method == http.MethodPost {
+		strings.HasPrefix(path, "/easyshare/drive/recycle/") && method == http.MethodPost ||
+		(path == "/easyshare/drive/upload-session/complete" || path == "/easyshare/drive/move" ||
+			path == "/easyshare/drive/version/restore") && method == http.MethodPost {
 		// 独立正文复制/核验可能超过普通控制面15秒；仍由请求ctx控制取消，不自动重发。
 		longOperation := *c.http
 		longOperation.Timeout = 10 * time.Minute
@@ -690,7 +719,7 @@ func (c *Client) call(ctx context.Context, method, path, token string, body []by
 		return fmt.Errorf("云盘服务响应异常(HTTP %d)", resp.StatusCode)
 	}
 	// RuoYi 把业务错误也放在 HTTP 200 的 body 里，故必须看 code 而非 HTTP 状态。
-	if wrapped.Code != 200 {
+	if resp.StatusCode/100 != 2 || wrapped.Code != 200 {
 		msg := wrapped.Msg
 		if msg == "" {
 			msg = fmt.Sprintf("云盘服务返回 code=%d", wrapped.Code)

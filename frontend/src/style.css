@@ -117,6 +117,64 @@
   background: var(--bg-panel);
 }
 
+/* ─── 权限治理：沿用管理卡片与全局 motion，不影响其他管理区域 ─── */
+.permission-governance { min-width: 0; font-size: 13px; line-height: 1.5; }
+.permission-governance > .card { padding: 0 20px 18px; }
+.permission-governance .card-header { padding: 18px 0 14px; }
+.permission-governance .setting-hint { max-width: 80ch; }
+.permission-governance .governance-error { margin: 10px 0 0; overflow-wrap: anywhere; }
+.permission-governance [role="status"] > p:empty { display: none; }
+.permission-governance .governance-fields { min-width: 0; margin: 12px 0; padding: 0; border: 0; }
+.permission-governance .governance-fields legend { margin-bottom: 10px; color: var(--text); font-weight: 600; }
+.permission-governance .governance-flags { display: flex; flex-wrap: wrap; gap: 8px 18px; }
+.permission-governance .governance-check { display: inline-flex; gap: 6px; align-items: center; min-height: 32px; }
+.permission-governance input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--blue); }
+.permission-governance .governance-check label { cursor: pointer; }
+.permission-governance .governance-actions { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; margin-top: 12px; }
+.permission-governance .governance-filter-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; }
+.permission-governance .governance-filter-grid > .admin-field { grid-column: span 2; }
+.permission-governance .governance-filter-grid > .admin-field:nth-child(n + 4) { grid-column: span 3; }
+@media (max-width: 1180px) {
+  .permission-governance .governance-filter-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .permission-governance .governance-filter-grid > .admin-field { grid-column: span 1; }
+  .permission-governance .governance-filter-grid > .admin-field:nth-child(3) { grid-column: span 2; }
+  .permission-governance .governance-filter-grid > .admin-field:nth-child(n + 4) { grid-column: span 1; }
+}
+@media (max-width: 800px) {
+  .permission-governance .governance-filter-grid { display: flex; flex-direction: column; }
+}
+.permission-governance .admin-field { min-width: 0; }
+.permission-governance .admin-field label { color: var(--muted); font-size: 12px; font-weight: 600; }
+.permission-governance .setting-input { box-sizing: border-box; width: 100%; min-width: 0; min-height: 34px; color: var(--text); background: var(--bg); border: 1px solid var(--kd-text-4); border-radius: var(--r-sm); font: inherit; padding: 6px 8px; }
+.permission-governance .governance-error, .permission-governance .admin-field > .governance-error { color: var(--red-text); }
+.permission-governance [aria-invalid="true"] { border-color: var(--red-text); }
+.permission-governance .governance-table-scroll { max-width: 100%; overflow: auto; margin-top: 12px; border: 1px solid var(--border); border-radius: var(--r-md); }
+.permission-governance .governance-table { border-collapse: collapse; width: 100%; min-width: 560px; text-align: start; font-size: 12px; }
+.permission-governance .governance-table caption { padding: 10px; text-align: start; color: var(--muted); }
+.permission-governance .governance-table :is(th, td) { padding: 10px 12px; border-bottom: 1px solid var(--border); vertical-align: top; overflow-wrap: anywhere; }
+.permission-governance .governance-table th { color: var(--text); background: var(--soft-bg); font-weight: 600; }
+.permission-governance .governance-table small { display: block; margin-top: 5px; color: var(--muted); font-size: inherit; }
+.permission-governance .governance-changes { margin: 0; padding: 0; list-style: none; line-height: 1.7; }
+.permission-governance .governance-summary { margin-top: 16px; border-top: 1px solid var(--border); padding-top: 12px; }
+.permission-governance .governance-summary h3 { margin: 0 0 12px; font-size: 14px; overflow-wrap: anywhere; }
+.permission-governance .governance-summary-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr)); gap: 14px; }
+.permission-governance .governance-summary-grid dt { color: var(--muted); font-size: 12px; }
+.permission-governance .governance-summary-grid dd { margin: 4px 0 0; color: var(--text); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.permission-governance .governance-readonly { padding: 10px 12px; color: var(--muted); background: var(--soft-bg); border-radius: var(--r-sm); }
+.permission-governance :is(button, input, select, [tabindex]):focus-visible { outline: 2px solid var(--blue); outline-offset: 3px; }
+.permission-governance button:disabled, .permission-governance fieldset:disabled { cursor: default; }
+@media (hover: hover) {
+  .permission-governance .governance-table tbody tr:hover { background: var(--soft-bg); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .permission-governance button { transition: scale var(--motion-fast) var(--motion-ease), opacity var(--motion-fast) var(--motion-ease), background-color var(--motion-fast) var(--motion-ease); }
+  .permission-governance button:not(:disabled):active { scale: .96; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .permission-governance button { transition: opacity var(--motion-reduced) var(--motion-ease); }
+  .permission-governance button:active { scale: none; }
+}
+
 /* ─── 文件级授权与共享空间：复用网盘token，所有样式集中此文件 ─── */
 .drive-space-switch { display: flex; gap: 8px; margin-top: 12px; }
 .drive-space-switch [aria-pressed="true"] { color: var(--blue); background: var(--soft-bg); }
@@ -138,6 +196,7 @@
 * { box-sizing: border-box; }
 html, body, #app { height: 100%; margin: 0; overflow: hidden; }
 button, input { font: inherit; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
 button { -webkit-tap-highlight-color: transparent; }
 svg { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 /* 细滚动条：WebView2 的原生滚动条在浅色工作区里过重，统一收成 8px 的低对比轨道 */
@@ -2749,4 +2808,25 @@ button:focus-visible, a:focus-visible { outline: 3px solid rgba(var(--blue-rgb),
     content-visibility: auto;
     contain-intrinsic-block-size: auto 74px;
   }
+}
+
+/* ─── 活动恢复与知识索引重试：仅行内状态，不做整表布局动画 ─── */
+.task-status.interrupted, .activity-badge.interrupted { color: var(--amber-text); background: var(--amber-tint); }
+.task-recovery { min-width: 0; }
+.task-recovery-hint { margin: 6px 0; color: var(--muted); font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
+.task-recovery-notice, .knowledge-retry-notice { margin: 6px 0 0; color: var(--muted); font-size: 12px; line-height: 1.6; }
+.task-recovery-notice:empty, .knowledge-retry-notice:empty { margin: 0; padding: 0; }
+.task-recovery-error, .knowledge-retry-error { margin: 6px 0; color: var(--red-text); font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
+.task-retry-button[aria-disabled="true"], .knowledge-retry-button[aria-disabled="true"] { opacity: .65; cursor: default; }
+.task-retry-button[aria-disabled="true"]:active, .knowledge-retry-button[aria-disabled="true"]:active { scale: none; }
+.task-recovery:focus-visible, .knowledge-doc-entry:focus-visible, .task-retry-button:focus-visible, .knowledge-retry-button:focus-visible { outline: 2px solid var(--blue); outline-offset: 3px; border-radius: var(--r-sm); }
+.knowledge-doc-recovery { padding: 0 14px 10px; }
+.knowledge-doc-entry > .knowledge-retry-notice { padding: 0 14px 10px; }
+@media (prefers-reduced-motion: no-preference) {
+  .task-retry-button, .knowledge-retry-button { transition: scale var(--motion-fast) var(--motion-ease), opacity var(--motion-fast) var(--motion-ease); }
+  .task-retry-button:not([aria-disabled="true"]):active, .knowledge-retry-button:not([aria-disabled="true"]):active { scale: .96; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .task-retry-button, .knowledge-retry-button { transition: opacity var(--motion-reduced) var(--motion-ease); }
+  .task-retry-button:active, .knowledge-retry-button:active { scale: none; }
 }

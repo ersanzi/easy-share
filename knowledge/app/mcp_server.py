@@ -25,6 +25,7 @@ from app.mcp_tools import (
 )
 
 BASE_URL = os.environ.get("KNOWLEDGE_BASE_URL", DEFAULT_BASE_URL)
+AUTH_TOKEN = os.environ.get("KNOWLEDGE_AUTH_TOKEN", "")
 
 QUERY_SCHEMA = {
     "type": "object",
@@ -70,7 +71,7 @@ async def _call_tool(_ctx, params: types.CallToolRequestParams) -> types.CallToo
             top_k = int(args.get("top_k", 5))
             # 同步 httpx 放线程池，不阻塞事件循环
             text = await anyio.to_thread.run_sync(
-                lambda: format_query_result(query_knowledge(question, top_k, base_url=BASE_URL))
+                lambda: format_query_result(query_knowledge(question, top_k, base_url=BASE_URL, bearer_token=AUTH_TOKEN))
             )
         elif name == "knowledge_health":
             text = await anyio.to_thread.run_sync(lambda: format_health(knowledge_health(base_url=BASE_URL)))

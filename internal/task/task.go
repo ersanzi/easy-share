@@ -35,6 +35,7 @@ const (
 	StatusPaused         Status = "paused"          // 用户暂停
 	StatusWaitingNetwork Status = "waiting_network" // 等待网络恢复
 	StatusCancelled      Status = "cancelled"       // 用户取消
+	StatusInterrupted    Status = "interrupted"     // 执行进程已退出，等待用户重试
 )
 
 type Direction string
@@ -54,6 +55,13 @@ var (
 )
 
 type Task struct {
+	// Resume 只保存重建传输所需的信息，不保存登录令牌或预签名地址。
+	Resume      *ResumeIntent `json:"resumeIntent,omitempty"`
+	Execution   *Execution    `json:"execution,omitempty"`
+	Attempt     uint64        `json:"attempt,omitempty"`
+	Retryable   bool          `json:"retryable"`
+	RetryMode   string        `json:"retryMode,omitempty"`
+	RetryReason string        `json:"retryReason,omitempty"`
 	// Hidden 隐藏历史但保留下载归属，清历史不能解除路径保护。
 	Hidden bool `json:"hidden,omitempty"`
 	// OwnerID 是控制面与稳定账号的组合标识；无归属的历史云任务不能被认领。
@@ -103,6 +111,8 @@ func validTransition(current, next Status) bool {
 		return next == StatusRunning || next == StatusQueued || next == StatusCancelled || next == StatusFailed
 	case StatusWaitingNetwork:
 		return next == StatusRunning || next == StatusQueued || next == StatusFailed || next == StatusCancelled
+	case StatusInterrupted:
+		return next == StatusQueued || next == StatusRunning || next == StatusFailed || next == StatusCancelled
 	default:
 		return false
 	}
@@ -112,7 +122,7 @@ func validStatus(value Status) bool {
 	switch value {
 	case StatusPending, StatusAccepted, StatusRunning, StatusCompleted,
 		StatusRejected, StatusFailed, StatusQueued, StatusPaused,
-		StatusWaitingNetwork, StatusCancelled:
+		StatusWaitingNetwork, StatusCancelled, StatusInterrupted:
 		return true
 	default:
 		return false

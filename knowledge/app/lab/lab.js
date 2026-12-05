@@ -511,10 +511,11 @@ async function detectAskMode() {
     const health = await response.json();
     if (health.auth && !auth.token) showLoginBar("服务已开启登录");
     const watched = health.watch_dirs ? ` · 监听 ${health.watch_dirs} 个目录` : "";
+    const indexCount = health.records == null ? "索引数量待统计" : `${health.records} 条索引`;
     if (health.llm === "configured") {
-      elements.askMode.textContent = `生成模式 · ${health.embedder} · ${health.records} 条索引${watched}`;
+      elements.askMode.textContent = `生成模式 · ${health.embedder} · ${indexCount}${watched}`;
     } else {
-      elements.askMode.textContent = `纯检索模式（未配置 LLM）· ${health.records} 条索引${watched}`;
+      elements.askMode.textContent = `纯检索模式（未配置 LLM）· ${indexCount}${watched}`;
     }
   } catch (_) {
     elements.askMode.textContent = "服务能力未知";

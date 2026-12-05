@@ -4,6 +4,12 @@ import AdminPanel from '../AdminPanel.vue'
 
 enableAutoUnmount(afterEach)
 
+const identityEvents = vi.hoisted(() => new Map<string, () => void>())
+vi.mock('../../../wailsjs/runtime/runtime', () => ({ EventsOn: (name: string, callback: () => void) => {
+  identityEvents.set(name, callback)
+  return () => identityEvents.delete(name)
+} }))
+
 const confirmAction = vi.hoisted(() => vi.fn())
 vi.mock('../../composables/useConfirm', () => ({ useConfirm: () => ({ confirm: confirmAction }) }))
 const adminSavePermissions = vi.fn()
@@ -27,6 +33,17 @@ const sharedFileList = vi.fn()
 const fileMemberList = vi.fn()
 const fileMemberReplace = vi.fn()
 const fileMemberCandidates = vi.fn()
+const adminPermissionBaseline = vi.fn()
+const adminPermissionAudit = vi.fn()
+const adminAiConfigGet = vi.fn()
+const adminAiConfigSave = vi.fn()
+const emptyAiConfig = {
+  llmBaseUrl: '', llmModel: '', apiKeySet: false, apiKeyMasked: '',
+  embeddingBaseUrl: '', embeddingModel: '', embeddingDim: null,
+  embeddingApiKeySet: false, embeddingApiKeyMasked: '',
+  rerankBaseUrl: '', rerankModel: '', rerankApiKeySet: false, rerankApiKeyMasked: '',
+  asrEnabled: null, asrSpeakerEnabled: null, pushed: false, pushError: '',
+}
 
 const defaultUserRows = [{
   userId: '1761300000000000042',
@@ -52,7 +69,8 @@ vi.mock('../../services/core', () => ({
     adminSetSharedQuota: (...args: unknown[]) => adminSetSharedQuota(...args),
     adminGrantShared: (...args: unknown[]) => adminGrantShared(...args),
     serviceEndpoints: () => Promise.resolve({ knowledgeUrl: '', knowledgeUrlSource: 'derived' }),
-    adminAiConfigGet: () => Promise.resolve({ llmBaseUrl: '', llmModel: '', apiKeySet: false, apiKeyMasked: '', asrEnabled: null, asrSpeakerEnabled: null }),
+    adminAiConfigGet: () => adminAiConfigGet(),
+    adminAiConfigSave: (...args: unknown[]) => adminAiConfigSave(...args),
     adminSavePermissions: (...args: unknown[]) => adminSavePermissions(...args),
     adminPermissionMembers: () => adminPermissionMembers(),
     adminPermissionRoles: () => adminPermissionRoles(),
@@ -63,6 +81,8 @@ vi.mock('../../services/core', () => ({
     fileMemberList: () => fileMemberList(),
     fileMemberReplace: (...args: unknown[]) => fileMemberReplace(...args),
     fileMemberCandidates: (...args: unknown[]) => fileMemberCandidates(...args),
+    adminPermissionBaseline: () => adminPermissionBaseline(),
+    adminPermissionAudit: (...args: unknown[]) => adminPermissionAudit(...args),
   },
 }))
 
@@ -87,8 +107,80 @@ const mountSpaces = async () => {
   return wrapper
 }
 
+describe('管理员模型服务配置', () => {
+  it('首次配置能提交三类服务地址、模型和密钥，并解释向量兼容限制', async () => {
+    const w = mount(AdminPanel); await flushPromises()
+    expect(w.get('#embeddingCompatibility').text()).toContain('已有索引')
+    expect(w.get('#embeddingCompatibility').text()).toContain('自动识别，无需填写')
+    expect(w.find('input[name="embeddingDim"]').exists()).toBe(false)
+    await w.get('#aiLlmBaseUrl').setValue('https://chat.example/v1')
+    await w.get('#aiLlmModel').setValue('admin-chat')
+    await w.get('#aiLlmApiKey').setValue('chat-secret')
+    await w.get('#embeddingBaseUrl').setValue('https://embedding.example/v1')
+    await w.get('#embeddingModel').setValue('admin-embedding')
+    await w.get('#embeddingApiKey').setValue('embedding-secret')
+    await w.get('#rerankBaseUrl').setValue('https://rerank.example/v1')
+    await w.get('#rerankModel').setValue('admin-rerank')
+    await w.get('#rerankApiKey').setValue('rerank-secret')
+    await w.get('form[aria-labelledby="adminAiHeading"]').trigger('submit'); await flushPromises()
+    expect(adminAiConfigSave).toHaveBeenCalledWith({
+      llmBaseUrl: 'https://chat.example/v1', llmModel: 'admin-chat', llmApiKey: 'chat-secret',
+      embeddingBaseUrl: 'https://embedding.example/v1', embeddingModel: 'admin-embedding', embeddingDim: null,
+      embeddingApiKey: 'embedding-secret', rerankBaseUrl: 'https://rerank.example/v1',
+      rerankModel: 'admin-rerank', rerankApiKey: 'rerank-secret', asrEnabled: null, asrSpeakerEnabled: null,
+    })
+    expect((w.get('#embeddingApiKey').element as HTMLInputElement).value).toBe('')
+    expect(w.get('form[aria-labelledby="adminAiHeading"] [role="status"]').text()).toContain('配置热生效')
+  })
+
+  it('已识别的维度不会在模型切换时作为手动覆盖提交', async () => {
+    adminAiConfigGet.mockResolvedValue({ ...emptyAiConfig, embeddingBaseUrl: 'https://embedding.example/v1',
+      embeddingModel: 'existing', embeddingDim: 1536, embeddingApiKeySet: true })
+    const w = mount(AdminPanel); await flushPromises()
+    await w.get('#embeddingModel').setValue('different')
+    await w.get('form[aria-labelledby="adminAiHeading"]').trigger('submit'); await flushPromises()
+    expect(adminAiConfigSave.mock.calls[0][0]).toMatchObject({ embeddingModel: 'different', embeddingDim: null })
+  })
+
+  it('回显只展示掩码，空密钥提交保持空串，拒绝后保留待修正草稿', async () => {
+    adminAiConfigGet.mockResolvedValue({ ...emptyAiConfig, apiKeySet: true, apiKeyMasked: '****1234',
+      embeddingApiKeySet: true, embeddingApiKeyMasked: '****5678', embeddingModel: 'existing' })
+    adminAiConfigSave.mockRejectedValue(new Error('已有索引不能切换模型'))
+    const w = mount(AdminPanel); await flushPromises()
+    expect(w.text()).toContain('****5678')
+    expect((w.get('#embeddingApiKey').element as HTMLInputElement).value).toBe('')
+    await w.get('#embeddingModel').setValue('different')
+    await w.get('form[aria-labelledby="adminAiHeading"]').trigger('submit'); await flushPromises()
+    expect(adminAiConfigSave.mock.calls[0][0]).toMatchObject({ llmApiKey: '', embeddingApiKey: '', rerankApiKey: '' })
+    expect(w.text()).toContain('已有索引不能切换模型')
+    expect((w.get('#embeddingModel').element as HTMLInputElement).value).toBe('different')
+  })
+
+  it('范围管理员不读取模型服务配置', async () => {
+    currentUser.mockResolvedValue({ loggedIn: true, isAdmin: false, userId: '2', adminScope: 'dept' })
+    const w = mount(AdminPanel); await flushPromises()
+    expect(adminAiConfigGet).not.toHaveBeenCalled()
+    expect(w.find('#adminAiHeading').exists()).toBe(false)
+  })
+
+  it('换号后旧配置响应不能覆盖新管理员模型设置', async () => {
+    const old = deferred<typeof emptyAiConfig>()
+    adminAiConfigGet.mockReturnValueOnce(old.promise)
+    const w = mount(AdminPanel); await flushPromises()
+    adminAiConfigGet.mockResolvedValue({ ...emptyAiConfig, llmModel: 'new-account-model' })
+    currentUser.mockResolvedValue({ loggedIn: true, isAdmin: true, userId: 'new-admin', adminScope: 'all' })
+    identityEvents.get('auth:restored')!(); await flushPromises()
+    old.resolve({ ...emptyAiConfig, llmModel: 'old-account-model' }); await flushPromises()
+    expect((w.get('#aiLlmModel').element as HTMLInputElement).value).toBe('new-account-model')
+  })
+})
+
 beforeEach(() => {
   vi.resetAllMocks()
+  adminAiConfigGet.mockResolvedValue(emptyAiConfig)
+  adminAiConfigSave.mockResolvedValue({ ...emptyAiConfig, pushed: true })
+  adminPermissionBaseline.mockResolvedValue({ revision: 1, knowledge: false, meeting: true, drive: false, shared: false, plugin: false })
+  adminPermissionAudit.mockResolvedValue({ items: [], nextBeforeId: null, hasMore: false })
   confirmAction.mockResolvedValue(true)
   adminSavePermissions.mockResolvedValue(undefined)
   currentUser.mockResolvedValue({
@@ -355,7 +447,7 @@ describe('AdminPanel 权限角色', () => {
     expect(adminAssignRoles).toHaveBeenCalledWith('1761300000000000042', ['7'])
   })
 
-  it('子管理员只看到权限页签，且没有角色管理入口', async () => {
+  it('子管理员只看到权限与治理页签，且没有角色管理入口', async () => {
     currentUser.mockResolvedValue({
       loggedIn: true,
       userId: '1761300000000000099',
@@ -370,7 +462,7 @@ describe('AdminPanel 权限角色', () => {
 
     const wrapper = await mountPermissions()
     const labels = wrapper.findAll('.admin-tab').map(t => t.text())
-    expect(labels).toEqual(['权限'])
+    expect(labels).toEqual(['权限', '治理'])
     expect(wrapper.text()).not.toContain('新建角色')
     // 角色列只读展示，不出现勾选菜单
     expect(wrapper.find('.perm-role-details').exists()).toBe(false)
@@ -638,4 +730,46 @@ it('角色分配菜单支持 Escape 返回触发按钮', async () => {
   await w.get('.perm-role-details').trigger('keydown', { key: 'Escape' })
   expect(w.get('.perm-role-trigger').attributes('aria-expanded')).toBe('false')
   expect(w.find('.perm-role-menu').exists()).toBe(false)
+})
+
+
+describe('AdminPanel 治理集成', () => {
+  it('复用管理标签，保留治理草稿，左右键可到达治理', async () => {
+    const w = mount(AdminPanel, { attachTo: document.body }); await flushPromises()
+    const tabs = w.findAll('.admin-tab')
+    const permission = tabs.find(tab => tab.text() === '权限')!
+    ;(permission.element as HTMLButtonElement).focus()
+    await w.get('[role="tablist"]').trigger('keydown', { key: 'ArrowRight' }); await flushPromises()
+    expect(tabs.find(tab => tab.text() === '治理')!.attributes('aria-selected')).toBe('true')
+    expect(w.get('.permission-governance').isVisible()).toBe(true)
+    await w.get('input[name="knowledge"]').setValue(true)
+    await tabs.find(tab => tab.text() === '账号')!.trigger('click')
+    expect(w.get('.permission-governance').isVisible()).toBe(false)
+    await tabs.find(tab => tab.text() === '治理')!.trigger('click'); await flushPromises()
+    expect((w.get('input[name="knowledge"]').element as HTMLInputElement).checked).toBe(true)
+    expect(adminPermissionBaseline).toHaveBeenCalledTimes(1)
+  })
+  it('换号事件清除旧治理数据与草稿，旧响应不能显示到新账号', async () => {
+    const old = deferred<{ revision: number; knowledge: boolean; meeting: boolean; drive: boolean; shared: boolean; plugin: boolean }>()
+    adminPermissionBaseline.mockReturnValueOnce(old.promise)
+    const w = mount(AdminPanel); await flushPromises()
+    await w.findAll('.admin-tab').find(tab => tab.text() === '治理')!.trigger('click'); await flushPromises()
+    currentUser.mockResolvedValue({ loggedIn: true, isAdmin: true, userId: '2', adminScope: 'all' })
+    identityEvents.get('auth:restored')!(); await flushPromises()
+    expect(w.find('.permission-governance').exists()).toBe(false)
+    old.resolve({ revision: 99, knowledge: true, meeting: true, drive: true, shared: true, plugin: true }); await flushPromises()
+    await w.findAll('.admin-tab').find(tab => tab.text() === '治理')!.trigger('click'); await flushPromises()
+    expect(w.text()).not.toContain('版本 99')
+    expect((w.get('input[name="knowledge"]').element as HTMLInputElement).checked).toBe(false)
+  })
+  it('范围管理员可进入审计与摘要，登录失效立即卸载治理', async () => {
+    currentUser.mockResolvedValue({ loggedIn: true, isAdmin: false, userId: '2', adminScope: 'dept' })
+    const w = mount(AdminPanel); await flushPromises()
+    expect(w.findAll('.admin-tab').map(tab => tab.text())).toEqual(['权限', '治理'])
+    await w.findAll('.admin-tab').find(tab => tab.text() === '治理')!.trigger('click'); await flushPromises()
+    expect(w.text()).toContain('只读摘要'); expect(adminPermissionBaseline).not.toHaveBeenCalled()
+    identityEvents.get('auth:expired')!(); await flushPromises()
+    expect(w.find('.permission-governance').exists()).toBe(false)
+    expect(w.text()).toContain('登录已失效')
+  })
 })

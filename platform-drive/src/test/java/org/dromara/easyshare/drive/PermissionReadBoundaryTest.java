@@ -39,8 +39,8 @@ class PermissionReadBoundaryTest {
     private final DriveProperties properties = mock(DriveProperties.class);
     private final PermissionWriteService writes = mock(PermissionWriteService.class);
     private final PermissionSubjectService subjects = new PermissionSubjectService(users, depts);
-    private final FeaturePermissionService features = new FeaturePermissionService(flags, bindings, subjects, writes);
-    private final PermissionRoleService roles = new PermissionRoleService(roleRows, bindings, flags, users, depts, subjects, writes);
+    private final FeaturePermissionService features = new FeaturePermissionService(flags, bindings, subjects, writes, PermissionTestFixtures.legacyBaseline());
+    private final PermissionRoleService roles = new PermissionRoleService(roleRows, bindings, flags, users, depts, subjects, writes, PermissionTestFixtures.legacyBaseline());
     private final UserPermissionController permissions = new UserPermissionController(features, roles, writes);
     private final SpaceController spaceController = new SpaceController(spaces, usage, capacity,
         properties, users, depts, features, subjects);

@@ -1,138 +1,172 @@
 package org.dromara.easyshare.drive.service;
 
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
 import org.dromara.common.core.exception.ServiceException;
+import org.dromara.common.satoken.utils.LoginHelper;
+import org.dromara.easyshare.drive.DriveKeys;
 import org.dromara.easyshare.drive.DriveStorage;
 import org.dromara.easyshare.drive.domain.EsFile;
+import org.dromara.easyshare.drive.domain.EsFileChangeLog;
 import org.dromara.easyshare.drive.domain.EsFileVersion;
 import org.dromara.easyshare.drive.mapper.EsFileMapper;
 import org.dromara.easyshare.drive.mapper.EsFileVersionMapper;
-import org.springframework.dao.DuplicateKeyException;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.annotation.Propagation;
 
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Objects;
+import java.util.UUID;
 
-/**
- * 文件版本历史：覆盖前留档、查历史、回滚。
- *
- * <p><b>为什么留档必须发生在 presign-put</b>：客户端直传对象存储，覆盖写发生在
- * 「拿 URL」和「登记」两次 API 调用之间，控制面根本没有中间机会。等服务端收到
- * register 时，旧字节已经被新内容替换——那时候再想留档已经晚了。所以抢在签发
- * URL 之前做一次 copyObject（服务端复制，不耗客户端带宽）。
- *
- * <p>代价是：客户端拿了 URL 却没真正上传时，会多出一份无用的版本副本。
- * 这是「可能浪费一点存储」与「可能永久丢失用户内容」之间的取舍，选前者。
- *
- * @author EasyShare
- */
-@Slf4j
+/** 版本绑定稳定 fileId；服务内重新裁决权限，正文只写新键，事务失败不覆盖当前内容。 */
 @Service
 @RequiredArgsConstructor
 public class FileVersionService {
-
     private final EsFileVersionMapper versionMapper;
     private final EsFileMapper fileMapper;
     private final DriveStorage storage;
+    @Autowired private PermissionWriteService writes;
+    @Autowired private DriveChangeLogService changes;
+    @Autowired private SpaceService spaces;
+    @Autowired private FileRoleService roles;
+    @Autowired private FeaturePermissionService features;
 
-    /**
-     * 覆盖前留档：把当前对象复制到版本前缀，并写一行历史。
-     *
-     * <p>幂等：同一个 (fileId, versionId) 只留一份，presign 重试不会产生重复历史。
-     *
-     * @param prefix 空间前缀（调用方已做权限校验）
-     */
+    /** 只供已取得权限保护与活动行锁的发布事务调用，不能在行锁后倒序重取权限锁。 */
+    @Transactional(propagation = Propagation.MANDATORY, rollbackFor = Exception.class)
     public void snapshot(Long userId, String spaceType, Long ownerId, String prefix, String path) {
-        EsFile row = fileMapper.selectOne(Wrappers.<EsFile>lambdaQuery()
-            .eq(EsFile::getSpaceType, spaceType)
-            .eq(EsFile::getOwnerId, ownerId)
-            .eq(EsFile::getFilePath, path)
-            .eq(EsFile::getState, EsFile.STATE_ACTIVE));
-        if (row == null) {
-            // 首次上传：没有旧内容可留
-            return;
-        }
-        long version = row.getVersionId() == null ? 0L : row.getVersionId();
+        EsFile row = active(spaceType, ownerId, path, true);
+        if (row != null) snapshotLocked(userId, prefix, row);
+    }
+
+    private void snapshotLocked(Long userId, String prefix, EsFile row) {
+        if (row.directoryEntry()) throw new ServiceException("目录不支持正文版本");
+        long version = version(row);
         Long existing = versionMapper.selectCount(Wrappers.<EsFileVersion>lambdaQuery()
-            .eq(EsFileVersion::getFileId, row.getFileId())
-            .eq(EsFileVersion::getVersionId, version));
-        if (existing != null && existing > 0) {
-            return;
+            .eq(EsFileVersion::getFileId, row.getFileId()).eq(EsFileVersion::getVersionId, version));
+        if (existing != null && existing > 0) return;
+        String key = row.getContentPath();
+        String md5 = row.getContentMd5();
+        if (key == null) {
+            // 文件名可复用；fileId、版本和随机数共同隔离不同生命周期及失败重试。
+            key = ".versions/" + row.getFileId() + "-" + version + "-" + UUID.randomUUID();
+            md5 = copyVerified(storage, prefix, row.getFilePath(), key, size(row), md5).md5();
+        } else if (!key.startsWith(".content/")) {
+            throw new ServiceException("已发布正文引用无效，未创建版本");
         }
-        String storagePath = EsFileVersion.storagePathOf(row.getFilePath(), version);
-        storage.copyAt(prefix, row.getFilePath(), storagePath);
-
         EsFileVersion record = new EsFileVersion();
-        record.setFileId(row.getFileId());
-        record.setVersionId(version);
-        record.setSpaceType(spaceType);
-        record.setOwnerId(ownerId);
-        record.setFilePath(row.getFilePath());
-        record.setFileSize(row.getFileSize() == null ? 0L : row.getFileSize());
-        record.setContentMd5(row.getContentMd5());
-        record.setStoragePath(storagePath);
-        record.setCreatedAt(LocalDateTime.now());
-        record.setCreatedBy(userId);
-        try {
-            versionMapper.insert(record);
-        } catch (DuplicateKeyException ex) {
-            // 两次 presign 并发都判定「没留过」：唯一索引挡住第二行，
-            // 对象已经被复制过一次，这里静默即可（内容相同）
-            log.debug("版本已由并发请求留档：fileId={} version={}", row.getFileId(), version);
-        }
+        record.setFileId(row.getFileId()); record.setVersionId(version);
+        record.setSpaceType(row.getSpaceType()); record.setOwnerId(row.getOwnerId());
+        record.setFilePath(row.getFilePath()); record.setFileSize(size(row));
+        record.setContentMd5(md5); record.setStoragePath(key);
+        record.setCreatedAt(LocalDateTime.now()); record.setCreatedBy(userId);
+        // 已持有活动行锁。唯一键冲突必须让事务回滚，不能吞 PostgreSQL 的失败事务。
+        if (versionMapper.insert(record) != 1) throw new ServiceException("版本留档未提交，原正文保留");
     }
 
-    /** 某文件的全部历史版本，按版本号倒序 */
+    /** 路径只定位当前身份；同名重建不能读取旧 fileId 的历史。移动后历史仍随身份。 */
     public List<EsFileVersion> list(String spaceType, Long ownerId, String path) {
+        Long userId = LoginHelper.getUserId();
+        requireScope(userId, spaceType, ownerId, null);
+        if (EsFile.TYPE_SHARED.equals(spaceType)) spaces.checkSharedReadable(userId);
+        else if (!features.enabled(userId, FeaturePermissionService.DRIVE))
+            throw new ServiceException("你的账号未开通网盘功能");
+        EsFile current = active(spaceType, ownerId, path, false);
+        if (current == null || current.directoryEntry()) return List.of();
+        if (EsFile.TYPE_SHARED.equals(spaceType) && !roles.visible(current, userId))
+            throw new ServiceException("文件不存在或无权查看历史版本");
         return versionMapper.selectList(Wrappers.<EsFileVersion>lambdaQuery()
-            .eq(EsFileVersion::getSpaceType, spaceType)
-            .eq(EsFileVersion::getOwnerId, ownerId)
-            .eq(EsFileVersion::getFilePath, path)
-            .orderByDesc(EsFileVersion::getVersionId));
+            .eq(EsFileVersion::getSpaceType, spaceType).eq(EsFileVersion::getOwnerId, ownerId)
+            .eq(EsFileVersion::getFileId, current.getFileId()).orderByDesc(EsFileVersion::getVersionId));
     }
 
-    /**
-     * 回滚到指定版本。
-     *
-     * <p>先把**当前内容**留一份档再覆盖——否则「回滚」本身会变成一次不可撤销的丢失。
-     * 回滚后主版本号继续 +1，而不是退回旧号：version_id 单调是乐观并发校验的前提，
-     * 退号会让所有客户端手里的 expectedVersion 瞬间失效。
-     */
-    public void restore(Long userId, String spaceType, Long ownerId, String prefix,
-                        String path, long versionId) {
+    /** 当前内容先留档，再核验独立副本，最后 CAS 发布；不覆盖逻辑路径或已有正文。 */
+    @Transactional(rollbackFor = Exception.class)
+    public void restore(Long userId, String spaceType, Long ownerId, String prefix, String path, long versionId) {
+        if (!Objects.equals(LoginHelper.getUserId(), userId)) throw new ServiceException("恢复操作者与登录账号不一致");
+        prefix = requireScope(userId, spaceType, ownerId, prefix);
+        writes.begin(userId);
+        EsFile current = active(spaceType, ownerId, path, true);
+        if (current == null || current.directoryEntry()) throw new ServiceException("当前文件不存在或身份已变化");
+        boolean shared = EsFile.TYPE_SHARED.equals(spaceType);
+        spaces.requireUploadPermission(userId, shared);
+        if (shared) roles.assertEditable(current, userId);
+        long next = nextVersion(current);
         EsFileVersion target = versionMapper.selectOne(Wrappers.<EsFileVersion>lambdaQuery()
-            .eq(EsFileVersion::getSpaceType, spaceType)
-            .eq(EsFileVersion::getOwnerId, ownerId)
-            .eq(EsFileVersion::getFilePath, path)
-            .eq(EsFileVersion::getVersionId, versionId));
-        if (target == null) {
-            throw new ServiceException("该版本不存在或已清理，请刷新后重试");
-        }
+            .eq(EsFileVersion::getSpaceType, spaceType).eq(EsFileVersion::getOwnerId, ownerId)
+            .eq(EsFileVersion::getFileId, current.getFileId()).eq(EsFileVersion::getVersionId, versionId));
+        if (target == null || !Objects.equals(target.getFileId(), current.getFileId()))
+            throw new ServiceException("该版本不存在或不属于当前文件");
+        String source = target.getStoragePath();
+        if (source == null || !(source.startsWith(".versions/") || source.startsWith(".content/")))
+            throw new ServiceException("历史正文引用无效");
+        snapshotLocked(userId, prefix, current);
+        String destination = ".content/" + UUID.randomUUID();
+        VerifiedContent verified = copyVerified(storage, prefix, source, destination,
+            target.getFileSize() == null ? 0L : target.getFileSize(), target.getContentMd5());
+        LambdaUpdateWrapper<EsFile> update = new LambdaUpdateWrapper<EsFile>()
+            .eq(EsFile::getFileId, current.getFileId()).eq(EsFile::getState, EsFile.STATE_ACTIVE)
+            .eq(EsFile::getFilePath, current.getFilePath())
+            .eq(current.getVersionId() != null, EsFile::getVersionId, current.getVersionId())
+            .isNull(current.getVersionId() == null, EsFile::getVersionId)
+            .set(EsFile::getContentPath, destination).set(EsFile::getFileSize, verified.size())
+            .set(EsFile::getContentMd5, verified.md5()).set(EsFile::getMd5Reliable, "server")
+            .set(EsFile::getVersionId, next);
+        if (fileMapper.update(null, update) != 1) throw new ServiceException("恢复期间文件已变化，原正文保留");
+        current.setContentPath(destination); current.setFileSize(verified.size());
+        current.setContentMd5(verified.md5()); current.setMd5Reliable("server"); current.setVersionId(next);
+        changes.record(spaceType, ownerId, EsFileChangeLog.EVENT_UPDATED, current,
+            current.getFileId(), current.getFilePath(), null);
+    }
 
-        // 1) 先留当前档，回滚动作本身也要可撤销
-        snapshot(userId, spaceType, ownerId, prefix, path);
-        // 2) 版本对象复制回主路径
-        storage.copyAt(prefix, target.getStoragePath(), path);
-        // 3) 主版本号继续递增（条件更新，防止与并发上传互相覆盖）
-        EsFile current = fileMapper.selectOne(Wrappers.<EsFile>lambdaQuery()
-            .eq(EsFile::getSpaceType, spaceType)
-            .eq(EsFile::getOwnerId, ownerId)
-            .eq(EsFile::getFilePath, path)
-            .eq(EsFile::getState, EsFile.STATE_ACTIVE));
-        if (current == null) {
-            return;
-        }
-        long now = current.getVersionId() == null ? 0L : current.getVersionId();
-        int changed = fileMapper.update(null, new LambdaUpdateWrapper<EsFile>()
-            .eq(EsFile::getFileId, current.getFileId())
-            .eq(EsFile::getVersionId, now)
-            .set(EsFile::getVersionId, now + 1L)
-            .set(EsFile::getFileSize, target.getFileSize()));
-        if (changed == 0) {
-            throw new ServiceException("恢复期间文件被其他人修改，请刷新后重试");
-        }
+    /** 所有外部生命周期入口的空间归属与存储前缀都由当前主体约束，不能信任传入 owner/prefix。 */
+    static String requireScope(Long user, String space, Long owner, String prefix) {
+        if (user == null || user <= 0 || owner == null
+            || EsFile.TYPE_PERSONAL.equals(space) && !user.equals(owner)
+            || EsFile.TYPE_SHARED.equals(space) && owner != 0L
+            || !EsFile.TYPE_PERSONAL.equals(space) && !EsFile.TYPE_SHARED.equals(space))
+            throw new ServiceException("无权访问该文件空间");
+        String expected = EsFile.TYPE_SHARED.equals(space) ? DriveKeys.sharedPrefix() : DriveKeys.userPrefix(user);
+        if (prefix != null && !expected.equals(prefix)) throw new ServiceException("文件存储空间与当前账号不一致");
+        return expected;
+    }
+
+    private EsFile active(String space, Long owner, String path, boolean lock) {
+        LambdaQueryWrapper<EsFile> query = Wrappers.<EsFile>lambdaQuery()
+            .eq(EsFile::getSpaceType, space).eq(EsFile::getOwnerId, owner)
+            .eq(EsFile::getFilePath, DriveKeys.requireUserPath(path)).eq(EsFile::getState, EsFile.STATE_ACTIVE);
+        if (lock) query.last("limit 1 for update");
+        return fileMapper.selectOne(query);
+    }
+
+    static long version(EsFile row) { return row.getVersionId() == null ? 0L : row.getVersionId(); }
+    static long size(EsFile row) { return row.getFileSize() == null ? 0L : row.getFileSize(); }
+    static long nextVersion(EsFile row) {
+        long version = version(row);
+        if (version == Long.MAX_VALUE) throw new ServiceException("文件版本已达上限");
+        return version + 1L;
+    }
+    record VerifiedContent(long size, String md5) { }
+
+    /** 复制目标必须是调用方生成的新内部键；大小、前后源身份及正文摘要均确认后才可发布。 */
+    static VerifiedContent copyVerified(DriveStorage storage, String prefix, String source,
+                                        String destination, long expectedSize, String expectedMd5) {
+        DriveStorage.ObjectMetadata before = storage.metadataAt(prefix, source);
+        if (before == null || before.size() != expectedSize) throw new ServiceException("源正文缺失或大小不符，原记录保留");
+        String hash = storage.sha256At(prefix, source);
+        if (hash == null || hash.isBlank()) throw new ServiceException("源正文摘要不可用");
+        storage.copyAt(prefix, source, destination);
+        DriveStorage.ObjectMetadata copied = storage.metadataAt(prefix, destination);
+        if (copied == null || copied.size() != expectedSize || !hash.equals(storage.sha256At(prefix, destination))
+            || !before.equals(storage.metadataAt(prefix, source)) || !hash.equals(storage.sha256At(prefix, source)))
+            throw new ServiceException("正文复制核验失败，原记录保留");
+        String md5 = storage.md5At(prefix, destination);
+        if (md5 == null || md5.isBlank() || expectedMd5 != null && !expectedMd5.equalsIgnoreCase(md5))
+            throw new ServiceException("正文 MD5 核验失败，原记录保留");
+        return new VerifiedContent(copied.size(), md5);
     }
 }

@@ -1,4 +1,4 @@
-// Package meetingsmcp 把会议听记的只读数据面暴露为 MCP（Model Context Protocol）
+// Package meetingsmcp 把企业知识与会议听记的只读数据面暴露为 MCP（Model Context Protocol）
 // 工具，供员工自己的 AI 客户端（Cherry Studio / Claude Desktop 等）读取其账号
 // 可见的听记记录。对标钉钉听记「连接 AI 工具」；刻意只读——不提供任何写入、
 // 删除工具，数据可见性与桌面端登录用户一致。
@@ -44,13 +44,13 @@ type askIn struct {
 
 // New 构建听记只读 MCP 服务端：list_meetings / get_meeting_summary /
 // get_meeting_transcript / get_meeting_keywords / get_meeting_todos /
-// get_meeting_audio / ask_meeting 七个工具（前六个对齐钉钉听记 MCP 的只读数据面
+// get_meeting_audio / ask_meeting 加 query_knowledge 共八个工具（前六个对齐钉钉听记 MCP 的只读数据面
 // 六件套：列表/摘要/转写原文/关键词/待办/音频地址）。
 func New(opts Options) *mcp.Server {
 	server := mcp.NewServer(
 		&mcp.Implementation{Name: "easyshare-meetings", Version: opts.Version},
 		&mcp.ServerOptions{
-			Instructions: "EasyShare 会议听记只读工具集。先用 list_meetings 拿到会议列表" +
+			Instructions: "EasyShare 企业知识与会议听记只读工具集。知识问题用 query_knowledge，检索策略由服务端推断。先用 list_meetings 拿到会议列表" +
 				"（返回 id 与一句话摘要），再按需取摘要/逐字稿/关键词/待办/录音地址，或直接提问。" +
 				"写周报或追进度时优先组合 list_meetings + get_meeting_todos。" +
 				"数据可见范围 = 用户在 EasyShare 桌面端登录的账号。",
@@ -63,6 +63,7 @@ func New(opts Options) *mcp.Server {
 		}
 		return knowledge.NewClient(session.ServerURL), session, nil
 	}
+	registerKnowledgeQuery(server, opts.Lookup)
 	result := func(text string) *mcp.CallToolResult {
 		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}}
 	}

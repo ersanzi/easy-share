@@ -117,6 +117,57 @@ describe('TransferList', () => {
     expect(wrapper.emitted('delete')).toEqual([['cancelled']])
   })
 
+  it('keeps interrupted batch counts and priority ahead of newer recent history', () => {
+    const wrapper = mount(TransferList, {
+      props: {
+        tasks: [
+          task({ id: 'newer-history', status: 'completed', updatedAt: '2026-07-27T00:10:00Z' }),
+          task({ id: 'batch-done', batchId: 'mixed', status: 'completed', transferredBytes: 100 }),
+          task({ id: 'batch-interrupted', batchId: 'mixed', kind: undefined, status: 'interrupted', error: '连接中断' }),
+          task({ id: 'batch-rejected', batchId: 'mixed', status: 'rejected' }),
+        ],
+      },
+    })
+
+    const entries = wrapper.findAll('.transfer-list > *')
+    expect(entries[0].classes()).toContain('batch-group')
+    expect(entries[0].get('.batch-summary').text()).toBe('1/3 完成 · 1 已中断 · 300 B')
+    expect(entries[0].findAll('.transfer-row').map(row => row.attributes('data-task-id'))).toEqual([
+      'batch-interrupted', 'batch-done', 'batch-rejected',
+    ])
+    expect(entries[0].text()).toContain('连接中断')
+    expect(entries[1].attributes('data-task-id')).toBe('newer-history')
+  })
+
+  it('keeps failed, rejected, and cancelled items in the unfinished batch count', () => {
+    const wrapper = mount(TransferList, {
+      props: {
+        tasks: (['completed', 'failed', 'rejected', 'cancelled'] as const).map(status =>
+          task({ id: status, batchId: 'finished', status })),
+      },
+    })
+
+    expect(wrapper.get('.batch-summary').text()).toBe('1 完成 · 3 未完成 · 400 B')
+  })
+
+  it('keeps completed zero-byte batches at 100 percent and singleton batches as individual tasks', () => {
+    const wrapper = mount(TransferList, {
+      props: {
+        tasks: [
+          task({ id: 'zero-1', batchId: 'empty-files', status: 'completed', totalBytes: 0, transferredBytes: 0 }),
+          task({ id: 'zero-2', batchId: 'empty-files', status: 'completed', totalBytes: 0, transferredBytes: 0 }),
+          task({ id: 'singleton', batchId: 'one-file', status: 'queued' }),
+        ],
+      },
+    })
+
+    expect(wrapper.get('.batch-summary').text()).toBe('已完成 2 个文件 · 0 B')
+    expect(wrapper.get('.batch-percent').text()).toBe('100%')
+    expect(wrapper.get('.batch-track').attributes('aria-valuenow')).toBe('100')
+    expect(wrapper.findAll('.batch-group')).toHaveLength(1)
+    expect(wrapper.get('.transfer-list > .transfer-row').attributes('data-task-id')).toBe('singleton')
+  })
+
   it('opens a finished download from its local path', async () => {
     coreMocks.openFile.mockClear()
     coreMocks.showInFolder.mockClear()

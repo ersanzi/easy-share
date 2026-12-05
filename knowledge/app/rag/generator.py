@@ -65,7 +65,7 @@ class Generator:
 
 def build_generator(config: Settings = settings) -> Generator | None:
     if config.llm_api_key and config.llm_base_url and config.llm_model:
-        logger.info("使用 LLM: %s", settings.llm_model)
-        return Generator()
+        logger.info("使用 LLM: %s", config.llm_model)
+        return Generator(config)
     logger.warning("未配置 LLM，/query 将只返回检索片段不做生成")
     return None

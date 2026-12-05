@@ -31,10 +31,13 @@ Windows 10/11 · macOS · 全套私有化部署 · 数据不出内网
 
 **IT，省心**
 
-- ⚡ **15 分钟部署** —— 一台 Linux 服务器照着部署清单打勾即可，Windows 机器当服务器的简化版也有
+- ⚙️ **可核验的部署与恢复** —— Linux 单机方案提供迁移门禁、业务就绪检查、完整备份校验和空目标恢复；企业 HTTPS 与首次恢复演练按部署清单验收
 - 🚀 **一分钟分发** —— 公司版安装包烧录服务器地址，同事装完即用；后续版本在线自动升级
 - 🎛 **状态变化有反馈** —— 弹层、页面、进度和加载状态使用统一节奏，连续操作可打断，遵循系统减少动态效果；千行列表已有可复跑的浏览器性能检查
 - 🧩 **插件生态** —— 内置官方插件商城，剪贴板旗舰等插件按需安装
+- **Agent 知识接入** —— 现有 MCP 配对通道支持企业知识问答与会议工具，复用桌面登录态和文档权限，答案附结构化引用。插件停用、并发数据写入、升级回滚、载入恢复与生成正文上传 Retry 已加固。异机恢复、宿主、LAN 配对/TLS 与第三方执行隔离仍需完成。正式部署差距见[本轮审查](docs/iterations/2026-12-04-正式使用与Agent平台冲刺.md)
+
+**当前部署验收状态（2026-12-05）**：大盘独立容器试点已完成最新控制面的三域私网 TLS、27 项 SQL 初始化/业务重放、三账号 21 项活栈、JWT 与长度签名现场复测，以及真实文件读回和知识解析/关键词检索。带样本与撤回后干净备份均完成同机空目标恢复，每日备份已真实执行并开启定时运行。NPS 公网入口已开通，当前 Go 客户端完成三域 TLS、登录、上传发布/正文读回和知识 SSO；管理员口令已轮换并追加完整备份。员工名单、真实模型、旧 TLS 客户端兼容性、原生多终端、异机备份/恢复、证书续期和正式使用条件仍待完成。源码未提交推送或打 tag，`0.5.2` 安装包是开发验收产物，未替换用户客户端。见[部署进度与证据](docs/iterations/2026-12-04-NPS部署与管理员模型配置.md)和[公网开通记录](docs/iterations/2026-12-05-公网入口开通.md)。
 
 <div align="center">
 <img src="docs/assets/workbench.png" alt="EasyShare 工作台" width="680"/>
@@ -78,10 +81,14 @@ Windows 10/11 · macOS · 全套私有化部署 · 数据不出内网
 
 ```bash
 git clone https://gitee.com/liilaifeng/easy-share.git /opt/easyshare/repo
-bash /opt/easyshare/repo/deploy/server-linux/deploy.sh
+sudo bash /opt/easyshare/repo/deploy/server-linux/deploy.sh \
+  --root /opt/easyshare \
+  --public-url https://drive.example.com \
+  --knowledge-url https://knowledge.example.com \
+  --s3-url https://objects.example.com
 ```
 
-再从开发机投递控制面、发公司版安装包——完整执行序见[**部署日 Checklist**](deploy/server-linux/DEPLOY-CHECKLIST.md)，每步都带验收点。WPS 插件安装、Windows 机器当服务器的简化部署见[公司部署指引](docs/company-rollout-guide.md)。
+以上是占位域名，需替换为企业可达且客户端信任证书的地址，并准备 TLS 代理。初始化基础设施后仍需投递控制面、完成就绪检查和恢复演练，再分发同批客户端。完整顺序见[部署日 Checklist](deploy/server-linux/DEPLOY-CHECKLIST.md)。恢复约束见[企业试点可靠性与可用性](docs/iterations/2026-11-25-企业试点可靠性与可用性.md)，当前独立试点的实测与未完成项见[NPS 部署记录](docs/iterations/2026-12-04-NPS部署与管理员模型配置.md)。
 
 **💻 开发者（构建）**
 
@@ -118,4 +125,4 @@ powershell -ExecutionPolicy Bypass -File scripts/build.ps1
 
 ## 📌 当前状态
 
-**v0.2.0**：桌面文件产品阶段 0–2 完成，云端 MVP（账号 / 云盘 / 在线升级）落地，知识平台检索管线加固完毕（混合检索 · 权限感知 · contextual chunking · SSO），正在推进公司真实环境部署观察。路线图与迭代记录见 [docs/progress.md](docs/progress.md)。
+**当前源码版本 v0.5.2**：桌面文件产品阶段 0–2 与云端 MVP 已落地。本轮补齐安全文件发布、稳定身份的历史版本、任务恢复、知识更新、默认授权与审计，以及 Linux 部署和备份恢复门禁，并完善重试与管理界面。公司真实环境的迁移、恢复演练、多账号及负载验收仍待执行；本地构建通过不等于已生产部署。路线图与迭代记录见 [docs/progress.md](docs/progress.md)。

@@ -19,8 +19,8 @@ class PermissionLifecycleTest {
     private final EsPermissionRoleMapper roles = mock(EsPermissionRoleMapper.class);
     private final PermissionSubjectService subjects = new PermissionSubjectService(users, depts);
     private final PermissionWriteService writes = mock(PermissionWriteService.class);
-    private final FeaturePermissionService features = new FeaturePermissionService(flags, bindings, subjects, writes);
-    private final PermissionRoleService permissions = new PermissionRoleService(roles, bindings, flags, users, depts, subjects, writes);
+    private final FeaturePermissionService features = new FeaturePermissionService(flags, bindings, subjects, writes, PermissionTestFixtures.legacyBaseline());
+    private final PermissionRoleService permissions = new PermissionRoleService(roles, bindings, flags, users, depts, subjects, writes, PermissionTestFixtures.legacyBaseline());
     private SysUserDept actor;
     private SysUserDept target;
     private SysDeptRow dept;

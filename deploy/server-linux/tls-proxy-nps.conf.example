@@ -1,0 +1,72 @@
+# NPS: 11080 -> 192.168.1.209:11080；保留加密字节，TLS在此终止。
+# 使用独立代理实例，不覆盖宿主现有 nginx；配置/证书路径由发布工具核验。
+events { worker_connections 1024; }
+http {
+    # 只记录路径和时延，不落盘预签名 URL 的查询参数。
+    log_format easyshare '$remote_addr [$time_local] "$request_method $uri" $status $body_bytes_sent $request_time';
+    access_log /dev/stdout easyshare;
+    error_log /dev/stderr warn;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_session_cache shared:TLS:10m;
+    ssl_session_timeout 10m;
+    ssl_session_tickets off;
+    server_tokens off;
+    map $http_upgrade $connection_upgrade { default upgrade; '' close; }
+    server {
+        listen 192.168.1.209:11080 ssl default_server;
+        ssl_reject_handshake on;
+    }
+    server {
+        listen 192.168.1.209:11080 ssl;
+        server_name drive.zhizhou.sinenux.cn;
+        ssl_certificate /tls/fullchain.pem;
+        ssl_certificate_key /tls/privkey.pem;
+        client_max_body_size 512m;
+        location / {
+            proxy_pass http://127.0.0.1:8090;
+            proxy_set_header Host $http_host;
+            proxy_set_header X-Forwarded-Proto https;
+            proxy_set_header X-Forwarded-For $remote_addr;
+            proxy_set_header Upgrade $http_upgrade;
+            proxy_set_header Connection $connection_upgrade;
+            proxy_http_version 1.1;
+            proxy_read_timeout 300s;
+        }
+    }
+    server {
+        listen 192.168.1.209:11080 ssl;
+        server_name knowledge.zhizhou.sinenux.cn;
+        ssl_certificate /tls/fullchain.pem;
+        ssl_certificate_key /tls/privkey.pem;
+        client_max_body_size 512m;
+        location ~ ^/(admin|lab|debug|docs|redoc|openapi\.json|auth)(/|$) { return 403; }
+        location / {
+            proxy_pass http://127.0.0.1:8000;
+            proxy_set_header Host $http_host;
+            proxy_set_header X-Forwarded-Proto https;
+            proxy_set_header X-Forwarded-For $remote_addr;
+            proxy_set_header Upgrade $http_upgrade;
+            proxy_set_header Connection $connection_upgrade;
+            proxy_http_version 1.1;
+            proxy_buffering off;
+            proxy_read_timeout 300s;
+        }
+    }
+    server {
+        listen 192.168.1.209:11080 ssl;
+        server_name objects.zhizhou.sinenux.cn;
+        ssl_certificate /tls/fullchain.pem;
+        ssl_certificate_key /tls/privkey.pem;
+        client_max_body_size 0;
+        location / {
+            proxy_pass http://127.0.0.1:19000;
+            proxy_set_header Host $http_host;
+            proxy_set_header X-Forwarded-Proto https;
+            proxy_http_version 1.1;
+            proxy_request_buffering off;
+            proxy_buffering off;
+            proxy_read_timeout 3600s;
+            proxy_send_timeout 3600s;
+        }
+    }
+}

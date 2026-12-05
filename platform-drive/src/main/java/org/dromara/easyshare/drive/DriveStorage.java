@@ -50,8 +50,65 @@ public class DriveStorage {
 
     private final DriveProperties properties;
 
+    // 保持存储单元测试可独立构造；生产容器必须注入目录 Mapper，查询错误不能退回旧对象。
+    @org.springframework.beans.factory.annotation.Autowired
+    private org.dromara.easyshare.drive.mapper.EsFileMapper fileMapper;
+
+    private String readablePath(String prefix, String relative) {
+        String path = DriveKeys.normalizeRelative(relative);
+        if (fileMapper == null || internalPath(path)) return path;
+        var scope = fileScope(prefix);
+        if (scope == null) return path;
+        var row = fileMapper.selectOne(scope.eq(org.dromara.easyshare.drive.domain.EsFile::getFilePath, path)
+            .eq(org.dromara.easyshare.drive.domain.EsFile::getState, org.dromara.easyshare.drive.domain.EsFile.STATE_ACTIVE));
+        return row == null || row.getContentPath() == null ? path : row.getContentPath();
+    }
+
+    private com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<org.dromara.easyshare.drive.domain.EsFile> fileScope(String prefix) {
+        String space;
+        long owner;
+        if (DriveKeys.sharedPrefix().equals(prefix)) { space = "shared"; owner = 0L; }
+        else if (prefix.matches("users/[0-9]+/")) {
+            space = "personal";
+            owner = Long.parseLong(prefix.substring(6, prefix.length() - 1));
+        } else return null;
+        return new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<org.dromara.easyshare.drive.domain.EsFile>()
+            .eq(org.dromara.easyshare.drive.domain.EsFile::getSpaceType, space)
+            .eq(org.dromara.easyshare.drive.domain.EsFile::getOwnerId, owner);
+    }
+
+    private static boolean internalPath(String path) {
+        String first = path.split("/", 2)[0].toLowerCase(java.util.Locale.ROOT);
+        return java.util.Set.of(".content", ".uploads", ".versions", ".recycle").contains(first);
+    }
+
+    /** 已发布文件的路径/大小来自同一目录快照；内部暂存及旧逻辑别名不再出现在列表。 */
+    private List<DriveObject> withPublished(String prefix, List<DriveObject> objects) {
+        var scope = fileScope(prefix);
+        if (scope == null) return objects;
+        Map<String, DriveObject> visible = new java.util.LinkedHashMap<>();
+        for (DriveObject object : objects) if (!internalPath(object.path())) visible.put(object.path(), object);
+        if (fileMapper != null) {
+            var rows = fileMapper.selectList(scope);
+            var active = new java.util.HashMap<String, org.dromara.easyshare.drive.domain.EsFile>();
+            for (var row : rows) if (org.dromara.easyshare.drive.domain.EsFile.STATE_ACTIVE.equals(row.getState()))
+                active.put(row.getFilePath(), row);
+            for (var row : rows) if (!active.containsKey(row.getFilePath())) {
+                visible.remove(row.getFilePath());
+                visible.remove(row.getFilePath() + "/");
+            }
+            for (var row : active.values()) if (row.getContentPath() != null && !row.directoryEntry()) {
+                var time = row.getUpdateTime() == null ? row.getCreateTime() : row.getUpdateTime();
+                visible.put(row.getFilePath(), new DriveObject(row.getFilePath(), row.getFileSize() == null ? 0 : row.getFileSize(),
+                    time == null ? null : time.atZone(java.time.ZoneId.systemDefault()).toInstant()));
+            }
+        }
+        return new ArrayList<>(visible.values());
+    }
+
     private volatile S3AsyncClient client;
     private volatile S3Presigner presigner;
+    private volatile S3Presigner internalPresigner;
 
     /**
      * 惰性初始化 S3 客户端，未配置 RustFS 时不影响控制面其余功能启动。
@@ -72,6 +129,9 @@ public class DriveStorage {
                 AwsBasicCredentials.create(properties.getAccessKey(), properties.getSecretKey()));
             Region region = Region.of(properties.getRegion());
             URI endpoint = URI.create(properties.getEndpoint());
+            // 公网地址参与签名；控制面对象操作走内网，避免通过 NPS 回流公网。
+            URI internalEndpoint = isBlank(properties.getInternalEndpoint())
+                ? endpoint : URI.create(properties.getInternalEndpoint());
 
             // forcePathStyle：RustFS 与 MinIO 一样不支持 virtual-host 风格桶名
             // checksum WHEN_REQUIRED：SDK 2.30+ 默认发 CRC32 分块校验，RustFS beta 不认
@@ -81,9 +141,16 @@ public class DriveStorage {
                 .endpointOverride(endpoint)
                 .serviceConfiguration(S3Configuration.builder().pathStyleAccessEnabled(true).build())
                 .build();
+            // 内网 Host 本身参与 SigV4；不能在公网 URL 签好后替换地址。
+            this.internalPresigner = S3Presigner.builder()
+                .region(region)
+                .credentialsProvider(credentials)
+                .endpointOverride(internalEndpoint)
+                .serviceConfiguration(S3Configuration.builder().pathStyleAccessEnabled(true).build())
+                .build();
             this.client = S3AsyncClient.builder()
                 .credentialsProvider(credentials)
-                .endpointOverride(endpoint)
+                .endpointOverride(internalEndpoint)
                 .region(region)
                 .forcePathStyle(true)
                 .requestChecksumCalculation(RequestChecksumCalculation.WHEN_REQUIRED)
@@ -98,18 +165,21 @@ public class DriveStorage {
 
     /**
      * 按前缀签发上传 URL。刻意不签 Content-Type：客户端可自由带该头而不破坏签名。
-     * 前缀由服务端产出，客户端只能发相对路径。
+     * 前缀与大小由服务端产出；Content-Length 纳入签名，直传不能超过声明大小。
      *
      * @param prefix   空间前缀
      * @param relative 相对路径
+     * @param size     已登记的字节数，允许空文件
      * @return 预签名 PUT URL
      */
-    public String presignPutAt(String prefix, String relative) {
+    public String presignPutAt(String prefix, String relative, long size) {
+        if (size < 0) throw new ServiceException("文件大小无效");
         ensureReady();
+        requireSafePutExpiry();
         String key = DriveKeys.keyAt(prefix, relative);
         return presigner.presignPutObject(b -> b
                 .signatureDuration(properties.getPutExpiry())
-                .putObjectRequest(r -> r.bucket(properties.getBucket()).key(key)))
+                .putObjectRequest(r -> r.bucket(properties.getBucket()).key(key).contentLength(size)))
             .url().toExternalForm();
     }
 
@@ -122,8 +192,18 @@ public class DriveStorage {
      */
     public String presignGetAt(String prefix, String relative) {
         ensureReady();
-        String key = DriveKeys.keyAt(prefix, relative);
+        String key = DriveKeys.keyAt(prefix, readablePath(prefix, relative));
         return presigner.presignGetObject(b -> b
+                .signatureDuration(properties.getGetExpiry())
+                .getObjectRequest(r -> r.bucket(properties.getBucket()).key(key)))
+            .url().toExternalForm();
+    }
+
+    /** 知识服务专用正文下载地址，仍按目录映射定位已发布内容。 */
+    public String presignInternalGetAt(String prefix, String relative) {
+        ensureReady();
+        String key = DriveKeys.keyAt(prefix, readablePath(prefix, relative));
+        return internalPresigner.presignGetObject(b -> b
                 .signatureDuration(properties.getGetExpiry())
                 .getObjectRequest(r -> r.bucket(properties.getBucket()).key(key)))
             .url().toExternalForm();
@@ -132,7 +212,7 @@ public class DriveStorage {
     /** 对象存在性以存储为准；只有明确的缺键响应返回 null，权限与网络故障继续上抛。 */
     public ObjectMetadata metadataAt(String prefix, String relative) {
         ensureReady();
-        String key = DriveKeys.keyAt(prefix, relative);
+        String key = DriveKeys.keyAt(prefix, readablePath(prefix, relative));
         try {
             var head = client.headObject(HeadObjectRequest.builder()
                 .bucket(properties.getBucket()).key(key).build()).join();
@@ -156,7 +236,7 @@ public class DriveStorage {
     /** 流式核验整对象正文；ETag（含分片 ETag）不是内容哈希。 */
     public String sha256At(String prefix, String relative) {
         ensureReady();
-        String key = DriveKeys.keyAt(prefix, relative);
+        String key = DriveKeys.keyAt(prefix, readablePath(prefix, relative));
         try (var input = client.getObject(GetObjectRequest.builder()
             .bucket(properties.getBucket()).key(key).build(),
             AsyncResponseTransformer.toBlockingInputStream()).join()) {
@@ -164,6 +244,21 @@ public class DriveStorage {
         } catch (IOException | RuntimeException ex) {
             // 不透传 SDK/网络错误原文，避免 URL、请求头或凭据泄露。
             throw new ServiceException("对象 SHA-256 内容校验失败，请确认对象存在且可读后重试");
+        }
+    }
+
+    /** 已封存对象的整文件 MD5，由服务端流式计算，不能把客户端摘要当作秒传凭证。 */
+    public String md5At(String prefix, String relative) {
+        ensureReady();
+        String key = DriveKeys.keyAt(prefix, readablePath(prefix, relative));
+        try (var input = client.getObject(GetObjectRequest.builder().bucket(properties.getBucket()).key(key).build(),
+            AsyncResponseTransformer.toBlockingInputStream()).join()) {
+            MessageDigest digest = MessageDigest.getInstance("MD5");
+            byte[] buffer = new byte[64 * 1024];
+            for (int read; (read = input.read(buffer)) != -1;) digest.update(buffer, 0, read);
+            return java.util.HexFormat.of().formatHex(digest.digest());
+        } catch (IOException | RuntimeException | NoSuchAlgorithmException ex) {
+            throw new ServiceException("上传正文校验暂时失败，请重试确认");
         }
     }
 
@@ -213,7 +308,7 @@ public class DriveStorage {
                 objects.add(new DriveObject(key.substring(prefix.length()), size, modified));
             }
         });
-        return objects;
+        return withPublished(prefix, objects);
     }
 
     /**
@@ -235,7 +330,7 @@ public class DriveStorage {
         List<DriveObject> objects = new ArrayList<>();
         eachObject(prefix, (key, size, modified) ->
             objects.add(new DriveObject(key.substring(prefix.length()), size, modified)));
-        return objects;
+        return withPublished(prefix, objects);
     }
 
     /**
@@ -244,9 +339,7 @@ public class DriveStorage {
      * <p>S3 系存储没有目录实体，空目录靠标记对象占位；重复创建同一路径时
      * PutObject 覆盖同内容，天然幂等，调用方无需先查存在性。
      *
-     * <p>刻意不写 es_file 行：目录没有内容哈希、没有版本、没有上传者，
-     * 补一行 file_size=0 的「文件」只会污染秒传判定与回收站语义。
-     * 目录层的权威表示留待后续切片，这里只保证「建得起来、看得见」。
+     * <p>这里只写存储标记；稳定目录身份、版本与回收站由 DriveFileService 管理。
      *
      * @param prefix   空间前缀
      * @param relative 目录的相对路径（规范化后不含首尾斜杠）
@@ -275,16 +368,25 @@ public class DriveStorage {
     }
 
     /**
-     * 签发单分片上传 URL（含 uploadId 与 partNumber 签名）。
+     * 签发单分片上传 URL（含 uploadId、partNumber 与确切字节数签名）。
      */
-    public String presignPartAt(String prefix, String relative, String uploadId, int partNumber) {
+    public String presignPartAt(String prefix, String relative, String uploadId, int partNumber, long size) {
+        if (size <= 0 || partNumber < 1 || partNumber > 10000) throw new ServiceException("上传分片无效");
         ensureReady();
+        requireSafePutExpiry();
         String key = DriveKeys.keyAt(prefix, relative);
         return presigner.presignUploadPart(b -> b
                 .signatureDuration(properties.getPutExpiry())
                 .uploadPartRequest(r -> r.bucket(properties.getBucket()).key(key)
-                    .uploadId(uploadId).partNumber(partNumber)))
+                    .uploadId(uploadId).partNumber(partNumber).contentLength(size)))
             .url().toExternalForm();
+    }
+
+    /** 升级排空及暂存回收以十五分钟为最大签名寿命，配置不能悄悄突破此边界。 */
+    private void requireSafePutExpiry() {
+        if (properties.getPutExpiry() == null || properties.getPutExpiry().isZero()
+            || properties.getPutExpiry().isNegative() || properties.getPutExpiry().compareTo(Duration.ofMinutes(15)) > 0)
+            throw new ServiceException("上传地址有效期必须在 1 秒到 15 分钟之间");
     }
 
     /**
@@ -313,10 +415,15 @@ public class DriveStorage {
         ensureReady();
         String key = DriveKeys.keyAt(prefix, relative);
         try {
-            join(client.abortMultipartUpload(b -> b
-                .bucket(properties.getBucket()).key(key).uploadId(uploadId)));
-        } catch (ServiceException ignored) {
-            // S3 端已无此 uploadId（重复 Abort / 已 Complete）：清理语义视作成功
+            client.abortMultipartUpload(b -> b
+                .bucket(properties.getBucket()).key(key).uploadId(uploadId)).join();
+        } catch (RuntimeException ex) {
+            Throwable cause = ex instanceof java.util.concurrent.CompletionException && ex.getCause() != null
+                ? ex.getCause() : ex;
+            // 只有明确的会话不存在才是幂等成功；权限、存储或网络失败必须保留清理重试。
+            if (cause instanceof S3Exception s3 && s3.statusCode() == 404
+                && s3.awsErrorDetails() != null && "NoSuchUpload".equals(s3.awsErrorDetails().errorCode())) return;
+            throw new ServiceException("取消分片上传暂时失败，请稍后重试");
         }
     }
 
@@ -398,11 +505,35 @@ public class DriveStorage {
      */
     public void copyAt(String prefix, String from, String to) {
         ensureReady();
-        String sourceKey = DriveKeys.keyAt(prefix, from);
+        String sourcePath = readablePath(prefix, from);
+        String sourceKey = DriveKeys.keyAt(prefix, sourcePath);
         String targetKey = DriveKeys.keyAt(prefix, to);
-        join(client.copyObject(b -> b
-            .sourceBucket(properties.getBucket()).sourceKey(sourceKey)
-            .destinationBucket(properties.getBucket()).destinationKey(targetKey)));
+        ObjectMetadata metadata = metadataAt(prefix, sourcePath);
+        if (metadata == null) throw new ServiceException("待复制正文不存在，未改变已发布文件");
+        String condition = metadata.etag() == null ? null : "\"" + metadata.etag() + "\"";
+        if (metadata.size() <= 5L * 1024 * 1024 * 1024) {
+            join(client.copyObject(b -> b.sourceBucket(properties.getBucket()).sourceKey(sourceKey)
+                .destinationBucket(properties.getBucket()).destinationKey(targetKey).copySourceIfMatch(condition)));
+            return;
+        }
+        // 大文件使用服务端分片复制；固定内存，且每片锁定同一个源 ETag，防止混合版本。
+        String uploadId = createUpload(prefix, to);
+        List<UploadPart> parts = new ArrayList<>();
+        long partSize = Math.max(128L * 1024 * 1024, (metadata.size() + 9999L) / 10000L);
+        try {
+            for (long start = 0; start < metadata.size(); start += partSize) {
+                int partNumber = parts.size() + 1;
+                String range = "bytes=" + start + "-" + Math.min(metadata.size() - 1, start + partSize - 1);
+                var result = join(client.uploadPartCopy(b -> b.sourceBucket(properties.getBucket()).sourceKey(sourceKey)
+                    .destinationBucket(properties.getBucket()).destinationKey(targetKey).uploadId(uploadId)
+                    .partNumber(partNumber).copySourceRange(range).copySourceIfMatch(condition)));
+                parts.add(new UploadPart(partNumber, result.copyPartResult().eTag()));
+            }
+            completeUpload(prefix, to, uploadId, parts);
+        } catch (RuntimeException ex) {
+            abortUpload(prefix, to, uploadId);
+            throw ex;
+        }
     }
 
     /**
@@ -414,7 +545,8 @@ public class DriveStorage {
     public long sumBytes(String prefix) {
         ensureReady();
         long[] total = {0L};
-        eachObject(prefix, (key, size, modified) -> total[0] += size);
+        // 暂存是同一次上传的短期副本；用户额度统计正文和历史，暂存由过期回收控制。
+        eachObject(prefix, (key, size, modified) -> { if (!key.startsWith(prefix + ".uploads/")) total[0] += size; });
         return total[0];
     }
 
@@ -431,7 +563,7 @@ public class DriveStorage {
         Map<String, Long> grouped = new HashMap<>();
         eachObject("", (key, size, modified) -> {
             String prefix = spacePrefixOf(key);
-            if (prefix != null) {
+            if (prefix != null && !key.startsWith(prefix + ".uploads/")) {
                 grouped.merge(prefix, size, Long::sum);
             }
         });
@@ -496,6 +628,9 @@ public class DriveStorage {
 
     @PreDestroy
     public void close() {
+        if (internalPresigner != null) {
+            internalPresigner.close();
+        }
         if (presigner != null) {
             presigner.close();
         }

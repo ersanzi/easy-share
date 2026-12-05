@@ -155,7 +155,7 @@ func TestMultipartSessionSaveFailureStopsBeforeComplete(t *testing.T) {
 	client, store, _ := newSessionEnv(t, server)
 	content := []byte("0123456789")
 	localPath, modTime := writeFile(t, content)
-	state := &sessionState{SessionID: 9, UploadID: "uid-1", PartSize: 4, Space: SpacePersonal, Path: "big.bin", Size: 10, ModTime: modTime.Unix(),
+	state := &sessionState{SessionID: 9, UploadID: "uid-1", PartSize: 4, Space: SpacePersonal, Path: "big.bin", Size: 10, ModTime: modTime.UnixNano(), CommitProtocol: 2,
 		Done: []PartETag{{PartNumber: 1, ETag: "pre"}}}
 	if err := store.Save(state); err != nil {
 		t.Fatal(err)

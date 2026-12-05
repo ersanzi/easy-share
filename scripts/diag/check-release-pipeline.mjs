@@ -14,6 +14,16 @@ export function checkReleasePipeline(workflow, platform) {
   const publish = text.slice(split)
   const buildJob = platform === 'windows' ? 'build-windows' : 'build-mac'
   const artifact = platform === 'windows' ? 'EasyShare-Windows' : 'EasyShare-macOS'
+  const urlGate = 'node scripts/check-platform-url.mjs --release --github-env'
+  for (const job of [build, publish]) {
+    assert.match(job, /^      PLATFORM_URL: \$\{\{ vars\.PLATFORM_URL \}\}$/m, `${platform}: 必须显式使用仓库 PLATFORM_URL，禁止空值或 HTTP fallback`)
+    assert.ok(job.includes('run: ' + urlGate), `${platform}: 缺少共用 HTTPS origin 门禁`)
+    const dependent = job === build ? job.indexOf('node scripts/check-release-version.mjs') : job.indexOf('node scripts/check-release-artifact.mjs --verify')
+    assert.ok(job.indexOf(urlGate) < dependent, `${platform}: URL 门禁必须在构建/发布前执行`)
+    for (const line of job.split('\n').filter(line => line.includes('vars.PLATFORM_URL'))) {
+      assert.equal(line.trim(), 'PLATFORM_URL: ${{ vars.PLATFORM_URL }}', `${platform}: URL 必须从 env 读取，禁止插入 shell 或添加回退`)
+    }
+  }
   const checks = [
     [build.includes('run: node scripts/check-release-version.mjs'), '未校验 tag 与产品版本'],
     [build.includes('node scripts/check-release-artifact.mjs --write'), '构建没有生成资产证据'],
@@ -42,6 +52,9 @@ for (const platform of ['windows', 'mac']) {
     workflow.replaceAll("!contains(github.ref_name, '-')", 'true'),
     workflow.replaceAll('${{ github.run_number }}', 'old-run'),
     workflow.replace('--verify', '--write'),
+    workflow.replaceAll('${{ vars.PLATFORM_URL }}', "${{ vars.PLATFORM_URL || 'http://192.0.2.1:8090' }}"),
+    workflow.replaceAll('${{ vars.PLATFORM_URL }}', "''"),
+    workflow.replace('node scripts/check-platform-url.mjs --release --github-env', 'node scripts/no-url-check.mjs'),
   ]) assert.throws(() => checkReleasePipeline(broken, platform))
 }
 console.log('正式 tag → 版本/资产校验 → 控制面发布链路检查与回退自检通过')

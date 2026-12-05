@@ -161,6 +161,41 @@ func (client *Client) PatchTask(ctx context.Context, id string, input map[string
 	return client.request(ctx, http.MethodPatch, "/api/tasks/"+id, input, nil)
 }
 
+// CreateResumableTask 保存执行意图；哈希校验可能耗时，沿用无全局超时的 IPC 通道。
+func (client *Client) CreateResumableTask(ctx context.Context, kind task.Kind, batchID string, intent task.ResumeIntent) (task.Task, error) {
+	var result task.Task
+	err := client.slowRequest(ctx, http.MethodPost, "/api/tasks/resumable", map[string]any{"kind": kind, "batchId": batchID, "resumeIntent": intent}, &result)
+	return result, err
+}
+
+// CreateResumableTasks 一次登记有界批次，身份固定在当前 IPC 客户端上。
+func (client *Client) CreateResumableTasks(ctx context.Context, input []task.ResumableTaskInput) ([]task.Task, error) {
+	var result []task.Task
+	err := client.slowRequest(ctx, http.MethodPost, "/api/tasks/resumable/batch", task.ResumableTaskBatch{Tasks: input}, &result)
+	return result, err
+}
+
+// ClaimTaskRetry 原子领取一次执行；进程身份和服务端账号共同限定本轮归属。
+func (client *Client) ClaimTaskRetry(ctx context.Context, id string, process task.ProcessIdentity) (task.AttemptLease, error) {
+	var result task.AttemptLease
+	err := client.request(ctx, http.MethodPost, "/api/tasks/"+url.PathEscape(id)+"/retry", map[string]any{"process": process}, &result)
+	return result, err
+}
+
+func (client *Client) UpdateTaskAttempt(ctx context.Context, id string, input task.AttemptUpdate) error {
+	return client.request(ctx, http.MethodPatch, "/api/tasks/"+url.PathEscape(id)+"/attempt", input, nil)
+}
+
+func (client *Client) AbandonTaskAttempt(ctx context.Context, id, token string) error {
+	return client.request(ctx, http.MethodPost, "/api/tasks/"+url.PathEscape(id)+"/abandon", map[string]string{"attemptToken": token}, nil)
+}
+
+func (client *Client) RetargetTaskUpload(ctx context.Context, id, token, key string) (task.Task, error) {
+	var result task.Task
+	err := client.request(ctx, http.MethodPost, "/api/tasks/"+url.PathEscape(id)+"/retarget", map[string]string{"attemptToken": token, "objectKey": key}, &result)
+	return result, err
+}
+
 // --- 知识网关代理（令牌全程留在 Core，前端只见登录态视图） ---
 
 // KnowledgeStatus 获取知识登录态。

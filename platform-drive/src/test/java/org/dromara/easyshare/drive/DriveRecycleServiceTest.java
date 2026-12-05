@@ -22,6 +22,10 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
+import org.springframework.test.util.ReflectionTestUtils;
+import org.dromara.easyshare.drive.service.PermissionWriteService;
+import org.dromara.easyshare.drive.service.PurgedContentCleanupService;
+import org.dromara.easyshare.drive.mapper.EsPermissionWriteMapper;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -56,6 +60,7 @@ class DriveRecycleServiceTest {
     private Map<String, EsRecycleBatch> savedBatches;
     private List<EsRecycleBatch> checkpoints;
     private DriveRecycleService service;
+    private PurgedContentCleanupService contentCleanup;
 
     @BeforeAll
     static void initMybatisPlusMetadata() {
@@ -116,9 +121,16 @@ class DriveRecycleServiceTest {
             return null;
         }).when(ledger).checkpoint(any(EsRecycleBatch.class));
         service = new DriveRecycleService(files, batches, fileService, storage, changes, roles, usage, ledger);
+        contentCleanup = mock(PurgedContentCleanupService.class);
+        ReflectionTestUtils.setField(service, "contentCleanup", contentCleanup);
+        ReflectionTestUtils.setField(service, "writes", mock(PermissionWriteService.class));
+        EsPermissionWriteMapper lockMapper = mock(EsPermissionWriteMapper.class);
+        when(lockMapper.lockGuard()).thenReturn(1);
+        ReflectionTestUtils.setField(service, "permissionLocks", lockMapper);
         when(files.updateById(any(EsFile.class))).thenReturn(1);
         when(files.update(any(), any())).thenReturn(1);
         when(storage.sha256At(eq(PREFIX), anyString())).thenAnswer(invocation -> sha256(BODY));
+        when(storage.md5At(eq(PREFIX), anyString())).thenReturn("md5");
     }
 
     @Test
@@ -363,7 +375,7 @@ class DriveRecycleServiceTest {
         assertEquals(deleted.batchId(), restored.batchId());
         assertEquals("7", restored.fileId());
         var updates = ArgumentCaptor.forClass(LambdaUpdateWrapper.class);
-        order.verify(storage).copyAt(PREFIX, snapshot, leaf.getFilePath());
+        order.verify(storage).copyAt(PREFIX, snapshot, leaf.getContentPath());
         order.verify(files).update(isNull(), updates.capture());
         order.verify(changes).record(SPACE, OWNER, EsFileChangeLog.EVENT_RESTORED, root, 7L, "docs", null);
         order.verify(files).update(isNull(), updates.capture());
@@ -374,7 +386,7 @@ class DriveRecycleServiceTest {
             .map(wrapper -> updateFileId((LambdaUpdateWrapper<?>) wrapper)).toList());
         assertEquals(List.of(7L, 8L, 9L), List.of(root.getFileId(), folder.getFileId(), leaf.getFileId()));
         assertTrue(List.of(root, folder, leaf).stream().allMatch(member -> EsFile.STATE_ACTIVE.equals(member.getState())));
-        assertEquals(CONTENT, objects.get(leaf.getFilePath()));
+        assertEquals(CONTENT, objects.get(leaf.getContentPath()));
         assertEquals(CONTENT, objects.get(snapshot), "还原也必须保留独立快照");
         verify(files, never()).insert(any(EsFile.class));
         verify(storage, never()).deleteAt(anyString(), anyString());
@@ -415,40 +427,32 @@ class DriveRecycleServiceTest {
     }
 
     @Test
-    void purgeMultipartOriginUsesFrozenShaNotCopiedEtagAndKeepsChangedBody() {
-        for (boolean changed : new boolean[]{false, true}) {
-            setUp();
-            EsFile file = recycledRow(7L, "docs/a.txt", false, "batch-1", true);
-            EsRecycleBatch batch = batch("batch-1", 7L, file.getFilePath(), false, 1);
-            prepareRestore(file, batch, List.of(file));
-            file.setRecycleSnapshotEtag("single-copy-etag");
-            when(fileService.purgeFromRecycle(SPACE, OWNER, 7L))
-                .thenReturn(new DriveFileService.PurgeResult(file, true));
-            DriveStorage.ObjectMetadata original = new DriveStorage.ObjectMetadata(BODY.length, "multipart-etag-2");
-            when(storage.metadataAt(PREFIX, file.getFilePath())).thenReturn(original);
-            byte[] originBody = changed ? OTHER_BODY : BODY;
-            when(storage.sha256At(PREFIX, file.getFilePath())).thenReturn(sha256(originBody));
-            assertEquals("purged", service.purge(SPACE, OWNER, OWNER, 7L).status());
-            verify(storage).deleteAt(PREFIX, file.getRecycleStoragePath());
-            verify(storage, times(changed ? 0 : 1)).deleteAt(PREFIX, file.getFilePath());
-            verify(storage).sha256At(PREFIX, file.getFilePath());
-            verify(storage, never()).copyAt(anyString(), anyString(), anyString());
-        }
+    void purgeCommitsTombstoneAndSchedulesCleanupWithoutDeletingInsideTransaction() {
+        EsFile file = recycledRow(7L, "docs/a.txt", false, "batch-1", true);
+        file.setContentPath(".content/shared-with-history");
+        prepareRestore(file, batch("batch-1", 7L, file.getFilePath(), false, 1), List.of(file));
+        assertEquals("purged", service.purge(SPACE, OWNER, OWNER, 7L).status());
+        assertEquals(EsFile.STATE_PURGED, file.getState());
+        assertEquals(".content/shared-with-history", file.getContentPath());
+        verifyNoInteractions(storage);
+        verify(roles).purgeWithFile(7L);
+        verify(contentCleanup).scheduleAfterCommit(List.of(7L));
+        verify(files, never()).deleteById(any(java.io.Serializable.class));
+        var update = ArgumentCaptor.forClass(LambdaUpdateWrapper.class);
+        verify(files).update(isNull(), update.capture());
+        assertTrue(update.getValue().getSqlSet().contains("state"));
+        assertFalse(update.getValue().getSqlSet().contains("content_path"));
     }
 
     @Test
-    void purgeStopsDeletingOriginWhenHeadChangesDuringHashVerification() {
+    void purgeStateConflictNeverSchedulesOrDeletesContent() {
         EsFile file = recycledRow(7L, "docs/a.txt", false, "batch-1", true);
-        EsRecycleBatch batch = batch("batch-1", 7L, file.getFilePath(), false, 1);
-        prepareRestore(file, batch, List.of(file));
-        when(fileService.purgeFromRecycle(SPACE, OWNER, 7L))
-            .thenReturn(new DriveFileService.PurgeResult(file, true));
-        when(storage.metadataAt(PREFIX, file.getFilePath()))
-            .thenReturn(new DriveStorage.ObjectMetadata(BODY.length, "old-etag"),
-                new DriveStorage.ObjectMetadata(BODY.length, "changed-etag"));
-        assertEquals("purged", service.purge(SPACE, OWNER, OWNER, 7L).status());
-        verify(storage).deleteAt(PREFIX, file.getRecycleStoragePath());
-        verify(storage, never()).deleteAt(PREFIX, file.getFilePath());
+        prepareRestore(file, batch("batch-1", 7L, file.getFilePath(), false, 1), List.of(file));
+        when(files.update(any(), any())).thenReturn(0);
+        assertThrows(ServiceException.class, () -> service.purge(SPACE, OWNER, OWNER, 7L));
+        assertEquals(EsFile.STATE_RECYCLED, file.getState());
+        verifyNoInteractions(storage, changes, roles, contentCleanup);
+        assertEquals("recycled", savedBatches.get("batch-1").getStatus());
     }
 
     @Test
@@ -482,14 +486,11 @@ class DriveRecycleServiceTest {
         when(fileService.purgeFromRecycle(SPACE, OWNER, 7L))
             .thenReturn(new DriveFileService.PurgeResult(file, false));
         assertEquals("purged", service.purge(SPACE, OWNER, OWNER, 7L).status());
-        verify(storage).deleteAt(PREFIX, file.getRecycleStoragePath());
+        verify(storage, never()).deleteAt(anyString(), anyString());
         verify(storage, never()).deleteAt(PREFIX, file.getFilePath());
         verify(storage, never()).deleteDirectory(anyString(), anyString());
         verify(storage, never()).copyAt(anyString(), anyString(), anyString());
-        assertEquals(List.of("purging"), checkpoints.stream().map(EsRecycleBatch::getStatus).toList());
-        EsFile frozen = codec.decodeMembers(checkpoints.getFirst().getMembersJson()).getFirst();
-        assertEquals(7L, frozen.getFileId());
-        assertEquals(file.getRecycleStoragePath(), frozen.getRecycleStoragePath());
+        assertTrue(checkpoints.isEmpty(), "目录清理在同一事务提交，不提前销毁独立快照");
         assertEquals("purged", savedBatches.get("batch-1").getStatus());
     }
 
@@ -523,6 +524,11 @@ class DriveRecycleServiceTest {
         // 这两条边界保留真实目录 helper，防止 mock 自己的异常掩盖真实 fileId/路径检查。
         fileService = spy(new DriveFileService(files, changes, roles));
         service = new DriveRecycleService(files, batches, fileService, storage, changes, roles, usage, ledger);
+        ReflectionTestUtils.setField(service, "contentCleanup", contentCleanup);
+        ReflectionTestUtils.setField(service, "writes", mock(PermissionWriteService.class));
+        EsPermissionWriteMapper lockMapper = mock(EsPermissionWriteMapper.class);
+        when(lockMapper.lockGuard()).thenReturn(1);
+        ReflectionTestUtils.setField(service, "permissionLocks", lockMapper);
         EsFile foreign = row(7L, "docs/a.txt", false);
         foreign.setOwnerId(2L);
         when(files.selectById(7L)).thenReturn(foreign);
@@ -634,105 +640,35 @@ class DriveRecycleServiceTest {
         EsFile root = recycledRow(7L, "docs", true, "batch-1", true);
         EsFile first = recycledRow(8L, "docs/a.txt", false, "batch-1", false);
         EsFile second = recycledRow(9L, "docs/b.txt", false, "batch-1", false);
-        EsRecycleBatch batch = batch("batch-1", 7L, "docs", true, 3);
-        prepareRestore(root, batch, List.of(root, first, second));
-        String membersJson = batch.getMembersJson();
+        prepareRestore(root, batch("batch-1", 7L, "docs", true, 3), List.of(root, first, second));
         Map<String, DriveStorage.ObjectMetadata> objects = new java.util.HashMap<>();
-        objects.put(first.getRecycleStoragePath(), CONTENT);
-        objects.put(second.getRecycleStoragePath(), CONTENT);
-        when(storage.metadataAt(eq(PREFIX), anyString()))
-            .thenAnswer(invocation -> objects.get(invocation.getArgument(1)));
-        java.util.concurrent.atomic.AtomicBoolean failSecondCopy = new java.util.concurrent.atomic.AtomicBoolean(true);
-        doAnswer(invocation -> {
-            String from = invocation.getArgument(1);
-            assertEquals("restoring", savedBatches.get("batch-1").getStatus(), "copy 前必须独立提交恢复操作账");
-            assertEquals(membersJson, savedBatches.get("batch-1").getMembersJson());
-            if (second.getRecycleStoragePath().equals(from) && failSecondCopy.getAndSet(false)) {
-                throw new ServiceException("restore copy failed");
-            }
-            assertEquals(CONTENT, objects.get(from));
-            objects.put(invocation.getArgument(2), objects.get(from));
-            return null;
+        objects.put(first.getRecycleStoragePath(), CONTENT); objects.put(second.getRecycleStoragePath(), CONTENT);
+        when(storage.metadataAt(eq(PREFIX), anyString())).thenAnswer(i -> objects.get(i.getArgument(1)));
+        java.util.concurrent.atomic.AtomicBoolean fail = new java.util.concurrent.atomic.AtomicBoolean(true);
+        List<String> destinations = new ArrayList<>();
+        doAnswer(i -> {
+            String from = i.getArgument(1), to = i.getArgument(2); destinations.add(to);
+            assertTrue(to.startsWith(".content/"));
+            if (from.equals(second.getRecycleStoragePath()) && fail.getAndSet(false)) throw new ServiceException("copy failed");
+            objects.put(to, objects.get(from)); return null;
         }).when(storage).copyAt(eq(PREFIX), anyString(), anyString());
-
         assertThrows(ServiceException.class, () -> service.restore(SPACE, OWNER, OWNER, 7L));
-        InOrder order = inOrder(batches, ledger, storage, files);
-        order.verify(batches).lockSpace(SPACE, OWNER);
-        order.verify(files).selectById(7L);
-        order.verify(batches).selectById("batch-1");
-        order.verify(storage).metadataAt(PREFIX, first.getRecycleStoragePath());
-        order.verify(storage).sha256At(PREFIX, first.getRecycleStoragePath());
-        order.verify(storage).metadataAt(PREFIX, first.getOriginPath());
-        order.verify(storage).metadataAt(PREFIX, second.getRecycleStoragePath());
-        order.verify(storage).sha256At(PREFIX, second.getRecycleStoragePath());
-        order.verify(storage).metadataAt(PREFIX, second.getOriginPath());
-        order.verify(ledger).checkpoint(any(EsRecycleBatch.class));
-        order.verify(batches).updateById(any(EsRecycleBatch.class));
-        order.verify(storage).copyAt(PREFIX, first.getRecycleStoragePath(), first.getOriginPath());
-        order.verify(storage).metadataAt(PREFIX, first.getOriginPath());
-        order.verify(storage).sha256At(PREFIX, first.getOriginPath());
-        order.verify(storage).copyAt(PREFIX, second.getRecycleStoragePath(), second.getOriginPath());
-        assertEquals(1, checkpoints.size());
-        EsRecycleBatch restoring = copyBatch(savedBatches.get("batch-1"));
-        assertEquals("restoring", restoring.getStatus());
-        assertEquals(OPERATION, restoring.getOperationId());
-        assertEquals(7L, restoring.getRootFileId());
-        assertEquals(membersJson, restoring.getMembersJson());
-        List<EsFile> frozen = codec.decodeMembers(restoring.getMembersJson());
-        assertEquals(List.of(7L, 8L, 9L), frozen.stream().map(EsFile::getFileId).toList());
-        assertEquals(first.getRecycleStoragePath(), frozen.get(1).getRecycleStoragePath());
-        assertEquals(second.getRecycleStoragePath(), frozen.get(2).getRecycleStoragePath());
-        assertEquals(CONTENT.etag(), frozen.get(2).getRecycleSnapshotEtag());
-        assertEquals(CONTENT.size(), frozen.get(2).getRecycleSnapshotSize());
-        assertEquals(CONTENT, objects.get(first.getFilePath()));
-        assertNull(objects.get(second.getFilePath()));
-        assertEquals(CONTENT, objects.get(first.getRecycleStoragePath()));
-        assertEquals(CONTENT, objects.get(second.getRecycleStoragePath()));
-        assertTrue(List.of(root, first, second).stream().allMatch(row -> EsFile.STATE_RECYCLED.equals(row.getState())));
-        verify(files, never()).update(any(), any());
-        verify(files, never()).updateById(any(EsFile.class));
-        verifyNoInteractions(changes, usage);
-        assertEquals("restoring", service.operation(SPACE, OWNER, OWNER, OPERATION).status());
-
-        EsFile reloadedRoot = recycledRow(7L, "docs", true, "batch-1", true);
-        EsFile reloadedFirst = recycledRow(8L, "docs/a.txt", false, "batch-1", false);
-        EsFile reloadedSecond = recycledRow(9L, "docs/b.txt", false, "batch-1", false);
-        when(files.selectById(7L)).thenReturn(reloadedRoot);
-        when(files.selectList(any())).thenAnswer(invocation -> new ArrayList<>(List.of(reloadedSecond, reloadedFirst, reloadedRoot)));
-        DriveRecycleService.Result result = service.restore(SPACE, OWNER, OWNER, 7L);
-        assertEquals("batch-1", result.batchId());
-        assertEquals(OPERATION, result.operationId());
-        assertEquals("7", result.fileId());
-        assertEquals("restored", result.status());
-        verify(ledger, times(2)).checkpoint(any(EsRecycleBatch.class));
-        assertEquals(List.of("restoring", "restoring"), checkpoints.stream().map(EsRecycleBatch::getStatus).toList());
-        assertTrue(checkpoints.stream().allMatch(checkpoint -> membersJson.equals(checkpoint.getMembersJson())));
-        verify(ledger, never()).reserve(any(EsRecycleBatch.class));
-        verify(batches, never()).insert(any(EsRecycleBatch.class));
-        verify(storage, times(2)).copyAt(PREFIX, first.getRecycleStoragePath(), first.getFilePath());
-        verify(storage, times(2)).copyAt(PREFIX, second.getRecycleStoragePath(), second.getFilePath());
-        verify(storage, times(2)).metadataAt(PREFIX, first.getRecycleStoragePath());
-        verify(storage, times(4)).metadataAt(PREFIX, first.getFilePath());
-        verify(storage, times(2)).metadataAt(PREFIX, second.getRecycleStoragePath());
-        verify(storage, times(3)).metadataAt(PREFIX, second.getFilePath());
-        verify(storage, times(2)).sha256At(PREFIX, first.getRecycleStoragePath());
-        verify(storage, times(3)).sha256At(PREFIX, first.getFilePath());
-        verify(storage, times(2)).sha256At(PREFIX, second.getRecycleStoragePath());
-        verify(storage, times(1)).sha256At(PREFIX, second.getFilePath());
-        var updates = ArgumentCaptor.forClass(LambdaUpdateWrapper.class);
-        verify(files, times(3)).update(isNull(), updates.capture());
-        assertEquals(List.of(7L, 9L, 8L), updates.getAllValues().stream()
-            .map(wrapper -> updateFileId((LambdaUpdateWrapper<?>) wrapper)).toList());
-        assertTrue(List.of(reloadedRoot, reloadedFirst, reloadedSecond).stream()
-            .allMatch(row -> EsFile.STATE_ACTIVE.equals(row.getState()) && row.getVersionId() == 3L));
-        assertEquals(CONTENT, objects.get(first.getFilePath()));
-        assertEquals(CONTENT, objects.get(second.getFilePath()));
-        assertEquals(CONTENT, objects.get(first.getRecycleStoragePath()));
-        assertEquals(CONTENT, objects.get(second.getRecycleStoragePath()));
-        assertEquals("restored", savedBatches.get("batch-1").getStatus());
-        verify(files, never()).insert(any(EsFile.class));
+        assertEquals("restoring", savedBatches.get("batch-1").getStatus());
+        verify(files, never()).update(any(), any()); verifyNoInteractions(changes, usage);
+        assertNull(objects.get(first.getFilePath())); assertNull(objects.get(second.getFilePath()));
+        EsFile freshRoot = recycledRow(7L, "docs", true, "batch-1", true);
+        EsFile freshFirst = recycledRow(8L, "docs/a.txt", false, "batch-1", false);
+        EsFile freshSecond = recycledRow(9L, "docs/b.txt", false, "batch-1", false);
+        when(files.selectById(7L)).thenReturn(freshRoot);
+        when(files.selectList(any())).thenAnswer(i -> new ArrayList<>(List.of(freshRoot, freshFirst, freshSecond)));
+        assertEquals("restored", service.restore(SPACE, OWNER, OWNER, 7L).status());
+        assertEquals(4, new java.util.HashSet<>(destinations).size(), "失败重试使用新键，绝不覆盖旧副本");
+        assertTrue(List.of(freshRoot, freshFirst, freshSecond).stream().allMatch(r -> r.getVersionId() == 4L && EsFile.STATE_ACTIVE.equals(r.getState())));
+        assertEquals(CONTENT, objects.get(freshFirst.getContentPath())); assertEquals(CONTENT, objects.get(freshSecond.getContentPath()));
+        assertEquals(CONTENT, objects.get(first.getRecycleStoragePath())); assertEquals(CONTENT, objects.get(second.getRecycleStoragePath()));
         verify(storage, never()).deleteAt(anyString(), anyString());
-        verify(usage).invalidate(PREFIX);
+        verify(storage, never()).copyAt(anyString(), anyString(), eq("docs/a.txt"));
+        verify(storage, never()).copyAt(anyString(), anyString(), eq("docs/b.txt"));
     }
 
     @Test
@@ -771,13 +707,13 @@ class DriveRecycleServiceTest {
         assertEquals(deleted.batchId(), restored.batchId());
         assertEquals("7", restored.fileId());
         assertEquals(7L, file.getFileId());
-        assertEquals(3L, file.getVersionId());
-        assertEquals("restored-copy-etag", metadata.get(file.getFilePath()).etag());
-        assertNotEquals(metadata.get(snapshot).etag(), metadata.get(file.getFilePath()).etag());
-        assertArrayEquals(BODY, bodies.get(file.getFilePath()));
+        assertEquals(4L, file.getVersionId());
+        assertEquals("restored-copy-etag", metadata.get(file.getContentPath()).etag());
+        assertNotEquals(metadata.get(snapshot).etag(), metadata.get(file.getContentPath()).etag());
+        assertArrayEquals(BODY, bodies.get(file.getContentPath()));
         assertArrayEquals(BODY, bodies.get(snapshot));
-        verify(storage, times(4)).sha256At(PREFIX, file.getFilePath());
-        verify(storage, times(2)).sha256At(PREFIX, snapshot);
+        verify(storage, times(2)).sha256At(PREFIX, file.getFilePath());
+        verify(storage, atLeast(3)).sha256At(PREFIX, snapshot);
         verify(files, never()).insert(any(EsFile.class));
         verify(storage, never()).deleteAt(anyString(), anyString());
     }
@@ -867,43 +803,29 @@ class DriveRecycleServiceTest {
 
     @Test
     void restoreRejectsSameSizeHashCorruptionBeforeOrAfterCopyWithoutStateCommit() {
-        for (String corrupt : List.of("snapshot", "occupied", "restored")) {
+        for (String corrupt : List.of("snapshot", "restored")) {
             setUp();
             EsFile file = recycledRow(7L, "docs/a.txt", false, "batch-1", true);
-            EsRecycleBatch batch = batch("batch-1", 7L, file.getFilePath(), false, 1);
-            prepareRestore(file, batch, List.of(file));
+            prepareRestore(file, batch("batch-1", 7L, file.getFilePath(), false, 1), List.of(file));
             Map<String, byte[]> bodies = new java.util.HashMap<>();
             bodies.put(file.getRecycleStoragePath(), "snapshot".equals(corrupt) ? OTHER_BODY : BODY);
-            if ("occupied".equals(corrupt)) { bodies.put(file.getOriginPath(), OTHER_BODY); }
             when(storage.metadataAt(eq(PREFIX), anyString())).thenAnswer(i -> {
                 byte[] body = bodies.get(i.getArgument(1));
                 return body == null ? null : new DriveStorage.ObjectMetadata(body.length, CONTENT.etag());
             });
             when(storage.sha256At(eq(PREFIX), anyString())).thenAnswer(i -> sha256(bodies.get(i.getArgument(1))));
-            doAnswer(i -> {
-                bodies.put(i.getArgument(2), OTHER_BODY);
-                return null;
-            }).when(storage).copyAt(eq(PREFIX), anyString(), anyString());
+            doAnswer(i -> { bodies.put(i.getArgument(2), OTHER_BODY); return null; })
+                .when(storage).copyAt(eq(PREFIX), anyString(), anyString());
             assertThrows(ServiceException.class, () -> service.restore(SPACE, OWNER, OWNER, 7L), corrupt);
-            assertEquals(EsFile.STATE_RECYCLED, file.getState(), corrupt);
-            assertEquals(7L, file.getFileId());
-            assertEquals(CONTENT_SHA, file.getRecycleSnapshotSha256());
+            assertEquals(EsFile.STATE_RECYCLED, file.getState()); assertNull(file.getContentPath());
             assertEquals("restored".equals(corrupt) ? "restoring" : "recycled", savedBatches.get("batch-1").getStatus());
-            verify(storage).metadataAt(PREFIX, file.getRecycleStoragePath());
-            verify(storage).sha256At(PREFIX, file.getRecycleStoragePath());
-            verify(files, never()).update(any(), any());
-            verify(files, never()).updateById(any(EsFile.class));
+            verify(files, never()).update(any(), any()); verifyNoInteractions(changes, usage);
             verify(storage, never()).deleteAt(anyString(), anyString());
-            verifyNoInteractions(changes, usage);
+            verify(storage, never()).copyAt(anyString(), anyString(), eq(file.getFilePath()));
             if ("restored".equals(corrupt)) {
-                verify(storage).copyAt(PREFIX, file.getRecycleStoragePath(), file.getOriginPath());
-                verify(storage, times(2)).metadataAt(PREFIX, file.getOriginPath());
-                verify(storage).sha256At(PREFIX, file.getOriginPath());
+                verify(storage).copyAt(eq(PREFIX), eq(file.getRecycleStoragePath()), startsWith(".content/"));
                 assertArrayEquals(BODY, bodies.get(file.getRecycleStoragePath()));
-            } else {
-                verify(storage, never()).copyAt(anyString(), anyString(), anyString());
-                verify(ledger, never()).checkpoint(any(EsRecycleBatch.class));
-            }
+            } else verify(storage, never()).copyAt(anyString(), anyString(), anyString());
         }
     }
 
@@ -915,14 +837,15 @@ class DriveRecycleServiceTest {
         Map<String, String> etags = new java.util.HashMap<>();
         bodies.put(file.getFilePath(), BODY.clone());
         etags.put(file.getFilePath(), CONTENT.etag());
+        java.util.function.Function<String, String> resolved = key -> key.equals(file.getFilePath()) && file.getContentPath() != null ? file.getContentPath() : key;
         when(storage.metadataAt(eq(PREFIX), anyString())).thenAnswer(i -> {
-            String key = i.getArgument(1);
+            String key = resolved.apply(i.getArgument(1));
             byte[] body = bodies.get(key);
             return body == null ? null : new DriveStorage.ObjectMetadata(body.length, etags.get(key));
         });
-        when(storage.sha256At(eq(PREFIX), anyString())).thenAnswer(i -> sha256(bodies.get(i.getArgument(1))));
+        when(storage.sha256At(eq(PREFIX), anyString())).thenAnswer(i -> sha256(bodies.get(resolved.apply(i.getArgument(1)))));
         doAnswer(i -> {
-            String from = i.getArgument(1), to = i.getArgument(2);
+            String from = resolved.apply(i.getArgument(1)), to = i.getArgument(2);
             byte[] body = bodies.get(from);
             assertNotNull(body);
             if (to.startsWith(DriveRecycleKeys.STORAGE_DIR)) {
@@ -952,21 +875,23 @@ class DriveRecycleServiceTest {
         assertEquals(CONTENT_SHA, file.getRecycleSnapshotSha256());
         String oldMembersJson = savedBatches.get(first.batchId()).getMembersJson();
 
-        file.setVersionId(4L);
+        String restoredContent = file.getContentPath();
+        file.setContentPath(".content/edited");
+        file.setVersionId(5L);
         file.setFileSize((long) OTHER_BODY.length);
-        bodies.put(file.getFilePath(), OTHER_BODY.clone());
-        etags.put(file.getFilePath(), "edited-v4-etag");
+        bodies.put(file.getContentPath(), OTHER_BODY.clone());
+        etags.put(file.getContentPath(), "edited-v5-etag");
         DriveRecycleService.Result second = service.recycle(SPACE, OWNER, OWNER,
-            7L, file.getFilePath(), 4L, "delete-op-2", false);
-        String newSnapshot = DriveRecycleKeys.storagePathOf(second.batchId(), 7L, 4L);
+            7L, file.getFilePath(), 5L, "delete-op-2", false);
+        String newSnapshot = DriveRecycleKeys.storagePathOf(second.batchId(), 7L, 5L);
         assertNotEquals(first.batchId(), second.batchId());
         assertNotEquals(oldSnapshot, newSnapshot);
         assertEquals("delete-op-2", second.operationId());
         assertEquals("7", second.fileId());
         assertEquals("recycled", second.status());
         assertEquals(7L, file.getFileId());
-        assertEquals(4L, file.getVersionId());
-        assertEquals(4L, file.getRecycleSnapshotVersion());
+        assertEquals(5L, file.getVersionId());
+        assertEquals(5L, file.getRecycleSnapshotVersion());
         assertEquals(second.batchId(), file.getRecycleBatchId());
         assertEquals(newSnapshot, file.getRecycleStoragePath());
         assertEquals(OTHER_SHA, file.getRecycleSnapshotSha256());
@@ -980,13 +905,113 @@ class DriveRecycleServiceTest {
         assertEquals(CONTENT_SHA, oldFrozen.getRecycleSnapshotSha256());
         assertEquals(3L, oldFrozen.getRecycleSnapshotVersion());
         verify(storage).copyAt(PREFIX, file.getFilePath(), oldSnapshot);
-        verify(storage).copyAt(PREFIX, oldSnapshot, file.getFilePath());
+        verify(storage).copyAt(PREFIX, oldSnapshot, restoredContent);
         verify(storage).copyAt(PREFIX, file.getFilePath(), newSnapshot);
         verify(storage).sha256At(PREFIX, newSnapshot);
         verify(ledger, times(2)).reserve(any(EsRecycleBatch.class));
         verify(batches, times(2)).insert(any(EsRecycleBatch.class));
         verify(files, never()).insert(any(EsFile.class));
         verify(storage, never()).deleteAt(anyString(), anyString());
+    }
+
+    @Test
+    void restorePublishesNewPointerAndDoesNotTouchAnUnregisteredNamesake() {
+        EsFile file = recycledRow(7L, "docs/a.txt", false, "batch-1", true);
+        prepareRestore(file, batch("batch-1", 7L, file.getFilePath(), false, 1), List.of(file));
+        Map<String, byte[]> bodies = new java.util.HashMap<>();
+        bodies.put(file.getRecycleStoragePath(), BODY); bodies.put(file.getFilePath(), OTHER_BODY);
+        when(storage.metadataAt(eq(PREFIX), anyString())).thenAnswer(i -> {
+            byte[] body = bodies.get(i.getArgument(1));
+            return body == null ? null : new DriveStorage.ObjectMetadata(body.length, CONTENT.etag());
+        });
+        when(storage.sha256At(eq(PREFIX), anyString())).thenAnswer(i -> sha256(bodies.get(i.getArgument(1))));
+        doAnswer(i -> { bodies.put(i.getArgument(2), bodies.get(i.getArgument(1)).clone()); return null; })
+            .when(storage).copyAt(eq(PREFIX), anyString(), anyString());
+        assertEquals("restored", service.restore(SPACE, OWNER, OWNER, 7L).status());
+        assertTrue(file.getContentPath().startsWith(".content/")); assertEquals(4L, file.getVersionId());
+        assertArrayEquals(BODY, bodies.get(file.getContentPath()));
+        assertArrayEquals(BODY, bodies.get(file.getRecycleStoragePath()));
+        assertArrayEquals(OTHER_BODY, bodies.get("docs/a.txt"));
+        verify(storage, never()).copyAt(anyString(), anyString(), eq("docs/a.txt"));
+    }
+
+    @Test
+    void restoreCasConflictPreservesSnapshotAndChecksExactBatchAndVersion() {
+        EsFile file = recycledRow(7L, "docs/a.txt", false, "batch-1", true);
+        prepareRestore(file, batch("batch-1", 7L, file.getFilePath(), false, 1), List.of(file));
+        when(storage.metadataAt(eq(PREFIX), anyString())).thenReturn(CONTENT);
+        when(files.update(any(), any())).thenReturn(0);
+        assertThrows(ServiceException.class, () -> service.restore(SPACE, OWNER, OWNER, 7L));
+        assertEquals(EsFile.STATE_RECYCLED, file.getState()); assertEquals(3L, file.getVersionId());
+        assertEquals("restoring", savedBatches.get("batch-1").getStatus());
+        var update = ArgumentCaptor.forClass(LambdaUpdateWrapper.class);
+        verify(files).update(isNull(), update.capture());
+        String sql = update.getValue().getSqlSegment();
+        assertTrue(sql.contains("version_id")); assertTrue(sql.contains("recycle_batch_id"));
+        assertTrue(sql.contains("state")); assertTrue(sql.contains("file_id"));
+        verifyNoInteractions(changes, usage); verify(storage, never()).deleteAt(anyString(), anyString());
+    }
+
+    @Test
+    void legacyRestoreRequiresProofAndNeverDelegatesUncheckedRestore() {
+        EsFile file = row(7L, "docs/a.txt", false); file.setState(EsFile.STATE_RECYCLED);
+        file.setOriginPath(file.getFilePath()); when(files.selectById(7L)).thenReturn(file);
+        assertThrows(ServiceException.class, () -> service.restore(SPACE, OWNER, OWNER, 7L));
+        verifyNoInteractions(storage, changes); verify(files, never()).update(any(), any());
+        file.setContentMd5("md5"); when(storage.metadataAt(eq(PREFIX), anyString())).thenReturn(CONTENT);
+        assertEquals("restored", service.restore(SPACE, OWNER, OWNER, 7L).status());
+        assertEquals(4L, file.getVersionId()); assertTrue(file.getContentPath().startsWith(".content/"));
+        verify(fileService, never()).restoreFromRecycle(anyString(), anyLong(), anyLong());
+        verify(storage, never()).copyAt(anyString(), anyString(), eq("docs/a.txt"));
+    }
+
+    @Test
+    void permissionsAreLockedBeforeSpaceAndFileAndFailureDoesNotTouchStorage() {
+        EsFile file = recycledRow(7L, "docs/a.txt", false, "batch-1", true);
+        prepareRestore(file, batch("batch-1", 7L, file.getFilePath(), false, 1), List.of(file));
+        PermissionWriteService writes = (PermissionWriteService) ReflectionTestUtils.getField(service, "writes");
+        when(storage.metadataAt(eq(PREFIX), anyString())).thenReturn(CONTENT);
+        service.restore(SPACE, OWNER, OWNER, 7L);
+        var order = inOrder(writes, batches, files);
+        order.verify(writes).begin(OWNER); order.verify(batches).lockSpace(SPACE, OWNER);
+        order.verify(files).lockForPermissionUpdate(7L); order.verify(files).selectById(7L);
+        setUp(); writes = (PermissionWriteService) ReflectionTestUtils.getField(service, "writes");
+        doThrow(new ServiceException("permission conflict")).when(writes).begin(OWNER);
+        assertThrows(ServiceException.class, () -> service.restore(SPACE, OWNER, OWNER, 7L));
+        verifyNoInteractions(batches, files, storage);
+    }
+
+    @Test
+    void restoreChangelogFailureRollsBackTransactionWithoutDeletingSnapshot() throws Exception {
+        EsFile file = recycledRow(7L, "docs/a.txt", false, "batch-1", true);
+        prepareRestore(file, batch("batch-1", 7L, file.getFilePath(), false, 1), List.of(file));
+        when(storage.metadataAt(eq(PREFIX), anyString())).thenReturn(CONTENT);
+        javax.sql.DataSource source = mock(javax.sql.DataSource.class);
+        java.sql.Connection connection = mock(java.sql.Connection.class);
+        when(source.getConnection()).thenReturn(connection); when(connection.getAutoCommit()).thenReturn(true);
+        var proxy = new org.springframework.aop.framework.ProxyFactory(service); proxy.setProxyTargetClass(true);
+        proxy.addAdvice(new org.springframework.transaction.interceptor.TransactionInterceptor(
+            new org.springframework.jdbc.datasource.DataSourceTransactionManager(source),
+            new org.springframework.transaction.annotation.AnnotationTransactionAttributeSource()));
+        DriveRecycleService transactional = (DriveRecycleService) proxy.getProxy();
+        doThrow(new ServiceException("log unavailable")).when(changes).record(anyString(), anyLong(), anyString(), any(), anyLong(), anyString(), isNull());
+        assertThrows(ServiceException.class, () -> transactional.restore(SPACE, OWNER, OWNER, 7L));
+        verify(connection).rollback(); verify(connection, never()).commit();
+        verify(storage, never()).deleteAt(anyString(), anyString());
+        verify(storage, never()).copyAt(anyString(), anyString(), eq("docs/a.txt"));
+    }
+
+    @Test
+    void expiryUsesSameGuardFirstWithoutInventingLoginSession() {
+        EsFile file = row(7L, "docs/a.txt", false); file.setState(EsFile.STATE_RECYCLED);
+        file.setDeletedAt(java.time.LocalDateTime.now().minusDays(31));
+        when(files.selectById(7L)).thenReturn(file);
+        assertEquals("purged", service.purgeExpiredFile(file).status());
+        EsPermissionWriteMapper locks = (EsPermissionWriteMapper) ReflectionTestUtils.getField(service, "permissionLocks");
+        var order = inOrder(locks, batches, files);
+        order.verify(locks).lockGuard(); order.verify(locks).lockDepartments(); order.verify(locks).lockUsers(List.of(OWNER));
+        order.verify(batches).lockSpace(SPACE, OWNER); order.verify(files).lockForPermissionUpdate(7L);
+        verifyNoInteractions((PermissionWriteService) ReflectionTestUtils.getField(service, "writes"), storage);
     }
 
     private void prepareDelete(EsFile root) {
@@ -1004,6 +1029,50 @@ class DriveRecycleServiceTest {
 
     private EsRecycleBatch copyBatch(EsRecycleBatch batch) {
         return batch == null ? null : json.readValue(json.writeValueAsString(batch), EsRecycleBatch.class);
+    }
+
+    @Test
+    void legacyPurgeSchedulesOnlyAfterTombstoneAndAclWrites() {
+        EsFile file = row(7L, "docs/a.txt", false); file.setState(EsFile.STATE_RECYCLED);
+        file.setContentPath(".content/11111111-1111-4111-8111-111111111111");
+        when(files.selectById(7L)).thenReturn(file);
+        assertEquals("purged", service.purge(SPACE, OWNER, OWNER, 7L).status());
+        var order = inOrder(files, roles, changes, contentCleanup);
+        order.verify(files).update(isNull(), any()); order.verify(roles).purgeWithFile(7L);
+        order.verify(changes).record(eq(SPACE), eq(OWNER), eq(EsFileChangeLog.EVENT_PURGED), same(file), eq(7L), isNull(), isNull());
+        order.verify(contentCleanup).scheduleAfterCommit(List.of(7L));
+        verifyNoInteractions(storage);
+    }
+
+    @Test
+    void failedBatchCommitNeverSchedulesPhysicalCleanup() {
+        EsFile file = recycledRow(7L, "docs/a.txt", false, "batch-1", true);
+        prepareRestore(file, batch("batch-1", 7L, file.getFilePath(), false, 1), List.of(file));
+        when(batches.updateById(any(EsRecycleBatch.class))).thenReturn(0);
+        assertThrows(ServiceException.class, () -> service.purge(SPACE, OWNER, OWNER, 7L));
+        verifyNoInteractions(storage, contentCleanup);
+    }
+
+    @Test
+    void originalPurgeRollbackAfterHookRegistrationNeverStartsPhysicalCleanup() throws Exception {
+        EsFile file = recycledRow(7L, "docs/a.txt", false, "batch-1", true);
+        prepareRestore(file, batch("batch-1", 7L, file.getFilePath(), false, 1), List.of(file));
+        javax.sql.DataSource source = mock(javax.sql.DataSource.class);
+        java.sql.Connection connection = mock(java.sql.Connection.class);
+        when(source.getConnection()).thenReturn(connection); when(connection.getAutoCommit()).thenReturn(true);
+        var manager = new org.springframework.jdbc.datasource.DataSourceTransactionManager(source);
+        var cleanupMapper = mock(org.dromara.easyshare.drive.mapper.EsPurgedContentMapper.class);
+        var cleanupLocks = mock(EsPermissionWriteMapper.class);
+        ReflectionTestUtils.setField(service, "contentCleanup",
+            new PurgedContentCleanupService(cleanupMapper, cleanupLocks, storage, usage, manager));
+        doThrow(new ServiceException("提交前缓存调用失败")).when(usage).invalidate(PREFIX);
+        var proxy = new org.springframework.aop.framework.ProxyFactory(service); proxy.setProxyTargetClass(true);
+        proxy.addAdvice(new org.springframework.transaction.interceptor.TransactionInterceptor(manager,
+            new org.springframework.transaction.annotation.AnnotationTransactionAttributeSource()));
+        DriveRecycleService transactional = (DriveRecycleService) proxy.getProxy();
+        assertThrows(ServiceException.class, () -> transactional.purge(SPACE, OWNER, OWNER, 7L));
+        verify(connection).rollback(); verify(connection, never()).commit();
+        verifyNoInteractions(cleanupMapper, cleanupLocks, storage);
     }
 
     private static EsFile row(long id, String path, boolean directory) {
@@ -1066,7 +1135,8 @@ class DriveRecycleServiceTest {
         assertTrue(wrapper.getSqlSet().contains("deleted_at") && wrapper.getSqlSet().contains("origin_path"));
         assertTrue(wrapper.getParamNameValuePairs().containsValue(EsFile.STATE_RECYCLED));
         assertTrue(wrapper.getParamNameValuePairs().containsValue(EsFile.STATE_ACTIVE));
-        return wrapper.getParamNameValuePairs().values().stream().filter(Long.class::isInstance)
-            .map(Long.class::cast).findFirst().orElseThrow();
+        java.util.regex.Matcher match = java.util.regex.Pattern.compile("file_id = #\\{ew.paramNameValuePairs.([^}]+)}").matcher(sql);
+        assertTrue(match.find(), sql);
+        return (Long) wrapper.getParamNameValuePairs().get(match.group(1));
     }
 }

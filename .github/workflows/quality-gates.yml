@@ -43,7 +43,7 @@ jobs:
         run: |
           node scripts/check-release-version.mjs
           node scripts/diag/check-release-pipeline.mjs
-          node --test scripts/diag/release-version.test.mjs scripts/diag/publish-release.test.mjs
+          node --test scripts/diag/release-version.test.mjs scripts/diag/publish-release.test.mjs scripts/diag/platform-url.test.mjs
 
       - name: 安装前端依赖
         working-directory: frontend

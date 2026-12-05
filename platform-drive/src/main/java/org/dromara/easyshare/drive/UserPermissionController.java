@@ -61,8 +61,9 @@ public class UserPermissionController {
         List<String> roles = roleService.rolesOf(userId).stream()
             .map(EsPermissionRole::getRoleName)
             .toList();
-        return R.ok(MyPermissionVo.of(userId, permissionService.of(userId),
-            roleService.adminScopeOf(userId), roles));
+        var resolved = permissionService.resolved(userId);
+        return R.ok(MyPermissionVo.of(userId, resolved.permissions(),
+            roleService.adminScopeOf(userId), roles, resolved.permissionSource(), resolved.baselineRevision()));
     }
 
     /**

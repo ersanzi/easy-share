@@ -43,7 +43,7 @@ class FeaturePermissionServiceTest {
         userRoleMapper = mock(EsUserRoleMapper.class);
         service = new FeaturePermissionService(mapper, userRoleMapper,
             PermissionTestFixtures.directory(mock(org.dromara.easyshare.drive.mapper.SysUserDeptMapper.class),
-                mock(org.dromara.easyshare.drive.mapper.SysDeptRowMapper.class)), mock(PermissionWriteService.class));
+                mock(org.dromara.easyshare.drive.mapper.SysDeptRowMapper.class)), mock(PermissionWriteService.class), PermissionTestFixtures.legacyBaseline());
     }
 
     private static EsPermissionRole role(boolean knowledge, boolean meeting, boolean drive,
@@ -73,7 +73,7 @@ class FeaturePermissionServiceTest {
     }
 
     @Test
-    void missingRowMeansEverythingOn() {
+    void migratedLegacyDefaultRetainsItsFlags() {
         when(mapper.selectById(1L)).thenReturn(null);
 
         assertTrue(service.enabled(1L, FeaturePermissionService.KNOWLEDGE));

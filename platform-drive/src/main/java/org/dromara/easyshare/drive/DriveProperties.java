@@ -21,9 +21,14 @@ import java.time.Duration;
 public class DriveProperties {
 
     /**
-     * RustFS 服务地址，如 http://127.0.0.1:9000
+     * 客户端访问 RustFS 的地址，预签名 URL 使用此地址及其端口。
      */
     private String endpoint;
+
+    /**
+     * 控制面读写 RustFS 的内网地址；留空时沿用 endpoint，兼容现有部署。
+     */
+    private String internalEndpoint;
 
     /**
      * 区域，RustFS 无实际意义但 SigV4 签名必需

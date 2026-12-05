@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 from typing import Any, Callable
 
 from app.jobs.store import ProcessingJob
+from app.jobs.store import JobConflict
 from app.ocr import OCRProvider
 from app.kb.chunker import chunk_document
 from app.kb.contextual import DocContextBuilder
@@ -22,6 +23,7 @@ from app.parsing.pdf_router import PdfInspectorRouter
 from app.parsing.renderer import render_markdown
 from app.parsing.rules import load_rules
 from app.rag.access import managed_key
+from app.storage.source_policy import internal_object_key
 from app.storage.base import ObjectStorage
 
 PIPELINE_VERSION = "2026-09-05.1"
@@ -81,15 +83,39 @@ class DocumentPipeline:
         # 入库时间：chunk metadata 与 manifest 使用同一时间戳，保证检索侧与产物侧一致
         processed_at = datetime.now(UTC).isoformat()
         report("downloading", 10)
+        if internal_object_key(job.object_key):
+            raise ValueError("内部存储对象不能作为知识来源")
         if (job.file_id.startswith("drive-") or job.object_key.lower().startswith("derived/")) and not job.source_binding:
             raise ValueError("保留文档身份与派生产物不能由非受管任务入库")
         if (job.source_binding or managed_key(job.object_key)) and not (job.source_binding and job.source_snapshot_key):
             raise ValueError("受管来源未核验，请重新入库")
         content = self.storage.read(job.source_snapshot_key or job.object_key, max_bytes=self.max_source_bytes)
         source_sha256 = hashlib.sha256(content).hexdigest()
+        # 已成功发布的版本不可用同一标识覆盖正文，失败重试不能破坏旧产物。
+        from botocore.exceptions import ClientError
+        existing_manifest = None
+        try:
+            existing_manifest = self.read_manifest(job.file_id, job.version_id)
+        except FileNotFoundError:
+            pass
+        except ClientError as exc:
+            if str(exc.response.get("Error", {}).get("Code")) not in {"404", "NoSuchKey", "NoSuchObject", "NotFound"}:
+                raise
+        if existing_manifest and existing_manifest.get("source_sha256") != source_sha256:
+            raise JobConflict("成功版本内容不可覆盖，请使用新的版本标识")
         if job.source_binding and (source_sha256 != job.source_binding["source_sha256"]
             or len(content) != job.source_binding["source_bytes"]):
             raise ValueError("来源快照校验失败，请重新入库")
+        if existing_manifest:
+            # 恢复同一成功版本只重建索引，不重写清洗产物或成功 manifest。
+            from app.kb.rebuild import rebuild_doc_items
+            report("embedding", 78)
+            restored = rebuild_doc_items(self.storage, job.file_id, job.version_id,
+                self.embedder, self.chunk_size, self.chunk_overlap)
+            if not restored:
+                raise ValueError("成功版本缺少可恢复的索引内容")
+            self.vector_store.replace_doc(job.file_id, restored)
+            return existing_manifest
 
         report("parsing", 30)
         document, parsing_meta = self._parse_routed(job.filename, content)
@@ -124,16 +150,10 @@ class DocumentPipeline:
         )
 
         report("saving_artifacts", 55)
-        self.storage.write(
-            keys["clean_markdown"],
-            markdown.encode("utf-8"),
-            content_type="text/markdown; charset=utf-8",
-        )
-        self.storage.write(
-            keys["document"],
-            json.dumps(document_payload, ensure_ascii=False, indent=2).encode("utf-8"),
-            content_type="application/json; charset=utf-8",
-        )
+        self.storage.write(keys["clean_markdown"], markdown.encode("utf-8"),
+            content_type="text/markdown; charset=utf-8")
+        self.storage.write(keys["document"], json.dumps(document_payload, ensure_ascii=False, indent=2).encode("utf-8"),
+            content_type="application/json; charset=utf-8")
 
         report("chunking", 68)
         # 文档级定位摘要（Contextual Chunking）：清洗之后构建，避免 PII 进索引；
@@ -175,6 +195,8 @@ class DocumentPipeline:
                     "source_binding": job.source_binding,
                     "source_snapshot_key": job.source_snapshot_key,
                     "owner_authority": job.owner_authority,
+                    "owner_subject": job.owner_subject,
+                    "owner_issuer": job.owner_issuer,
                     "visible_depts": job.visible_depts,
                     "pipeline_version": PIPELINE_VERSION,
                     "ingested_at": processed_at,
@@ -201,6 +223,8 @@ class DocumentPipeline:
                     "source_binding": job.source_binding,
                     "source_snapshot_key": job.source_snapshot_key,
                     "owner_authority": job.owner_authority,
+                    "owner_subject": job.owner_subject,
+                    "owner_issuer": job.owner_issuer,
             "visible_depts": job.visible_depts,
             "source_sha256": source_sha256,
             "source_bytes": len(content),
@@ -220,8 +244,8 @@ class DocumentPipeline:
             "artifacts": keys,
             "processed_at": processed_at,
         }
-        report("finalizing", 97)
         try:
+            report("finalizing", 97)
             self.storage.write(
                 keys["manifest"],
                 json.dumps(manifest, ensure_ascii=False, indent=2).encode("utf-8"),

@@ -24,6 +24,13 @@ public class EsUserPermission extends BaseEntity {
     @TableId(value = "user_id")
     private Long userId;
 
+    /** explicit / initial_baseline / legacy_default / role_snapshot。 */
+    private String permissionSource;
+
+    /** 初始策略快照的版本；显式授权及角色快照没有该版本。 */
+    @com.baomidou.mybatisplus.annotation.TableField(updateStrategy = com.baomidou.mybatisplus.annotation.FieldStrategy.ALWAYS)
+    private Long baselineRevision;
+
     /** 知识问答：知识库查询与入库 */
     private Boolean knowledge;
 

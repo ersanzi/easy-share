@@ -85,8 +85,7 @@ class QueryOrchestrator:
     def _hybrid(self, question: str, top_k: int, doc_ids: list[str] | None, *, rerank: bool) -> list[dict]:
         """向量 + BM25 双路召回 → RRF 融合 → 可选精排，截回 top_k。"""
         vector_results = self.retriever.retrieve(question, top_k=top_k * 2, doc_ids=doc_ids)
-        self._ensure_bm25()
-        bm25_results = self.bm25.query(question, top_k * 2, doc_ids)
+        bm25_results = self.bm25.query_store(self.store, question, top_k * 2, doc_ids)
         pool = hybrid_fusion(vector_results, bm25_results, top_k * 3)
         if not rerank:
             return pool[:top_k]
@@ -108,8 +107,7 @@ class QueryOrchestrator:
 
     def _ensure_bm25(self) -> None:
         """BM25 索引懒构建：与向量库记录数不一致时重建，自动跟随文档增删。"""
-        if self.bm25.n_docs != self.store.count():
-            self.bm25.rebuild(self.store.snapshot_records())
+        self.bm25.ensure_current(self.store)
 
     def _log(self, question: str, outcome: RetrievalOutcome, top_k: int) -> None:
         """生产查询日志：公司部署观察期的使用率/盲区数据源（此前只有驾驶舱查询会记录）。"""

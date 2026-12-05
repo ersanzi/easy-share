@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+import hashlib
 import logging
 import secrets
 import datetime
@@ -93,7 +94,9 @@ class ControlPlaneSSO:
         # 所有消费者（会议导出、账号管理、知识读取）都只看到当前权威角色。
         return {**user, "role": role, "authorization_role": role,
                 "features": {name: isinstance(flags, dict) and flags.get(name) is True for name in _FEATURES},
-                "authority": "ruoyi", "subject_id": info.get("subject_id"), "dept": info.get("dept") or ""}
+                "authority": "ruoyi", "subject_id": info.get("subject_id"),
+                "issuer": hashlib.sha256(self.base_url.encode("utf-8")).hexdigest(),
+                "dept": info.get("dept") or ""}
 
     def _introspect(self, token: str) -> dict | None:
         """任何无法确认身份的响应都拒绝，不能继承上一次成功结果。"""

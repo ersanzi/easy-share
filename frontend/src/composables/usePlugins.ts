@@ -39,21 +39,28 @@ const updateNotices = ref<PluginUpdateNotice[]>([])
 // 退避重试直到成功（上限 5 次），期间保持空列表不阻塞主界面。
 let pluginRetryTimer: ReturnType<typeof setTimeout> | undefined
 let pluginRetryCount = 0
+let pluginsRevision = 0
+let refreshingPlugins: Promise<void> | undefined
 const PLUGIN_RETRY_MAX = 5
 const PLUGIN_RETRY_DELAY_MS = 3000
 
 function refreshPlugins(): Promise<void> {
+	const revision = ++pluginsRevision
   if (pluginRetryTimer !== undefined) {
     clearTimeout(pluginRetryTimer)
     pluginRetryTimer = undefined
   }
-  return core.pluginList().then(list => {
+  const refreshing = core.pluginList().then(list => {
+    if (revision !== pluginsRevision) return
     plugins.value = list ?? []
     pluginsLoaded.value = true
     pluginRetryCount = 0
+    registeredFrames.forEach((info, win) => {
+      if (!plugins.value.some(current => current.id === info.id && !current.disabled)) registeredFrames.delete(win)
+    })
   }).catch(() => {
-    // 插件系统未就绪（如初始化失败或 Core 尚未拉起）：保持空列表，安排重试
-    plugins.value = []
+    if (revision !== pluginsRevision) return
+    // 暂时离线保留上次列表；授权仍在 Go 边界裁决，不因刷新失败跳离当前页。
     if (pluginRetryCount < PLUGIN_RETRY_MAX) {
       pluginRetryCount++
       pluginRetryTimer = setTimeout(() => {
@@ -61,7 +68,11 @@ function refreshPlugins(): Promise<void> {
         void refreshPlugins()
       }, PLUGIN_RETRY_DELAY_MS)
     }
+  }).finally(() => {
+    if (refreshingPlugins === refreshing) refreshingPlugins = undefined
   })
+  refreshingPlugins = refreshing
+  return refreshing
 }
 
 // postMessage 给指定插件 iframe。
@@ -80,17 +91,21 @@ function installBridge(): void {
 
   window.addEventListener('message', (event: MessageEvent) => {
     const msg = event.data as BridgeMessage
-    if (!msg || msg.__eshare !== 1 || msg.id === undefined) return
+    if (!msg || msg.__eshare !== 1 || !Number.isSafeInteger(msg.id) || typeof msg.api !== 'string') return
     // 严格校验来源：只接受已注册插件 iframe 的请求。
     const info = registeredFrames.get(event.source as Window)
-    if (!info || !msg.api) return
-    void core.pluginInvoke(info.id, msg.api, msg.args ?? {}).then(result => {
-      const target = event.source as Window
-      if (!registeredFrames.has(target)) return // iframe 已关闭，丢弃响应
+    if (!info || info.disabled || !msg.api) return
+    const target = event.source as Window
+    const api = msg.api
+    const reply = (result: { ok: boolean; data?: unknown; error?: string }) => {
+      if (registeredFrames.get(target) !== info) return // 关闭/重载后的页面不能接收旧请求响应
       postToFrame(target, {
         __eshare: 1, id: msg.id,
         ok: result.ok, data: result.data, error: result.error,
       })
+    }
+    void Promise.resolve().then(() => core.pluginInvoke(info.id, api, msg.args ?? {})).then(reply).catch(() => {
+      reply({ ok: false, error: '插件服务暂时不可用，请重试' })
     })
   })
 
@@ -123,7 +138,7 @@ export function usePlugins() {
   if (!pluginsLoaded.value && !bridgeInstalled) {
     installBridge()
     void refreshPlugins()
-  } else if (!pluginsLoaded.value) {
+  } else if (!pluginsLoaded.value && !refreshingPlugins) {
     void refreshPlugins()
   }
 

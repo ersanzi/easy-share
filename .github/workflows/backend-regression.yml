@@ -1,0 +1,80 @@
+name: Backend regression
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 2 * * *"
+  push:
+    branches: [dev, master]
+  pull_request:
+    branches: [dev, master]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: backend-regression-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  deployment-contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Local deployment failure contracts (no Docker or network)
+        run: python -B -m unittest discover -s scripts/diag -p "test_deployment*.py" -v
+      - name: Shell and PowerShell syntax
+        shell: bash
+        run: |
+          bash -n deploy/server-linux/deploy.sh deploy/server-linux/update.sh
+          pwsh -NoProfile -Command '$tokens=$null; $errors=$null; [System.Management.Automation.Language.Parser]::ParseFile("scripts/ship-control-plane.ps1",[ref]$tokens,[ref]$errors) | Out-Null; if($errors.Count){$errors; exit 1}'
+  go:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Go backend regression
+        run: go test -count=1 ./internal/... ./cmd/core/...
+  java:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v6
+      - name: Reproduce ignored RuoYi dependency at audited commit
+        uses: actions/checkout@v6
+        with:
+          repository: dromara/RuoYi-Vue-Plus
+          ref: 79bd1db16fe52595099dfe34da53dc026a620843
+          path: platform
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Wire EasyShare reactor without private local config
+        run: python -B deploy/server-linux/prepare-platform.py --platform platform
+      - name: Run actual Java tests (parent skips explicitly disabled)
+        run: mvn -B -ntp -f platform/pom.xml -pl ../platform-drive -am clean test -Dmaven.test.skip=false -DskipTests=false
+      - name: Reject missing or all-skipped Java reports
+        run: python -B deploy/server-linux/prepare-platform.py --reports platform-drive/target/surefire-reports
+      - name: Package actual control plane from current reactor
+        run: mvn -B -ntp -f platform/pom.xml -pl ruoyi-admin -am package -Dmaven.test.skip=true -DskipTests
+      - name: Preserve test evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-java-reports
+          path: platform-drive/target/surefire-reports/
+          if-no-files-found: error

@@ -72,6 +72,7 @@ func NewServer(value config.Config, tasks *task.Store) *Server {
 
 func (server *Server) routes() http.Handler {
 	mux := http.NewServeMux()
+	server.registerPermissionGovernanceRoutes(mux)
 	mux.HandleFunc("GET /health", func(writer http.ResponseWriter, request *http.Request) {
 		nonce := request.URL.Query().Get("nonce")
 		if nonce == "" {
@@ -96,6 +97,7 @@ func (server *Server) routes() http.Handler {
 		writeJSON(writer, http.StatusOK, server.peers())
 	})))
 	mux.Handle("GET /api/tasks", server.auth(http.HandlerFunc(server.listTasks)))
+	server.registerTaskRetryRoutes(mux)
 	mux.Handle("POST /api/tasks/check-path", server.auth(http.HandlerFunc(server.checkTaskPath)))
 	mux.Handle("POST /api/tasks/clear", server.auth(http.HandlerFunc(server.clearTasks)))
 	mux.Handle("DELETE /api/tasks/{id}", server.auth(http.HandlerFunc(server.deleteTask)))
@@ -118,6 +120,7 @@ func (server *Server) routes() http.Handler {
 	// 知识阅读页：清单/视图走 JSON 代理，原件下载走流式透传
 	mux.Handle("GET /api/knowledge/documents", server.auth(http.HandlerFunc(server.knowledgeDocuments)))
 	mux.Handle("POST /api/knowledge/documents/process-drive", server.auth(http.HandlerFunc(server.knowledgeProcessDriveFile)))
+	mux.Handle("POST /api/knowledge/jobs/{jobID}/retry", server.auth(http.HandlerFunc(server.knowledgeRetryJob)))
 	mux.Handle("GET /api/knowledge/documents/{file_id}/versions/{version_id}/view", server.auth(http.HandlerFunc(server.knowledgeDocumentView)))
 	mux.Handle("GET /api/knowledge/documents/{file_id}/versions/{version_id}/source", server.auth(http.HandlerFunc(server.knowledgeDocumentSource)))
 	// 会议听记：列表/详情/管理走 JSON 代理，上传与音频回放走流式透传
@@ -465,6 +468,9 @@ func (server *Server) createTask(writer http.ResponseWriter, request *http.Reque
 
 // patchTask 由桌面端调用，更新外部任务的进度/状态（云盘上传进度等）。
 func (server *Server) patchTask(writer http.ResponseWriter, request *http.Request) {
+	if server.patchManagedTask(writer, request) {
+		return
+	}
 	id := request.PathValue("id")
 	owner, ok := server.taskMutationOwner(writer, request)
 	if !ok {

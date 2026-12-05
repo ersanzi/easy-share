@@ -16,6 +16,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"easyshare/internal/account"
 	"easyshare/internal/drive"
@@ -37,15 +38,29 @@ func TestLiveQuotaBlocksOversizedUpload(t *testing.T) {
 	if err != nil {
 		t.Fatalf("登录失败：%v", err)
 	}
-	if err := ac.SetPersonalQuota(ctx, session.Token, "1761100000000000001", 1<<20); err != nil {
+	spaces, err := ac.MySpaces(ctx, session.Token)
+	if err != nil {
+		t.Fatalf("读取原配额失败：%v", err)
+	}
+	var originalQuota int64 = -2
+	for _, space := range spaces {
+		if space.SpaceType == drive.SpacePersonal {
+			originalQuota = space.QuotaBytes
+		}
+	}
+	if session.User.UserID == "" || originalQuota < -1 {
+		t.Fatal("无法确定当前账号和原配额，拒绝改写测试环境")
+	}
+	if err := ac.SetPersonalQuota(ctx, session.Token, session.User.UserID, 1<<20); err != nil {
 		t.Skipf("无法调整配额（跳过）：%v", err)
 	}
-	// 恢复原配额（1 GiB）——必须注册成 cleanup，失败也要恢复，
+	// 恢复读取到的原配额——必须注册成 cleanup，失败也要恢复，
 	// 否则一次失败的运行会把环境留在「1 MiB 配额」，后续用例全被连累。
 	t.Cleanup(func() {
-		restoreCtx := context.Background()
-		if err := ac.SetPersonalQuota(restoreCtx, session.Token, "1761100000000000001", 1<<30); err != nil {
-			t.Logf("⚠️ 恢复配额失败，环境可能停留在 1 MiB：%v", err)
+		restoreCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		if err := ac.SetPersonalQuota(restoreCtx, session.Token, session.User.UserID, originalQuota); err != nil {
+			t.Errorf("恢复原配额失败：%v", err)
 		}
 	})
 

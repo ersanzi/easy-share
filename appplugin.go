@@ -11,13 +11,11 @@ import (
 	"fmt"
 	"io/fs"
 	"net/http"
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"easyshare/internal/clipboard"
-	"easyshare/internal/drive"
 	"easyshare/internal/plugin"
 	"easyshare/internal/update"
 	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
@@ -216,19 +214,9 @@ func (a *App) registerCapabilities(r *plugin.Registry, clip *clipboard.Service) 
 		if err != nil {
 			return nil, err
 		}
-		// 写临时文件复用统一上传管线（临时目录随系统清理策略，不留在插件可见位置）。
-		tmp, err := os.CreateTemp("", "eshare-plugin-upload-*-"+filepath.Base(req.Filename))
-		if err != nil {
-			return nil, fmt.Errorf("创建临时文件: %w", err)
+		if err := a.uploadPluginContent(core, driveClient, token, req.Filename, req.Content); err != nil {
+			return nil, err
 		}
-		tmpPath := tmp.Name()
-		defer os.Remove(tmpPath)
-		if _, err := tmp.WriteString(req.Content); err != nil {
-			_ = tmp.Close()
-			return nil, fmt.Errorf("写临时文件: %w", err)
-		}
-		_ = tmp.Close()
-		go a.uploadSingleFile(core, driveClient, token, drive.SpacePersonal, tmpPath, req.Filename)
 		return true, nil
 	})
 }

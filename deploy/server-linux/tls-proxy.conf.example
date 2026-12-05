@@ -1,0 +1,52 @@
+# Nginx 示例，由运维按实际域名/已有证书路径审核后启用；脚本不安装代理或创建证书。
+# 三个域名可解析到内网地址，客户端必须信任签发 CA；不要关闭 TLS 校验。
+server {
+    listen 443 ssl;
+    server_name drive.example.com;
+    ssl_certificate /etc/easyshare-tls/fullchain.pem;
+    ssl_certificate_key /etc/easyshare-tls/privkey.pem;
+    location / {
+        proxy_pass http://127.0.0.1:8090;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_http_version 1.1;
+        proxy_read_timeout 300s;
+    }
+}
+server {
+    listen 443 ssl;
+    server_name knowledge.example.com;
+    ssl_certificate /etc/easyshare-tls/fullchain.pem;
+    ssl_certificate_key /etc/easyshare-tls/privkey.pem;
+    client_max_body_size 500m;
+    # 企业入口仅使用控制面 SSO，知识服务的实验/本地账号/调试入口不对外。
+    location ~ ^/(lab|debug|docs|redoc|openapi.json|auth)(/|$) { return 403; }
+    location / {
+        proxy_pass http://127.0.0.1:8000;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_http_version 1.1;
+        proxy_buffering off;
+        proxy_read_timeout 300s;
+    }
+}
+server {
+    listen 443 ssl;
+    server_name objects.example.com;
+    ssl_certificate /etc/easyshare-tls/fullchain.pem;
+    ssl_certificate_key /etc/easyshare-tls/privkey.pem;
+    client_max_body_size 0;
+    location / {
+        # 不重写 URI/Host/查询串：它们属于预签名的一部分。
+        proxy_pass http://127.0.0.1:9000;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_http_version 1.1;
+        proxy_request_buffering off;
+        proxy_buffering off;
+        proxy_read_timeout 3600s;
+        proxy_send_timeout 3600s;
+    }
+}

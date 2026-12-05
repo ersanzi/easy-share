@@ -60,6 +60,18 @@ go test -p 1 ./...
 
 本地CFAPI单测使用独立临时根；真实服务器和真实鼠标测试默认关闭。Windows个人云盘的协议、迁移和显式验收参数见 [windows-cloud-primary.md](windows-cloud-primary.md)。
 
+### Windows Go race 检查
+
+本机 Go 1.25 的默认 race 链接在程序启动前报 `0xc0000139`。显式外部链接使用已有 MinGW 同步 API 导入库，不需要更改全局 PATH 或安装软件：
+
+```powershell
+$env:CC = 'D:\Develop\mingw64\bin\gcc.exe'
+$env:CGO_ENABLED = '1'
+go test -race -ldflags=-linkmode=external -p 1 -count=1 ./internal/task ./internal/api ./internal/desktop .
+```
+
+环境变量仅对当前终端进程生效。2026-12-05 上述四包实际执行后有 179 个顶层测试通过、12 个 opt-in/权限测试跳过，没有竞态报告；不是完整仓库的 race 验收。独立安全程序和故意竞态程序分别退出 0 与 66，证明检测器运行，证据在 `build/evidence/race-runtime-20261205/diagnosis.md` 与 `build/evidence/nps-2026-12-04/go-race-final-20261205-summary.json`。独立 `go build` 探针还需要 `-w`，不能把它的调试节限制推广成 `go test` 的必需参数。
+
 ### 活栈测试（真实控制面 + PostgreSQL + RustFS）★ **发现契约类缺陷的唯一手段**
 
 `go test ./...` 默认**跳过**活栈用例（未设环境变量即 `Skip`）。它们覆盖「单测永远看不见」的那一层：
@@ -123,7 +135,7 @@ node scripts/diag/check-static-ui-motion-browser.mjs
 
 ```powershell
 mvn -B -ntp -f platform/pom.xml -pl ../platform-drive -am clean test `
-  -Dmaven.test.skip=false -DskipTests=false -Drevision=6.0.0
+  -Dmaven.test.skip=false -DskipTests=false
 ```
 
 > ⚠️ **必须带 `clean`，且必须确认输出里有 `Tests run: N`**。两个坑都踩过：

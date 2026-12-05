@@ -1,135 +1,206 @@
 package org.dromara.easyshare.drive;
 
+import cn.hutool.extra.spring.SpringUtil;
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.core.incrementer.DefaultIdentifierGenerator;
+import com.baomidou.mybatisplus.core.incrementer.IdentifierGenerator;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
+import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.dromara.common.core.exception.ServiceException;
+import org.dromara.common.satoken.utils.LoginHelper;
+import org.dromara.common.mybatis.utils.IdGeneratorUtil;
 import org.dromara.easyshare.drive.domain.EsFile;
-import org.dromara.easyshare.drive.service.DriveFileService;
-import org.dromara.easyshare.drive.service.DriveMoveService;
+import org.dromara.easyshare.drive.mapper.EsFileMapper;
+import org.dromara.easyshare.drive.service.*;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
-import org.mockito.InOrder;
+import org.mockito.ArgumentCaptor;
+import org.mockito.MockedStatic;
+import org.springframework.beans.factory.support.DefaultListableBeanFactory;
+import org.springframework.test.util.ReflectionTestUtils;
+import java.util.List;
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.doThrow;
-import static org.mockito.Mockito.inOrder;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.when;
-import static org.mockito.Mockito.verify;
-
-/**
- * 改名/移动的编排与**补偿**测试。
- *
- * <p>补偿是「平时不执行、出事才执行」的代码。正因为平时不跑，它更需要测试：
- * 出错时用户已经在丢数据的边缘，没人会去手工审查这段逻辑。
- *
- * @author EasyShare
- */
 class DriveMoveServiceTest {
-
     private DriveStorage storage;
     private DriveFileService fileService;
+    private EsFileMapper files;
+    private PermissionWriteService writes;
+    private SpaceService spaces;
+    private FileRoleService roles;
+    private org.mockito.MockedStatic<LoginHelper> login;
+    private DriveChangeLogService changes;
     private DriveMoveService service;
-
-    @BeforeEach
-    void setUp() {
-        storage = mock(DriveStorage.class);
-        fileService = mock(DriveFileService.class);
-        service = new DriveMoveService(storage, fileService);
+    private EsFile row;
+    @BeforeAll static void metadata() throws ClassNotFoundException {
+        // 新 RuoYi 在类初始化时取得并持有生成器。只在当前线程初始化窗口补 bean 查询，
+        // 不写 SpringUtil 的全局 BeanFactory，也不把测试 mock 缓存在生产静态字段里。
+        var factory = new DefaultListableBeanFactory();
+        factory.registerSingleton("identifierGenerator", new DefaultIdentifierGenerator());
+        try (MockedStatic<SpringUtil> spring = mockStatic(SpringUtil.class)) {
+            spring.when(() -> SpringUtil.getBean(IdentifierGenerator.class))
+                .thenAnswer(invocation -> factory.getBean(IdentifierGenerator.class));
+            Class.forName(IdGeneratorUtil.class.getName(), true, IdGeneratorUtil.class.getClassLoader());
+        }
+        TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new MybatisConfiguration(), ""), EsFile.class);
+    }
+    @BeforeEach void setUp() {
+        if (login != null) login.close();
+        login = mockStatic(LoginHelper.class); login.when(LoginHelper::getUserId).thenReturn(1L);
+        storage=mock(DriveStorage.class); fileService=mock(DriveFileService.class); files=mock(EsFileMapper.class);
+        writes=mock(PermissionWriteService.class); changes=mock(DriveChangeLogService.class);
+        service=new DriveMoveService(storage, fileService);
+        ReflectionTestUtils.setField(service,"files",files); ReflectionTestUtils.setField(service,"writes",writes);
+        ReflectionTestUtils.setField(service,"changes",changes);
+        spaces=mock(SpaceService.class); roles=mock(FileRoleService.class);
+        ReflectionTestUtils.setField(service,"spaces",spaces); ReflectionTestUtils.setField(service,"roles",roles);
+        row=new EsFile(); row.setFileId(7L); row.setOwnerId(1L); row.setSpaceType("personal"); row.setState("active");
+        row.setFilePath("a.txt"); row.setFileName("a.txt"); row.setVersionId(2L); row.setFileSize(4L);
+        when(fileService.lockActiveForPresign("personal",1L,"a.txt")).thenReturn(row);
+        when(files.update(any(),any())).thenReturn(1); when(files.insert(any(EsFile.class))).thenReturn(1);
+        when(storage.metadataAt(anyString(),anyString())).thenReturn(new DriveStorage.ObjectMetadata(4,"etag"));
+        when(storage.sha256At(anyString(),anyString())).thenReturn("sha");
+        when(storage.md5At(anyString(),anyString())).thenReturn("md5");
+    }
+    @AfterEach void closeLogin() { if (login != null) { login.close(); login = null; } }
+    @Test void readOnlySharedSpaceCannotMoveAnothersFileEvenForSamePath() {
+        shared(); doThrow(new ServiceException("共享空间只读")).when(spaces).requireUploadPermission(1L,true);
+        assertThrows(ServiceException.class,this::moveShared);
+        assertThrows(ServiceException.class, () -> service.move("shared",0L,DriveKeys.sharedPrefix(),"a.txt","a.txt"));
+        var order=inOrder(writes,fileService,spaces);
+        order.verify(writes).begin(1L); order.verify(fileService).lockActiveForPresign("shared",0L,"a.txt");
+        order.verify(spaces).requireUploadPermission(1L,true);
+        verifyNoInteractions(storage,files,changes,roles);
+        verify(fileService,never()).activeAt(anyString(),anyLong(),anyString());
     }
 
-    @Test
-    void emptyDirectoryMovesIdentityAndRemovesOldMarkerWithoutFileCopy() {
-        EsFile directory = new EsFile();
-        directory.setDirectory(true);
-        when(fileService.activeAt(EsFile.TYPE_PERSONAL, 1L, "empty")).thenReturn(directory);
-        when(storage.listAt("users/1/")).thenReturn(java.util.List.of());
-        service.move(EsFile.TYPE_PERSONAL, 1L, "users/1/", "empty", "renamed");
-        InOrder order = inOrder(fileService, storage);
-        order.verify(fileService).moveRegistered(EsFile.TYPE_PERSONAL, 1L, "empty", "renamed");
-        order.verify(storage).deleteDirectory("users/1/", "empty");
-        verify(storage, never()).copyAt(anyString(), anyString(), anyString());
-        verify(storage, never()).deleteAt(anyString(), anyString());
+    @Test void sharedMoveRejectsReadDownloadAndOutOfDepartmentScopeWithRealRoleRules() {
+        for (String role : new String[]{FileRoleService.ROLE_READ, FileRoleService.ROLE_DOWNLOAD, null}) {
+            setUp(); shared();
+            var members=mock(org.dromara.easyshare.drive.mapper.EsFileMemberMapper.class);
+            when(spaces.deptIdOf(1L)).thenReturn(200L); when(spaces.sharedPermissionOf(1L)).thenReturn("write");
+            when(members.selectRole(7L,"user",1L)).thenReturn(role);
+            if (role == null) row.setVisibleDepts("100");
+            roles=new FileRoleService(members,files,spaces,
+                mock(org.dromara.easyshare.drive.mapper.SysUserDeptMapper.class),
+                mock(org.dromara.easyshare.drive.mapper.SysDeptRowMapper.class),writes);
+            ReflectionTestUtils.setField(service,"roles",roles);
+            assertThrows(ServiceException.class,this::moveShared,String.valueOf(role));
+            verifyNoInteractions(storage,changes); verify(files,never()).update(any(),any());
+            verify(files,never()).insert(any(EsFile.class));
+            verify(fileService,never()).activeAt(anyString(),anyLong(),anyString());
+        }
     }
 
-    @Test
-    void moveOrdersRowThenCopyThenDeleteSource() {
-        // 顺序是正确性的一部分：
-        //   行先 —— 用唯一索引占住目标名字（并发闸门）
-        //   复制 —— 字节不出对象存储
-        //   删源 —— 放最后，失败也不丢数据
-        service.move(EsFile.TYPE_PERSONAL, 1L, "users/1/", "a.txt", "b.txt");
-
-        InOrder order = inOrder(fileService, storage);
-        order.verify(fileService).moveRegistered(EsFile.TYPE_PERSONAL, 1L, "a.txt", "b.txt");
-        order.verify(storage).copyAt("users/1/", "a.txt", "b.txt");
-        order.verify(storage).deleteAt("users/1/", "a.txt");
+    @Test void moveRechecksRevocationAfterLockInsteadOfTrustingControllerPrecheck() {
+        shared(); spaces.requireUploadPermission(1L,true); clearInvocations(spaces);
+        when(fileService.lockActiveForPresign("shared",0L,"a.txt")).thenAnswer(invocation -> {
+            doThrow(new ServiceException("写授权已撤销")).when(spaces).requireUploadPermission(1L,true);
+            return row;
+        });
+        assertThrows(ServiceException.class,this::moveShared);
+        verifyNoInteractions(storage,files,changes); assertEquals("a.txt",row.getFilePath());
     }
 
-    @Test
-    void copyFailureRollsRowBackAndCleansTargetCopy() {
-        // 复制失败：行必须挪回原位，否则会留下
-        //   ① 新路径的幽灵行（登记了但没对象，点开 404）
-        //   ② 旧路径有对象却没行 → 下次列表惰性补账成**新 fileId**，
-        //      旧引用的分享链接/任务/知识索引全部失效（正是 KI-12 要解决的问题）
-        ServiceException boom = new ServiceException("对象存储访问失败");
-        doThrow(boom).when(storage).copyAt(anyString(), anyString(), anyString());
-
-        ServiceException thrown = assertThrows(ServiceException.class,
-            () -> service.move(EsFile.TYPE_PERSONAL, 1L, "users/1/", "a.txt", "b.txt"));
-        assertEquals("对象存储访问失败", thrown.getMessage());
-
-        // 行挪回原位
-        verify(fileService).moveRegistered(EsFile.TYPE_PERSONAL, 1L, "b.txt", "a.txt");
-        // 目标处可能已经有半份副本，要清掉
-        verify(storage).deleteAt("users/1/", "b.txt");
-        // 源**绝不能**删：复制都没成功，删源就是丢数据
-        verify(storage, never()).deleteAt("users/1/", "a.txt");
+    @Test void moveRejectsForeignPersonalOwnerPrefixAndInvalidSharedScopeBeforeLocks() {
+        assertThrows(ServiceException.class, () -> service.move("personal",2L,"users/2/","a.txt","b.txt"));
+        assertThrows(ServiceException.class, () -> service.move("personal",1L,"users/2/","a.txt","b.txt"));
+        assertThrows(ServiceException.class, () -> service.move("shared",1L,DriveKeys.sharedPrefix(),"a.txt","b.txt"));
+        assertThrows(ServiceException.class, () -> service.move("unknown",1L,"users/1/","a.txt","b.txt"));
+        login.when(LoginHelper::getUserId).thenReturn(null);
+        assertThrows(ServiceException.class,this::move);
+        verifyNoInteractions(writes,fileService,files,storage,spaces,roles,changes);
     }
 
-    @Test
-    void deleteSourceFailureRollsRowBackAndRemovesCopiedTarget() {
-        // 复制成功、删源失败：这也是「两份都在」的状态，必须补偿掉目标处的副本，
-        // 否则用户会看到两个同名文件，其中一个还会被补账成新 fileId。
-        ServiceException boom = new ServiceException("删除对象失败");
-        doThrow(boom).when(storage).deleteAt(anyString(), eq("a.txt"));
-
-        assertThrows(ServiceException.class,
-            () -> service.move(EsFile.TYPE_PERSONAL, 1L, "users/1/", "a.txt", "b.txt"));
-
-        verify(storage).copyAt("users/1/", "a.txt", "b.txt");
-        verify(fileService).moveRegistered(EsFile.TYPE_PERSONAL, 1L, "b.txt", "a.txt");
-        verify(storage).deleteAt("users/1/", "b.txt");
+    @Test void disabledPersonalSpaceCannotMoveOrTouchStorage() {
+        doThrow(new ServiceException("个人空间已停用")).when(spaces).requireUploadPermission(1L,false);
+        assertThrows(ServiceException.class,this::move);
+        verifyNoInteractions(storage,files,changes); verify(spaces).requireUploadPermission(1L,false);
     }
 
-    @Test
-    void rollbackFailureDoesNotMaskOriginalError() {
-        // 补偿本身失败时，原始错误（配额/权限/存储故障）对用户更有诊断价值，
-        // 不能被补偿异常盖掉。补偿失败会留 error 日志供人工介入。
-        ServiceException original = new ServiceException("配额不足");
-        doThrow(original).when(storage).copyAt(anyString(), anyString(), anyString());
-        doThrow(new ServiceException("rollback 也炸了"))
-            .when(fileService).moveRegistered(EsFile.TYPE_PERSONAL, 1L, "b.txt", "a.txt");
-
-        ServiceException thrown = assertThrows(ServiceException.class,
-            () -> service.move(EsFile.TYPE_PERSONAL, 1L, "users/1/", "a.txt", "b.txt"));
-        assertEquals("配额不足", thrown.getMessage(), "必须是原始错误，不是补偿错误");
+    @Test void sharedMoveChecksSpaceAndCurrentFileAfterGuardAndRowLockBeforePublishing() {
+        shared(); row.setContentPath(".content/current"); moveShared();
+        var order=inOrder(writes,fileService,spaces,roles,files);
+        order.verify(writes).begin(1L); order.verify(fileService).lockActiveForPresign("shared",0L,"a.txt");
+        order.verify(spaces).requireUploadPermission(1L,true); order.verify(roles).assertEditable(row,1L);
+        order.verify(fileService).activeAt("shared",0L,"b.txt"); order.verify(files).update(any(),any());
+        verifyNoInteractions(storage);
     }
 
-    @Test
-    void occupiedTargetRejectsBeforeTouchingObjects() {
-        // 目标被占用时在目录层就拒绝：**一个字节都不该复制**
-        ServiceException conflict = new ServiceException("目标位置已有同名文件，未覆盖");
-        doThrow(conflict).when(fileService)
-            .moveRegistered(EsFile.TYPE_PERSONAL, 1L, "a.txt", "b.txt");
-
-        assertThrows(ServiceException.class,
-            () -> service.move(EsFile.TYPE_PERSONAL, 1L, "users/1/", "a.txt", "b.txt"));
-
-        verify(storage, never()).copyAt(anyString(), anyString(), anyString());
-        verify(storage, never()).deleteAt(anyString(), anyString());
+    private void shared() {
+        row.setSpaceType("shared"); row.setOwnerId(0L); row.setUploadBy(99L);
+        when(fileService.lockActiveForPresign("shared",0L,"a.txt")).thenReturn(row);
+    }
+    private void moveShared() { service.move("shared",0L,DriveKeys.sharedPrefix(),"a.txt","b.txt"); }
+    private void move(){service.move("personal",1L,"users/1/","a.txt","b.txt");}
+    @Test void immutableMoveOnlyPublishesPathAndPreservesPointerAndShadow() {
+        row.setContentPath(".content/original"); move();
+        verifyNoInteractions(storage);
+        assertEquals(".content/original",row.getContentPath()); assertEquals(3L,row.getVersionId());
+        assertEquals("b.txt",row.getFilePath());
+        var shadows=ArgumentCaptor.forClass(EsFile.class); verify(files).insert(shadows.capture());
+        assertEquals("a.txt",shadows.getValue().getFilePath()); assertEquals("purged",shadows.getValue().getState());
+        assertNotNull(shadows.getValue().getFileId()); assertTrue(shadows.getValue().getFileId() > 0);
+        assertNotEquals(row.getFileId(),shadows.getValue().getFileId());
+        var order=inOrder(writes,fileService,files,changes);
+        order.verify(writes).begin(1L); order.verify(fileService).lockActiveForPresign("personal",1L,"a.txt");
+        order.verify(files).update(any(),any()); order.verify(files).insert(any(EsFile.class));
+        order.verify(changes).record(eq("personal"),eq(1L),anyString(),same(row),eq(7L),eq("b.txt"),eq("a.txt"));
+    }
+    @Test void legacyMoveVerifiesNewObjectBeforePublishingAndNeverDeletesEitherPath() {
+        move(); assertTrue(row.getContentPath().startsWith(".content/"));
+        var order=inOrder(storage,files);
+        order.verify(storage).copyAt(eq("users/1/"),eq("a.txt"),startsWith(".content/"));
+        order.verify(storage).md5At("users/1/",row.getContentPath()); order.verify(files).update(any(),any());
+        verify(storage,never()).deleteAt(anyString(),anyString());
+        verify(storage,never()).copyAt(anyString(),anyString(),eq("b.txt"));
+    }
+    @Test void failedOrCorruptCopyNeverChangesDirectoryOrDeletesOldBody() {
+        for(String failure:List.of("copy","size","sha","md5")) {
+            setUp();
+            if(failure.equals("copy")) doThrow(new ServiceException("copy failed")).when(storage).copyAt(anyString(),anyString(),anyString());
+            if(failure.equals("size")) when(storage.metadataAt(anyString(),startsWith(".content/"))).thenReturn(new DriveStorage.ObjectMetadata(5,"bad"));
+            if(failure.equals("sha")) when(storage.sha256At(anyString(),startsWith(".content/"))).thenReturn("bad");
+            if(failure.equals("md5")) {row.setContentMd5("expected");}
+            assertThrows(ServiceException.class,this::move,failure);
+            verify(files,never()).update(any(),any()); verify(files,never()).insert(any(EsFile.class));
+            verifyNoInteractions(changes); verify(storage,never()).deleteAt(anyString(),anyString());
+            assertEquals("a.txt",row.getFilePath());
+        }
+    }
+    @Test void publicationConflictPreservesSourceAndDoesNotPublishShadowOrEvent() {
+        when(files.update(any(),any())).thenReturn(0);
+        assertThrows(ServiceException.class,this::move);
+        verify(files,never()).insert(any(EsFile.class)); verifyNoInteractions(changes);
+        verify(storage,never()).deleteAt(anyString(),anyString()); assertEquals("a.txt",row.getFilePath());
+    }
+    @Test void occupiedDestinationRejectsBeforeStorage() {
+        when(fileService.activeAt("personal",1L,"b.txt")).thenReturn(new EsFile());
+        assertThrows(ServiceException.class,this::move); verifyNoInteractions(storage); verify(files,never()).update(any(),any());
+    }
+    @Test void missingCurrentIdentityIsFailureRatherThanMovingUnregisteredRawObject() {
+        when(fileService.lockActiveForPresign("personal",1L,"a.txt")).thenReturn(null);
+        assertThrows(ServiceException.class,this::move); verifyNoInteractions(storage,files,changes);
+    }
+    @Test void nonemptyDirectoryStillRejectsRecursion() {
+        row.setDirectory(true); when(files.exists(any())).thenReturn(true);
+        assertThrows(ServiceException.class,this::move); verify(files,never()).update(any(),any());
+    }
+    @Test void emptyDirectoryKeepsMarkerHiddenByShadowWithoutDeletingStorage() {
+        row.setDirectory(true); when(storage.listAt("users/1/")).thenReturn(List.of()); move();
+        assertEquals("b.txt",row.getFilePath()); verify(files).insert(any(EsFile.class));
+        verify(storage,never()).deleteDirectory(anyString(),anyString()); verify(storage,never()).copyAt(anyString(),anyString(),anyString());
+    }
+    @Test void updateIncludesOriginalIdentityPathAndVersionForConcurrentRestore() {
+        row.setContentPath(".content/original"); move();
+        var update=ArgumentCaptor.forClass(LambdaUpdateWrapper.class); verify(files).update(isNull(),update.capture());
+        String sql=update.getValue().getSqlSegment();
+        assertTrue(sql.contains("file_id")); assertTrue(sql.contains("file_path")); assertTrue(sql.contains("version_id"));
+        assertTrue(update.getValue().getParamNameValuePairs().containsValue(2L));
     }
 }

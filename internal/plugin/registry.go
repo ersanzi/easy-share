@@ -90,7 +90,20 @@ const (
 // InvokeFor 是 PluginInvoke 的核心：带上插件身份执行能力调用。
 // storage.* 因需要 pluginID 做数据隔离而在这里分派（同样先鉴权）；其余能力直通 Registry。
 func (m *Manager) InvokeFor(r *Registry, pluginID, api string, args json.RawMessage) (any, error) {
-	perms := m.Permissions(pluginID)
+	// 状态与权限在同一边界裁决。KV 的读改写必须是一个事务，
+	// 否则并发 RPC 会覆盖成功写入的键或争抢同一个临时文件。
+	m.mu.Lock()
+	entry, installed := m.entries[pluginID]
+	if !installed || entry.Disabled {
+		m.mu.Unlock()
+		return nil, fmt.Errorf("插件 %s 未安装或已停用", pluginID)
+	}
+	perms := append([]string(nil), entry.Permissions...)
+	if api != "storage.get" && api != "storage.set" && api != "storage.remove" && api != "storage.keys" {
+		m.mu.Unlock()
+		return r.Invoke(perms, api, args)
+	}
+	defer m.mu.Unlock()
 
 	var req struct {
 		Key   string          `json:"key"`
@@ -161,7 +174,7 @@ func (m *Manager) InvokeFor(r *Registry, pluginID, api string, args json.RawMess
 	}
 }
 
-// loadKV 读取插件 KV；文件不存在或损坏时返回空表（插件私有数据，重置不拖死宿主）。
+// loadKV 读取插件 KV；缺失时初始化，损坏时保留原件并报错，不能静默覆盖用户草稿。
 func (m *Manager) loadKV(pluginID string) (map[string]json.RawMessage, error) {
 	data, err := os.ReadFile(m.kvPath(pluginID))
 	if err != nil {
@@ -172,7 +185,10 @@ func (m *Manager) loadKV(pluginID string) (map[string]json.RawMessage, error) {
 	}
 	out := map[string]json.RawMessage{}
 	if err := json.Unmarshal(data, &out); err != nil {
-		return map[string]json.RawMessage{}, nil
+		return nil, fmt.Errorf("插件数据损坏，已保留原文件，请从备份恢复: %w", err)
+	}
+	if out == nil {
+		return nil, fmt.Errorf("插件数据不是键值表，已保留原文件，请从备份恢复")
 	}
 	return out, nil
 }

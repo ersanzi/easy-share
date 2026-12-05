@@ -4,9 +4,8 @@
 知识服务重启后 overlay 仍在（数据目录持久化）；控制面保存时同步推送到
 PUT /admin/ai-config（X-Service-Secret 头），推送失败由控制面提示重存。
 
-覆盖字段（缺省=沿用 .env）：llmBaseUrl / llmModel / llmApiKey /
-asrEnabled / asrSpeakerEnabled。embedding/rerank 刻意不开放——改 dim 会
-损坏既有向量索引，属部署期配置。
+LLM、Embedding、Rerank 的服务商地址、模型与密钥均可管理；Embedding
+空间变化由服务容器在写入前校验，不能与既有向量混用。
 """
 from __future__ import annotations
 
@@ -24,6 +23,13 @@ OVERRIDABLE_FIELDS = (
     "llm_base_url",
     "llm_model",
     "llm_api_key",
+    "embedding_base_url",
+    "embedding_model",
+    "embedding_api_key",
+    "embedding_dim",
+    "rerank_base_url",
+    "rerank_model",
+    "rerank_api_key",
     "asr_enabled",
     "asr_speaker_enabled",
 )
@@ -69,7 +75,7 @@ def apply_overlay(settings: Settings, overlay: dict) -> Settings:
     }
     if not updates:
         return settings
-    return settings.model_copy(update=updates)
+    return Settings(_env_file=None, **(settings.model_dump() | updates))
 
 
 def masked_key(key: str) -> str:
@@ -87,15 +93,28 @@ def normalize_overlay(raw: dict) -> tuple[dict, list[str]]:
     """
     errors: list[str] = []
     clean: dict = {}
-    for field in ("llm_base_url", "llm_model"):
-        value = (raw.get(field) or "").strip()
-        if value and not value.startswith(("http://", "https://")) and field == "llm_base_url":
-            errors.append("llmBaseUrl 必须以 http:// 或 https:// 开头")
-            continue
-        clean[field] = value
-    key = (raw.get("llm_api_key") or "").strip()
-    if key:
-        clean["llm_api_key"] = key
+    from urllib.parse import urlsplit
+
+    for capability in ("llm", "embedding", "rerank"):
+        for suffix in ("base_url", "model", "api_key"):
+            field = f"{capability}_{suffix}"
+            if field not in raw:
+                continue
+            value = (raw[field] or "").strip()
+            if suffix == "base_url" and value:
+                url = urlsplit(value)
+                if url.scheme not in {"http", "https"} or not url.hostname or url.username or url.password:
+                    errors.append(f"{capability} 服务地址必须是无内嵌凭据的 HTTP(S) 地址")
+                    continue
+            # 所有密钥留空都保留当前值，不能作为清除指令。
+            if suffix != "api_key" or value:
+                clean[field] = value
+    if raw.get("embedding_dim") is not None:
+        dim = raw["embedding_dim"]
+        if isinstance(dim, bool) or not isinstance(dim, int) or not 1 <= dim <= 65536:
+            errors.append("Embedding 向量维度必须是 1 到 65536 的整数")
+        else:
+            clean["embedding_dim"] = dim
     for field in ("asr_enabled", "asr_speaker_enabled"):
         if field in raw and raw[field] is not None:
             clean[field] = bool(raw[field])

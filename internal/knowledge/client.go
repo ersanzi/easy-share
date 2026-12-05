@@ -144,6 +144,8 @@ type DocumentView struct {
 
 // DocumentSummary 知识库清单一行：最新任务状态 + 最近一次成功版本。
 type DocumentSummary struct {
+	CanRetry      bool    `json:"can_retry"`
+	RetryCount    int     `json:"retry_count"`
 	CanDownload   bool    `json:"can_download"`
 	JobID         string  `json:"job_id"`
 	FileID        string  `json:"file_id"`
@@ -203,8 +205,9 @@ func (client *Client) Stats(ctx context.Context, token string, days int) (Knowle
 
 // Health 远端 /health 中面板关心的子集。
 type Health struct {
-	Records   int    `json:"records"`
-	Documents int    `json:"documents"`
+	// 远端索引在存活探针中不统计，null 必须保留为未知，不能伪装成空库。
+	Records   *int   `json:"records"`
+	Documents *int   `json:"documents"`
 	LLM       string `json:"llm"`
 	WatchDirs int    `json:"watch_dirs"`
 }
@@ -355,13 +358,16 @@ func (client *Client) Documents(ctx context.Context, token string, limit int) (D
 
 // ProcessingJob 网盘文件入库任务；只返回任务展示字段，不向前端透出令牌或签名源地址。
 type ProcessingJob struct {
-	ID        string `json:"id"`
-	FileID    string `json:"file_id"`
-	VersionID string `json:"version_id"`
-	Filename  string `json:"filename"`
-	Status    string `json:"status"`
-	Stage     string `json:"stage"`
-	Progress  int    `json:"progress"`
+	RetryCount   int     `json:"retry_count"`
+	ErrorCode    *string `json:"error_code"`
+	ErrorMessage *string `json:"error_message"`
+	ID           string  `json:"id"`
+	FileID       string  `json:"file_id"`
+	VersionID    string  `json:"version_id"`
+	Filename     string  `json:"filename"`
+	Status       string  `json:"status"`
+	Stage        string  `json:"stage"`
+	Progress     int     `json:"progress"`
 }
 
 // ProcessDriveFile 按稳定文件身份与预期版本请求入库，来源和权限均由服务端核验。

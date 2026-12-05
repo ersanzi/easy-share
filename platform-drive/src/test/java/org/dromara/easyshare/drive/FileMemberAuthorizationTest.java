@@ -36,7 +36,7 @@ class FileMemberAuthorizationTest {
         EsSpaceMember actorGrant = new EsSpaceMember(); actorGrant.setPermission("write");
         when(spaceMembers.selectOne(any())).thenReturn(actorGrant);
         when(files.lockForPermissionUpdate(anyLong())).thenAnswer(call -> call.getArgument(0));
-        FeaturePermissionService features = new FeaturePermissionService(mock(EsUserPermissionMapper.class), userRoles, subjects, writes);
+        FeaturePermissionService features = new FeaturePermissionService(mock(EsUserPermissionMapper.class), userRoles, subjects, writes, PermissionTestFixtures.legacyBaseline());
         SpaceService spaces = new SpaceService(spaceMapper, spaceMembers, null, null, users, depts, features, subjects, writes);
         roles = new FileRoleService(members, files, spaces, users, depts, writes);
         EsFile file = new EsFile();

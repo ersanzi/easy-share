@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { vContentMotion } from '../directives/contentMotion'
-import type { TransferTask } from '../types/core'
+import type { RetryActionState, TransferTask } from '../types/core'
+import type { BatchTaskSummary } from '../utils/tasks'
+import TaskRetryControl from './TaskRetryControl.vue'
 import { core } from '../services/core'
 import {
   compareTasks,
@@ -11,7 +13,7 @@ import {
   taskActionLabel,
   taskAmountLabel,
   taskDirectionPath,
-  taskIsActive,
+  summarizeBatchTasks,
   taskIsTerminal,
   taskKind,
   taskKindLabel,
@@ -21,27 +23,21 @@ import {
   taskTimestamp,
 } from '../utils/tasks'
 
-const props = defineProps<{ tasks: TransferTask[] }>()
+const props = withDefaults(defineProps<{ tasks: TransferTask[]; retryStates?: Record<string, RetryActionState> }>(), { retryStates: () => ({}) })
 defineEmits<{
   accept: [id: string]
   acceptAs: [id: string]
   reject: [id: string]
   clear: []
   delete: [id: string]
+  retry: [id: string]
 }>()
 
-interface BatchGroup {
+interface BatchGroup extends BatchTaskSummary {
   type: 'batch'
   id: string
   batchId: string
   tasks: TransferTask[]
-  totalBytes: number
-  transferredBytes: number
-  completedCount: number
-  failedCount: number
-  activeCount: number
-  priority: number
-  timestamp: number
 }
 
 interface SingleTask {
@@ -80,13 +76,7 @@ const displayEntries = computed<DisplayEntry[]>(() => {
       id: `batch:${batchId}`,
       batchId,
       tasks,
-      totalBytes: tasks.reduce((sum, task) => sum + task.totalBytes, 0),
-      transferredBytes: tasks.reduce((sum, task) => sum + task.transferredBytes, 0),
-      completedCount: tasks.filter(task => task.status === 'completed').length,
-      failedCount: tasks.filter(task => taskIsTerminal(task.status) && task.status !== 'completed').length,
-      activeCount: tasks.filter(task => taskIsActive(task.status)).length,
-      priority: Math.min(...tasks.map(taskPriority)),
-      timestamp: Math.max(...tasks.map(taskTimestamp)),
+      ...summarizeBatchTasks(tasks),
     })
   }
 
@@ -115,6 +105,7 @@ const batchProgress = (group: BatchGroup) => group.totalBytes
 const batchLabel = (group: BatchGroup) => {
   const total = group.tasks.length
   if (group.completedCount === total) return `已完成 ${total} 个文件`
+  if (group.interruptedCount) return `${group.completedCount}/${total} 完成 · ${group.interruptedCount} 已中断`
   if (group.failedCount > 0 && group.activeCount === 0 && group.completedCount + group.failedCount === total) {
     return `${group.completedCount} 完成 · ${group.failedCount} 未完成`
   }
@@ -161,7 +152,7 @@ const canConfirmReceive = (task: TransferTask) =>
 
     <div v-else class="transfer-list">
       <!-- 事件流以新对象替换任务；未变化的行复用 VNode，进度更新不重建整张长表。 -->
-      <template v-for="entry in displayEntries" :key="entry.id" v-memo="[entry.type === 'task' ? entry.task : entry]">
+      <template v-for="entry in displayEntries" :key="entry.id" v-memo="[entry.type === 'task' ? entry.task : entry, entry.type === 'task' ? retryStates[entry.task.id] : JSON.stringify(entry.tasks.map(item => retryStates[item.id]))]">
         <div v-if="entry.type === 'batch'" class="batch-group">
           <div class="batch-header">
             <div class="batch-info">
@@ -177,7 +168,7 @@ const canConfirmReceive = (task: TransferTask) =>
             <i :style="{ transform: `scaleX(${batchProgress(entry) / 100})` }" />
           </div>
           <div class="batch-items">
-            <article v-for="item in entry.tasks" :key="item.id" v-memo="[item]" class="transfer-row compact" :data-task-id="item.id">
+            <article v-for="item in entry.tasks" :key="item.id" v-memo="[item, retryStates[item.id]]" class="transfer-row compact" :data-task-id="item.id">
               <div class="file-icon" aria-hidden="true">
                 <svg viewBox="0 0 24 24"><path d="M6 2h8l5 5v15H6z"/><path d="M14 2v6h6"/></svg>
                 <span :class="['task-kind-marker', taskKind(item)]"><svg viewBox="0 0 16 16"><path :d="taskDirectionPath(item)"/></svg></span>
@@ -203,6 +194,7 @@ const canConfirmReceive = (task: TransferTask) =>
                   </div>
                   <button v-if="taskIsTerminal(item.status)" class="delete-btn" type="button" :aria-label="`删除记录 ${item.fileName}`" @click="$emit('delete', item.id)">×</button>
                 </div>
+                <TaskRetryControl :task="item" :state="retryStates[item.id]" @retry="$emit('retry', $event)" />
               </div>
             </article>
           </div>
@@ -242,6 +234,7 @@ const canConfirmReceive = (task: TransferTask) =>
               </div>
               <button v-if="taskIsTerminal(entry.task.status)" class="delete-btn" type="button" :aria-label="`删除记录 ${entry.task.fileName}`" @click="$emit('delete', entry.task.id)">×</button>
             </div>
+            <TaskRetryControl :task="entry.task" :state="retryStates[entry.task.id]" @retry="$emit('retry', $event)" />
           </div>
         </article>
       </template>

@@ -34,7 +34,7 @@ func (m *Manager) HTTPHandler(sdkFS fs.FS) http.Handler {
 		// 公共 SDK 分支。
 		if strings.HasPrefix(path, sdkMountPath) {
 			file := strings.TrimPrefix(path, sdkMountPath)
-			if file == "" || strings.Contains(file, "..") {
+			if !fs.ValidPath(file) || strings.ContainsAny(file, ":\\") {
 				http.NotFound(w, r)
 				return
 			}
@@ -45,6 +45,7 @@ func (m *Manager) HTTPHandler(sdkFS fs.FS) http.Handler {
 			}
 			w.Header().Set("Content-Type", contentTypeFor(file))
 			w.Header().Set("Cache-Control", "no-store")
+			w.Header().Set("X-Content-Type-Options", "nosniff")
 			_, _ = w.Write(data)
 			return
 		}
@@ -66,41 +67,56 @@ func (m *Manager) HTTPHandler(sdkFS fs.FS) http.Handler {
 		if len(parts) == 2 && parts[1] != "" {
 			rel = parts[1]
 		}
-		// 路径清洗：解出的最终路径必须落在插件目录内（防穿越）。
-		pluginRoot := m.pluginDir(id)
-		full := filepath.Join(pluginRoot, filepath.FromSlash(rel))
-		cleanRoot := filepath.Clean(pluginRoot)
-		if full != cleanRoot && !strings.HasPrefix(full, cleanRoot+string(filepath.Separator)) {
+		// 路径在边界上只接受规范相对名，避免清洗后绕过私有文件规则。
+		if !fs.ValidPath(rel) || strings.ContainsAny(rel, ":\\") {
 			http.NotFound(w, r)
 			return
 		}
+		pluginRoot := m.pluginDir(id)
 		if rel == "manifest.json" || strings.HasPrefix(rel, ".staging") {
 			// manifest 走 API（PluginList 已含信息），staging 目录不可访问。
 			http.NotFound(w, r)
 			return
 		}
-		stat, err := os.Stat(full)
+		// 根目录句柄同时阻止符号链接逃逸；打开文件后流式响应，不把大资源读入内存。
+		root, err := os.OpenRoot(pluginRoot)
 		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		defer root.Close()
+		file, err := root.Open(rel)
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		stat, err := file.Stat()
+		if err != nil {
+			_ = file.Close()
 			http.NotFound(w, r)
 			return
 		}
 		if stat.IsDir() {
 			// 目录回退 index.html（与插件入口约定一致）。
-			full = filepath.Join(full, "index.html")
-			if _, err := os.Stat(full); err != nil {
+			_ = file.Close()
+			rel += "/index.html"
+			file, err = root.Open(rel)
+			if err != nil {
+				http.NotFound(w, r)
+				return
+			}
+			stat, err = file.Stat()
+			if err != nil {
+				_ = file.Close()
 				http.NotFound(w, r)
 				return
 			}
 		}
-		data, err := os.ReadFile(full)
-		if err != nil {
-			http.NotFound(w, r)
-			return
-		}
-		w.Header().Set("Content-Type", contentTypeFor(full))
+		defer file.Close()
+		w.Header().Set("Content-Type", contentTypeFor(rel))
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
-		_, _ = w.Write(data)
+		http.ServeContent(w, r, stat.Name(), stat.ModTime(), file)
 	})
 }
 

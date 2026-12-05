@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { vContentMotion } from '../directives/contentMotion'
-import type { TransferTask } from '../types/core'
+import type { RetryActionState, TransferTask } from '../types/core'
+import TaskRetryControl from './TaskRetryControl.vue'
 import { core } from '../services/core'
 import {
   compareTasks,
@@ -21,14 +22,17 @@ const props = withDefaults(defineProps<{
   tasks: TransferTask[]
   open?: boolean
   limit?: number
+  retryStates?: Record<string, RetryActionState>
 }>(), {
   limit: 8,
   open: true,
+  retryStates: () => ({}),
 })
 
 const emit = defineEmits<{
   close: []
   viewAll: []
+  retry: [id: string]
 }>()
 
 const closeButton = ref<HTMLButtonElement | null>(null)
@@ -174,6 +178,7 @@ onBeforeUnmount(() => {
               </div>
 
               <!-- 完成后的两个落点动作；下载到应用内才有的闭环（原先浏览器下载没有） -->
+              <TaskRetryControl :task="item" :state="retryStates[item.id]" @retry="emit('retry', $event)" />
               <div v-if="item.status === 'completed' && item.localPath" class="row-actions activity-actions">
                 <button class="secondary-button compact" type="button" @click="openLocalFile(item)">打开文件</button>
                 <button class="secondary-button compact" type="button" @click="showInFolder(item)">打开所在文件夹</button>

@@ -1,51 +1,53 @@
-# 部署日 Checklist（照着打勾）
+# 企业部署 / 恢复验收 Checklist
 
-> 本页是**执行序**，只列动作与验收点；命令细节以 [`README.md`](README.md)（Linux 服务器侧）
-> 与 [`docs/company-rollout-guide.md`](../../docs/company-rollout-guide.md)（Windows 机器当服务器/使用指引）为准。
-> 全部勾完即部署完成、进入两周观察期。创建：2026-10-11。
+> 每项记录实际环境、版本、执行人、时间及退出码。替身测试通过不能代替以下现场验收。
+> 2026-11-26 本任务未执行真实部署、备份、恢复、生产连通性验证、Go/Java 测试或 CI。
 
-## 0. 前一天（开发机）
+## 上线前
 
-- [ ] 服务器 IP 已确定，同事网段可达（`ping` / `curl http://<IP>:8090` 通）
-- [ ] 本仓已推送 Gitee（服务器 clone 走 Gitee）：`git push origin dev`
-- [ ] 公司版安装包已产出：`powershell -ExecutionPolicy Bypass -File scripts\build.ps1 -PlatformUrl http://<IP>:8090`（v0.2.0+，先别发群）
-- [ ] 开发机能 ssh 到服务器（首次配免密：README §二·2）
+- [ ] 两套发布 workflow 显式配置 `vars.PLATFORM_URL` 为非 loopback HTTPS origin；空配置、公网/内网 HTTP、凭据/路径/query/fragment 均在构建前失败。
+- [ ] 固定产品提交/JAR SHA-256、RuoYi 上游提交、运行镜像内容 ID；留存变更前配置。
+- [ ] `check-config` 通过；旧凭据已在服务端完成轮换后才更新 env，没有用新随机值冒充旧数据密码。
+- [ ] 保留实际 Compose 项目名和原有数据卷；禁止换名字新建空卷当成升级。
+- [ ] 知识持久状态已在停机条件下迁移到 `state/knowledge`，SQLite WAL/SHM、索引、会议、运行配置齐全。
+- [ ] 非 root `easyshare` 用户、只读系统目录、持久目录最小写权限和服务重启有效。
+- [ ] 控制面、知识、S3 三域名 HTTPS 可达，内部 CA 被客户端信任，预签名 Host/查询串经过代理不变。
+- [ ] PG/Redis/9001/知识/控制面默认仅本机；外部入口仅经批准代理，实验/调试/知识本地账号路由不暴露。
+- [ ] 新库随机初始管理员口令已安全交接；上游示例账号已停用；员工在组织控制面管理，未创建知识本地账号。
 
-## 1. 服务器：基础设施 + 控制面（约 20 分钟）
+## 上传协议切换（必须同批）
 
-- [ ] 前置齐备：docker（含 compose 插件）、git、python3.11+
-- [ ] `git clone https://gitee.com/liilaifeng/easy-share.git /opt/easyshare/repo`
-- [ ] `bash /opt/easyshare/repo/deploy/server-linux/deploy.sh`（幂等；会问 LLM/Embedding key、入库目录、账号口令）
-- [ ] `docker compose ps` 五容器全 healthy；`curl http://127.0.0.1:8000/health` 与 `curl http://127.0.0.1:8090/auth/tenant/list` 均应答
-- [ ] **RustFS 已升 1.0.1 稳定版**（compose 已钉）：`docker compose pull rustfs` 需服务器可达 Docker Hub——不通则本机离线导入镜像；起后重验**存储三路**：
-  - [ ] 预签名直传：桌面端登录后上传文件成功
-  - [ ] 「此电脑」挂载盘：空间盘出现、上传/下载正常
-  - [ ] 知识服务：文档入库后 /lab 能查到
-- [ ] 防火墙：8000 / 8090 / **9000** 对同事网段放行（9000 是预签名直传必经）；9001 控制台收口到办公网段
-- [ ] 开发机投递控制面：`ship-control-plane.ps1 -SshTarget root@<IP>`（DDL 幂等自动重放，探活 200 即成）
+- [ ] 核对所有旧实例实际配置及已签发 PUT/分片 URL 的最大 TTL 上界；通过 `quiesce --confirm-old-presign-max-ttl-seconds N` 显式保证 N 覆盖该上界，不能用新版本的 15 分钟限制代替核验。
+- [ ] 停用旧客户端，`quiesce` 已停止知识、控制面和 RustFS；记录 `drained_since`、确认 TTL 和 `release_after`。
+- [ ] 已等待完整的已确认旧签名最大 TTL（至少 900 秒，可更长）；即使轮换凭据仍等满。期间写服务没有重启，缺少 TTL 确认字段的旧维护日志未被复用。
+- [ ] SQL 清单动态包含 `easyshare-upload-publication.sql`，紧随 `easyshare-upload-session.sql`；其余新增迁移都在清单中。
+- [ ] 所有 SQL 文件存在、hash 相符；部分 schema/缺表/缺列/SQL 错误返回非零，发布未继续。
+- [ ] 控制面/桌面配套升级已确认，没有混跑旧写协议。
+- [ ] 新容器 JAR SHA-256 与发布标签一致，真实登录/业务接口成功；404/302/HTML/业务错误没有被当作成功。
+- [ ] 知识 `GET /ready` 为 HTTP 200 且 `status=ready`；503/not_ready/404 不放行，未用 `/health` 存活诊断代替业务就绪。
+- [ ] `resume` 和 `health` 通过，抽验上传→封存→下载、版本还原、回收恢复、SSO、知识权限。
+- [ ] 升级失败保留停写和现场；没有以换回 JAR 伪装数据库回滚。
 
-## 2. 管理配置（客户端管理页）
+## 备份 / 恢复演练（隔离环境）
 
-- [ ] admin 默认口令**立即修改**（默认 admin/admin123）
-- [ ] 建部门 + 批量开通同事账号（控制面一套即可：SSO 已开启，知识服务自动认控制面令牌并按需建档；仅 WPS/浏览器用户仍需同名本地知识服务账号，deploy.sh 向导已代劳）
-- [ ] 管理页「服务配置」登记 `http://<IP>:8000`（不登记也行，客户端同主机 `:8000` 推导兜底）
-- [ ] 按需：共享空间按部门授权 / 文档级可见部门（visible_depts）
+- [ ] 先做 `backup`，确认写入口在同一维护窗口全部暂停、无旁路数据库/对象写入。
+- [ ] 覆盖 PG 原卷/逻辑库/角色、Redis、RustFS **完整原卷**、知识持久状态、运行代码/依赖快照、配置/JAR/SQL。
+- [ ] 核对 RustFS staging、sealed/content、历史版本、回收路径和内部元数据均在归档内。
+- [ ] 注入磁盘满/导出失败/停机失败，返回非零；失败没有可发布清单；服务按原状态解冻。
+- [ ] 注入解冻失败、SIGTERM、断电后恢复，日志保留且 `thaw` 可处置；备份监控不是绿色。
+- [ ] `verify-backup` 全量校验通过；改动任一字节或缺任一文件必须失败。
+- [ ] `copy-backup` 异机接收后重算并原子发布；传输中断只留 partial。
+- [ ] 恢复前人工确认目标身份，错误身份、已有容器/卷/配置/状态/其他数据默认拒绝。
+- [ ] 隔离恢复成功后保持停机；失败保持 `restore-incomplete.json`，没有半套服务对外。
+- [ ] 目标加载相同镜像内容 ID，知识 venv 按快照重建；调整域名/CA 后 `resume`。
+- [ ] 对照恢复前抽样核验对象正文 hash、历史版本、封存/暂存会话、PG 元数据、权限、知识索引和任务状态。
+- [ ] 记录实际 RPO/RTO；本脚本不承诺未经演练的恢复时间。
 
-## 3. 同事端分发
+## 监控与回归
 
-- [ ] 分发清单六项过一遍（README §二·3 末尾；杀软加白、[`同事上手指南`](../../docs/company-desktop-guide.md) 发群）
-- [ ] 首台机器陪装：安装器**防火墙 UAC 询问选「是」**（否则局域网互传搜不到设备）
-- [ ] 首台机器端到端：登录（账号已预填）→「知识」页免手填直接问 → 网盘上传 → 此电脑空间盘出现
-
-## 4. 观察期启动（两周）
-
-- [ ] 真实文档放入监听目录，约 1 分钟后 /lab 或驾驶舱可见入库
-- [ ] WPS 真机冒烟：`install_wps_addon.ps1 -ServerUrl http://<IP>:8000`，选中段落「查知识」出引用
-- [ ] （可选）MinerU 冒烟：部署 mineru-api 后放扫描件 PDF 走深度解析
-- [ ] 每周在服务器跑 `python knowledge/scripts/weekly_report.py --days 7`；两周后据周报做观察期决策
-
-## 出问题
-
-- 知识服务更新失败：`update.sh` 自动回退；控制面：`cp ruoyi-admin.jar.bak ruoyi-admin.jar && docker compose up -d --no-deps ruoyi`
-- 日志：知识服务 `journalctl -u easyshare-knowledge -f`；控制面 `docker logs -f easyshare-ruoyi`
-- 排障手册：[`docs/troubleshooting.md`](../../docs/troubleshooting.md)
+- [ ] `health` / `monitor` JSON 和 Prometheus 输出能被运维系统调用，失败退出码被保留。
+- [ ] `easyshare_backup_ok` 最近失败、超期、从未成功、维护状态均能告警；监控采集超时也告警。
+- [ ] 独立后端 workflow Go 测试已实际执行。
+- [ ] Java 固定上游 checkout 可获取、Maven 测试实际执行；Surefire 有非零执行数，缺报告/全跳过不算绿。
+- [ ] 部署故障替身测试与 PowerShell/Bash 语法检查通过。
+- [ ] 只有取得上述真实证据后，才在企业验收记录中标记部署/恢复已演练。

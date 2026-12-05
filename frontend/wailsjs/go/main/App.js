@@ -14,8 +14,8 @@ export function AdminAiConfigGet() {
   return window['go']['main']['App']['AdminAiConfigGet']();
 }
 
-export function AdminAiConfigSave(arg1, arg2, arg3, arg4, arg5) {
-  return window['go']['main']['App']['AdminAiConfigSave'](arg1, arg2, arg3, arg4, arg5);
+export function AdminAiConfigSave(arg1) {
+  return window['go']['main']['App']['AdminAiConfigSave'](arg1);
 }
 
 export function AdminAssignRoles(arg1, arg2) {
@@ -58,6 +58,22 @@ export function AdminListUsers(arg1, arg2) {
   return window['go']['main']['App']['AdminListUsers'](arg1, arg2);
 }
 
+export function AdminPermissionAudit(arg1) {
+  return window['go']['main']['App']['AdminPermissionAudit'](arg1);
+}
+
+export function AdminPermissionAuditExport(arg1) {
+  return window['go']['main']['App']['AdminPermissionAuditExport'](arg1);
+}
+
+export function AdminPermissionBaseline() {
+  return window['go']['main']['App']['AdminPermissionBaseline']();
+}
+
+export function AdminPermissionHandoverSummary(arg1) {
+  return window['go']['main']['App']['AdminPermissionHandoverSummary'](arg1);
+}
+
 export function AdminPermissionMembers() {
   return window['go']['main']['App']['AdminPermissionMembers']();
 }
@@ -72,6 +88,10 @@ export function AdminRegisterEnabled() {
 
 export function AdminResetPassword(arg1, arg2) {
   return window['go']['main']['App']['AdminResetPassword'](arg1, arg2);
+}
+
+export function AdminSavePermissionBaseline(arg1) {
+  return window['go']['main']['App']['AdminSavePermissionBaseline'](arg1);
 }
 
 export function AdminSavePermissionRole(arg1) {
@@ -326,6 +346,10 @@ export function KnowledgeProcessDriveFile(arg1, arg2) {
   return window['go']['main']['App']['KnowledgeProcessDriveFile'](arg1, arg2);
 }
 
+export function KnowledgeRetryJob(arg1, arg2) {
+  return window['go']['main']['App']['KnowledgeRetryJob'](arg1, arg2);
+}
+
 export function KnowledgeStatus() {
   return window['go']['main']['App']['KnowledgeStatus']();
 }
@@ -544,6 +568,10 @@ export function RemoveAvatar() {
 
 export function ReportFrontendError(arg1, arg2) {
   return window['go']['main']['App']['ReportFrontendError'](arg1, arg2);
+}
+
+export function RetryTask(arg1) {
+  return window['go']['main']['App']['RetryTask'](arg1);
 }
 
 export function SaveServiceConfig(arg1) {

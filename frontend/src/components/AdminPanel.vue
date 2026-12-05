@@ -3,12 +3,21 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { core } from '../services/core'
 import { presenceMotion, vContentMotion } from '../directives/contentMotion'
 import FileMemberEditor from './FileMemberEditor.vue'
+import PermissionGovernancePanel from './PermissionGovernancePanel.vue'
+import { EventsOn } from '../../wailsjs/runtime/runtime'
 import { useConfirm } from '../composables/useConfirm'
 import { ADMIN_SCOPE_LABELS, QUOTA_UNLIMITED, QUOTA_UNSET, type AdminDept, type AdminMember, type AdminRole, type AdminSharedMember, type AuthUser, type Capacity, type FeatureFlags, type KnowledgeStats, type ManagedUser, type SharedFileEntry, type Space } from '../types/core'
 
-type Tab = 'overview' | 'accounts' | 'spaces' | 'permissions'
+type Tab = 'overview' | 'accounts' | 'spaces' | 'permissions' | 'governance'
 
 const tab = ref<Tab>('accounts')
+const governanceVisited = ref(false)
+const governanceBusy = ref(false)
+const governanceIdentity = ref(0)
+const openGovernance = () => {
+  if (identityLoading.value || identityError.value || !currentUser.value) return
+  governanceVisited.value = true; tab.value = 'governance'
+}
 let disposed = false
 let spacesRevision = 0, permissionRevision = 0, rolesRevision = 0, filesRevision = 0, usersRevision = 0, deptRevision = 0
 let noticeTimer: ReturnType<typeof setTimeout> | undefined
@@ -16,7 +25,7 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(noticeTimer) })
 const identityLoading = ref(true)
 const identityError = ref('')
 // 管理范围来自控制面：超管（RuoYi superadmin）看全部标签页；
-// 子管理员（任一管理范围档位）只有「权限」页，成员由服务端按范围档位裁剪。
+// 子管理员（任一管理范围档位）可看「权限 / 治理」，成员由服务端按范围档位裁剪。
 const currentUser = ref<AuthUser | null>(null)
 const isSuper = computed(() => currentUser.value?.isAdmin === true)
 const users = ref<ManagedUser[]>([])
@@ -389,7 +398,7 @@ const submitServiceConfig = async () => {
   }
 }
 
-// AI 能力配置（管理端配置化）：LLM 与听记开关，控制面 sys_config 为权威，
+// AI 能力配置：LLM、Embedding、Rerank 与听记开关，控制面 sys_config 为权威，
 // 保存后控制面推送知识服务热生效；推送失败只提示，配置本身已保存。
 // 密钥掩码回显、留空保持不变。
 const ai = ref({
@@ -397,51 +406,88 @@ const ai = ref({
   llmModel: '',
   apiKeySet: false,
   apiKeyMasked: '',
+  embeddingBaseUrl: '',
+  embeddingModel: '',
+  embeddingDim: null as number | null,
+  embeddingApiKeySet: false,
+  embeddingApiKeyMasked: '',
+  rerankBaseUrl: '',
+  rerankModel: '',
+  rerankApiKeySet: false,
+  rerankApiKeyMasked: '',
   asrEnabled: null as boolean | null,
   asrSpeakerEnabled: null as boolean | null,
 })
 const aiApiKey = ref('')
+const embeddingApiKey = ref('')
+const rerankApiKey = ref('')
+const retrievalModels = [
+  { id: 'embedding', label: '语义检索（Embedding）', baseUrl: 'embeddingBaseUrl', model: 'embeddingModel', keySet: 'embeddingApiKeySet', masked: 'embeddingApiKeyMasked' },
+  { id: 'rerank', label: '结果精排（Rerank，可选）', baseUrl: 'rerankBaseUrl', model: 'rerankModel', keySet: 'rerankApiKeySet', masked: 'rerankApiKeyMasked' },
+] as const
 const aiBusy = ref(false)
 const aiReady = ref(false)
 const aiPush = ref('')
 const aiPushOk = ref(true)
+let aiRevision = 0
 
 const loadAiConfig = async () => {
+  const revision = ++aiRevision, identity = identityRevision
   try {
     const vo = await core.adminAiConfigGet()
-    if (disposed) return
+    if (disposed || revision !== aiRevision || identity !== identityRevision || !isSuper.value) return
     aiReady.value = true
     ai.value = {
       llmBaseUrl: vo.llmBaseUrl,
       llmModel: vo.llmModel,
       apiKeySet: vo.apiKeySet,
       apiKeyMasked: vo.apiKeyMasked,
+      embeddingBaseUrl: vo.embeddingBaseUrl ?? '',
+      embeddingModel: vo.embeddingModel ?? '',
+      embeddingDim: vo.embeddingDim ?? null,
+      embeddingApiKeySet: vo.embeddingApiKeySet ?? false,
+      embeddingApiKeyMasked: vo.embeddingApiKeyMasked ?? '',
+      rerankBaseUrl: vo.rerankBaseUrl ?? '',
+      rerankModel: vo.rerankModel ?? '',
+      rerankApiKeySet: vo.rerankApiKeySet ?? false,
+      rerankApiKeyMasked: vo.rerankApiKeyMasked ?? '',
       asrEnabled: vo.asrEnabled,
       asrSpeakerEnabled: vo.asrSpeakerEnabled,
     }
     aiApiKey.value = ''
+    embeddingApiKey.value = ''
+    rerankApiKey.value = ''
   } catch (e) {
-    fail(e)
+    if (revision === aiRevision && identity === identityRevision) fail(e)
   }
 }
 
 const submitAiConfig = async () => {
   if (aiBusy.value || !aiReady.value) return
+  const identity = identityRevision
   aiBusy.value = true; aiPush.value = ''; message.value = ''
   try {
-    const vo = await core.adminAiConfigSave(
-      ai.value.llmBaseUrl.trim(),
-      ai.value.llmModel.trim(),
-      aiApiKey.value.trim(),
-      ai.value.asrEnabled,
-      ai.value.asrSpeakerEnabled,
-    )
+    const vo = await core.adminAiConfigSave({
+      llmBaseUrl: ai.value.llmBaseUrl.trim(),
+      llmModel: ai.value.llmModel.trim(),
+      llmApiKey: aiApiKey.value.trim(),
+      embeddingBaseUrl: ai.value.embeddingBaseUrl.trim(),
+      embeddingModel: ai.value.embeddingModel.trim(),
+      embeddingApiKey: embeddingApiKey.value.trim(),
+      embeddingDim: null,
+      rerankBaseUrl: ai.value.rerankBaseUrl.trim(),
+      rerankModel: ai.value.rerankModel.trim(),
+      rerankApiKey: rerankApiKey.value.trim(),
+      asrEnabled: ai.value.asrEnabled,
+      asrSpeakerEnabled: ai.value.asrSpeakerEnabled,
+    })
+    if (disposed || identity !== identityRevision || !isSuper.value) return
     aiPushOk.value = vo.pushed
     aiPush.value = vo.pushed ? '已保存并推送知识服务，配置热生效' : `已保存（未推送：${vo.pushError}）`
     notify(aiPushOk.value ? 'AI 配置已保存并热生效' : 'AI 配置已保存，暂未推送')
     await loadAiConfig()
   } catch (e) {
-    fail(e)
+    if (identity === identityRevision) fail(e)
   } finally {
     aiBusy.value = false
   }
@@ -500,15 +546,17 @@ const initial = (user: ManagedUser) => {
   return name ? Array.from(name)[0] : '?'
 }
 
+let identityRevision = 0
 const initialize = async () => {
+  const request = ++identityRevision
   identityLoading.value = true; identityError.value = ''
   try {
     const user = await core.currentUser()
-    if (disposed) return
+    if (disposed || request !== identityRevision) return
     if (!user?.loggedIn || (!user.isAdmin && (!user.adminScope || user.adminScope === 'none'))) throw new Error('当前账号没有管理权限')
     currentUser.value = user
-  } catch (e) { identityError.value = e instanceof Error ? e.message : String(e); return }
-  finally { identityLoading.value = false }
+  } catch (e) { if (!disposed && request === identityRevision) identityError.value = e instanceof Error ? e.message : String(e); return }
+  finally { if (!disposed && request === identityRevision) identityLoading.value = false }
   if (isSuper.value) {
     void load()
     void loadRegisterSwitch()
@@ -517,7 +565,7 @@ const initialize = async () => {
     void loadSpaces()
     void loadDepts()
   } else {
-    // 子管理员只有权限矩阵；账号/空间接口在控制面按超管拒绝，不能一进来就去撞
+    // 子管理员默认进入权限矩阵；账号/空间接口仅超管可用。
     tab.value = 'permissions'
   }
   // 权限矩阵按需加载：旧版控制面没有 /admin/members，超管停在账号页时不该先报一次错
@@ -526,10 +574,24 @@ const initialize = async () => {
     void loadRoles()
   }
 }
-onMounted(initialize)
+const stopIdentityEvents: (() => void)[] = []
+const invalidateIdentity = () => {
+  // 身份事件立即移除治理组件，先阻断旧账号回填，再重新读取管理资格。
+  ++identityRevision; ++governanceIdentity.value
+  ++aiRevision; aiReady.value = false; aiApiKey.value = ''; embeddingApiKey.value = ''; rerankApiKey.value = ''; aiPush.value = ''
+  ++spacesRevision; ++permissionRevision; ++rolesRevision; ++filesRevision; ++usersRevision; ++deptRevision; ++overviewRevision
+  currentUser.value = null; governanceVisited.value = false; governanceBusy.value = false
+  identityLoading.value = true; message.value = ''; tab.value = 'accounts'
+}
+onMounted(() => {
+  for (const event of ['auth:restored', 'auth:user-updated']) stopIdentityEvents.push(EventsOn(event, () => { invalidateIdentity(); void initialize() }))
+  stopIdentityEvents.push(EventsOn('auth:expired', () => { invalidateIdentity(); identityLoading.value = false; identityError.value = '登录已失效，请重新登录。' }))
+  void initialize()
+})
+onBeforeUnmount(() => { ++identityRevision; stopIdentityEvents.forEach(stop => stop()) })
 // ═══ 权限：角色组 + 成员矩阵 ═══
 // 角色把五项开关打包给一批人，成员挂了角色就按角色裁决（服务端取并集），逐账号开关不再生效；
-// 没有角色的成员沿用逐账号矩阵，「缺行 = 全开」。子管理员只能看/改本部门成员的逐账号开关，
+// 没有角色时使用单独授权或安全基线；子管理员仅能读写管理范围内的逐账号开关。
 // 角色本身跨部门，只有超管能增删改与分配。
 type FeatureKey = 'knowledge' | 'meeting' | 'drive' | 'shared' | 'plugin'
 const featureLabels: { key: FeatureKey; label: string }[] = [
@@ -760,26 +822,29 @@ const roleSummary = (role: AdminRole) => {
         <button
           v-if="isSuper"
           :class="['admin-tab', tab === 'overview' ? 'active' : '']"
-          type="button" role="tab" :disabled="memberFileBusy || !!permissionBusy || roleBusy || deptBusy || !!busyId" :aria-selected="tab === 'overview'" :tabindex="tab === 'overview' ? 0 : -1"
+          type="button" role="tab" :disabled="governanceBusy || memberFileBusy || !!permissionBusy || roleBusy || deptBusy || !!busyId" :aria-selected="tab === 'overview'" :tabindex="tab === 'overview' ? 0 : -1"
           @click="tab = 'overview'"
         >概览</button>
         <button
           v-if="isSuper"
           :class="['admin-tab', tab === 'accounts' ? 'active' : '']"
-          type="button" role="tab" :disabled="memberFileBusy || !!permissionBusy || roleBusy || deptBusy || !!busyId" :aria-selected="tab === 'accounts'" :tabindex="tab === 'accounts' ? 0 : -1"
+          type="button" role="tab" :disabled="governanceBusy || memberFileBusy || !!permissionBusy || roleBusy || deptBusy || !!busyId" :aria-selected="tab === 'accounts'" :tabindex="tab === 'accounts' ? 0 : -1"
           @click="tab = 'accounts'"
         >账号</button>
         <button
           v-if="isSuper"
           :class="['admin-tab', tab === 'spaces' ? 'active' : '']"
-          type="button" role="tab" :disabled="memberFileBusy || !!permissionBusy || roleBusy || deptBusy || !!busyId" :aria-selected="tab === 'spaces'" :tabindex="tab === 'spaces' ? 0 : -1"
+          type="button" role="tab" :disabled="governanceBusy || memberFileBusy || !!permissionBusy || roleBusy || deptBusy || !!busyId" :aria-selected="tab === 'spaces'" :tabindex="tab === 'spaces' ? 0 : -1"
           @click="tab = 'spaces'"
         >空间</button>
         <button
           :class="['admin-tab', tab === 'permissions' ? 'active' : '']"
-          type="button" role="tab" :disabled="memberFileBusy || !!permissionBusy || roleBusy || deptBusy || !!busyId" :aria-selected="tab === 'permissions'" :tabindex="tab === 'permissions' ? 0 : -1"
+          type="button" role="tab" :disabled="governanceBusy || memberFileBusy || !!permissionBusy || roleBusy || deptBusy || !!busyId" :aria-selected="tab === 'permissions'" :tabindex="tab === 'permissions' ? 0 : -1"
           @click="openPermissions"
         >权限</button>
+        <button :class="['admin-tab', tab === 'governance' ? 'active' : '']" type="button" role="tab"
+          :disabled="governanceBusy || memberFileBusy || !!permissionBusy || roleBusy || deptBusy || !!busyId"
+          :aria-selected="tab === 'governance'" :tabindex="tab === 'governance' ? 0 : -1" @click="openGovernance">治理</button>
       </div>
     </header>
 
@@ -954,22 +1019,24 @@ const roleSummary = (role: AdminRole) => {
         <header class="card-header">
           <div>
             <span class="section-label">AI 能力</span>
-            <h2>大模型与会议听记</h2>
+            <h2 id="adminAiHeading">模型服务与会议听记</h2>
           </div>
         </header>
         <p class="setting-hint">
           知识问答与会议听记共用的 AI 配置。保存后由控制面推送到知识服务热生效；
           服务不可达时仅保存，恢复后重新保存即可下发。密钥保存在公司服务器，界面只显示尾四位。
         </p>
+        <form aria-labelledby="adminAiHeading" @submit.prevent="submitAiConfig">
+        <p class="setting-hint">LLM 与 Embedding 接入 OpenAI 兼容服务，服务商和模型由管理员填写；Rerank 服务须提供 /rerank 接口。基础服务可在没有模型密钥时运行，语义检索与问答生成需配置模型并成功下发后才能使用。</p>
         <div class="setting-row">
-          <label class="setting-label" for="aiLlmBaseUrl">LLM 地址</label>
+          <label class="setting-label" for="aiLlmBaseUrl">LLM 服务商地址</label>
           <input
             id="aiLlmBaseUrl" :disabled="aiBusy || !aiReady"
             v-model="ai.llmBaseUrl"
             class="setting-input"
-            type="text"
+            type="url" name="llmBaseUrl" autocapitalize="none" :spellcheck="false"
             autocomplete="off"
-            placeholder="https://token.sensenova.cn/v1"
+            placeholder="服务商提供的 API 地址"
           />
         </div>
         <div class="setting-row">
@@ -980,21 +1047,49 @@ const roleSummary = (role: AdminRole) => {
             class="setting-input"
             type="text"
             autocomplete="off"
-            placeholder="deepseek-v4-flash"
+            placeholder="服务商提供的模型名称"
           />
         </div>
         <div class="setting-row">
           <label class="setting-label" for="aiLlmApiKey">LLM 密钥</label>
-          <p class="setting-hint">{{ ai.apiKeySet ? `已设置（${ai.apiKeyMasked}）` : '未设置' }}，留空保持不变</p>
+          <p id="llmKeyHint" class="setting-hint">{{ ai.apiKeySet ? `已设置（${ai.apiKeyMasked}）` : '未设置' }}，留空保持不变</p>
           <input
             id="aiLlmApiKey" :disabled="aiBusy || !aiReady"
             v-model="aiApiKey"
             class="setting-input"
-            type="password"
+            type="password" name="llmApiKey" aria-describedby="llmKeyHint"
             autocomplete="new-password"
             placeholder="留空保持不变"
           />
         </div>
+        <template v-for="group in retrievalModels" :key="group.id">
+          <h3>{{ group.label }}</h3>
+          <div class="setting-row">
+            <label class="setting-label" :for="`${group.id}BaseUrl`">{{ group.id === 'embedding' ? 'Embedding' : 'Rerank' }} 服务商地址</label>
+            <input :id="`${group.id}BaseUrl`" :name="group.baseUrl" v-model="ai[group.baseUrl]"
+              class="setting-input" type="url" autocomplete="off" autocapitalize="none" :spellcheck="false"
+              :disabled="aiBusy || !aiReady" placeholder="服务商提供的 API 地址" />
+          </div>
+          <div class="setting-row">
+            <label class="setting-label" :for="`${group.id}Model`">{{ group.id === 'embedding' ? 'Embedding' : 'Rerank' }} 模型</label>
+            <input :id="`${group.id}Model`" :name="group.model" v-model="ai[group.model]"
+              class="setting-input" type="text" autocomplete="off" autocapitalize="none" :spellcheck="false"
+              :disabled="aiBusy || !aiReady" placeholder="服务商提供的模型名称" />
+          </div>
+          <div v-if="group.id === 'embedding'" class="setting-row">
+            <p id="embeddingCompatibility" class="setting-hint">向量维度在保存时由服务自动识别，无需填写。首次配置应在入库前完成；已有索引或正在入库时，服务商和模型不能直接切换，需先重建索引。密钥轮换可直接保存。</p>
+          </div>
+          <div class="setting-row">
+            <label class="setting-label" :for="`${group.id}ApiKey`">{{ group.id === 'embedding' ? 'Embedding' : 'Rerank' }} 密钥</label>
+            <p :id="`${group.id}KeyHint`" class="setting-hint">{{ ai[group.keySet] ? `已设置（${ai[group.masked]}）` : '未设置' }}，留空保持不变</p>
+            <input v-if="group.id === 'embedding'" id="embeddingApiKey" name="embeddingApiKey" v-model="embeddingApiKey"
+              class="setting-input" type="password" autocomplete="new-password" aria-describedby="embeddingKeyHint"
+              :disabled="aiBusy || !aiReady" placeholder="留空保持不变" />
+            <input v-else id="rerankApiKey" name="rerankApiKey" v-model="rerankApiKey"
+              class="setting-input" type="password" autocomplete="new-password" aria-describedby="rerankKeyHint"
+              :disabled="aiBusy || !aiReady" placeholder="留空保持不变" />
+          </div>
+        </template>
         <div class="setting-row">
           <label class="setting-label" for="aiAsrToggle">会议听记</label>
           <p class="setting-hint">
@@ -1024,12 +1119,13 @@ const roleSummary = (role: AdminRole) => {
           </button>
         </div>
         <div class="admin-service-row">
-          <p v-if="aiPush" :class="['setting-hint', { 'meeting-failed': !aiPushOk }]">{{ aiPush }}</p>
+          <p v-if="aiPush" role="status" :class="['setting-hint', { 'meeting-failed': !aiPushOk }]">{{ aiPush }}</p>
           <button v-if="!aiReady" class="text-button" type="button" @click="loadAiConfig">重试读取配置</button>
-          <button class="secondary-button" type="button" :disabled="aiBusy || !aiReady" @click="submitAiConfig">
+          <button class="secondary-button" type="submit" :disabled="aiBusy || !aiReady">
             {{ aiBusy ? '保存中…' : '保存' }}
           </button>
         </div>
+        </form>
       </section>
     </div>
 
@@ -1410,5 +1506,9 @@ const roleSummary = (role: AdminRole) => {
       </section>
     </div>
     </Transition>
+    <!-- 隐藏标签时保留草稿；身份事件通过 key 与卸载清理所有旧请求。 -->
+    <PermissionGovernancePanel v-if="governanceVisited && currentUser && !identityLoading && !identityError"
+      v-show="tab === 'governance'" :key="governanceIdentity" :operator-id="currentUser.userId" :is-super="isSuper"
+      @busy-change="governanceBusy = $event" />
   </div>
 </template>

@@ -36,10 +36,25 @@ class BM25Retriever:
         self.avg_dl: float = 0.0
         self.idf: dict[str, float] = {}  # 逆文档频率
         self.n_docs: int = 0
+        self._source_revision: str | None = None
+
+    def ensure_current(self, store) -> None:
+        """正常与降级检索共用内容修订，整份快照与修订号来自同一次读取。"""
+        with self.lock:
+            revision, records = store.snapshot_with_revision()
+            if revision != self._source_revision:
+                self.rebuild(records)
+                self._source_revision = revision
+
+    def query_store(self, store, question: str, top_k: int = 5, doc_ids=None) -> list[dict]:
+        with self.lock:
+            self.ensure_current(store)
+            return self.query(question, top_k, doc_ids)
 
     def rebuild(self, records: list[dict]) -> None:
         """从向量库记录重建 BM25 索引。"""
         with self.lock:
+            self._source_revision = None
             self.records = [
                 {k: v for k, v in r.items() if k != "embedding"} for r in records
             ]

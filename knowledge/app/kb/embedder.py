@@ -1,13 +1,80 @@
 """向量化：可替换网关。配置了 OpenAI 兼容 embedding 服务时用真实语义向量；
 未配置时退回 HashEmbedder 仅用于跑通管线（无语义能力）。"""
 import hashlib
+import json
 import logging
 import math
+import threading
+import time
 from abc import ABC, abstractmethod
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError
 
 from app.config import Settings, settings
 
 logger = logging.getLogger(__name__)
+_probe_executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="embedding-probe")
+_probe_slots = threading.BoundedSemaphore(2)
+_probe_timeout = 3
+_probe_max_bytes = 4 * 1024 * 1024
+
+
+def discover_embedding_dim(config: Settings) -> int:
+    """只发送固定探测文本；总时限三秒、无重试，不读取任何业务文档。"""
+    deadline = time.monotonic() + _probe_timeout
+    # DNS 无法由 HTTP 超时可靠取消；固定线程和无排队槽位限制后台资源。
+    if not _probe_slots.acquire(blocking=False):
+        raise ValueError("Embedding 探测仍在等待服务响应，请稍后重新保存")
+    try:
+        future = _probe_executor.submit(_probe_embedding_dim, config, deadline)
+    except Exception:
+        _probe_slots.release()
+        raise
+    future.add_done_callback(lambda _: _probe_slots.release())
+    try:
+        return future.result(timeout=max(0, deadline - time.monotonic()))
+    except FutureTimeoutError as exc:
+        future.cancel()
+        raise ValueError("无法自动识别 Embedding 维度，请检查服务地址、模型和密钥后重新保存") from exc
+
+
+def _probe_embedding_dim(config: Settings, deadline: float) -> int:
+    """工作线程只计算候选维度，不修改任何配置或索引。"""
+    import httpx
+
+    try:
+        # SDK 平台探测和 asyncio 退出时等待 DNS 线程均可能拖长保存，直接使用兼容协议。
+        # 多种环境代理会重复加载证书；共享一次构造的 TLS 上下文，保留代理和自定义 CA 行为。
+        tls_context = httpx.create_ssl_context()
+        with httpx.Client(base_url=config.embedding_base_url.rstrip("/") + "/", timeout=_probe_timeout,
+                          verify=tls_context) as client:
+            if time.monotonic() >= deadline:
+                raise ValueError("Embedding 维度探测已超时，请重新保存")
+            with client.stream(
+                "POST", "embeddings", headers={"Authorization": f"Bearer {config.embedding_api_key}"},
+                json={"model": config.embedding_model, "input": ["EasyShare embedding dimension probe"],
+                      "encoding_format": "float"},
+            ) as response:
+                response.raise_for_status()
+                body = bytearray()
+                for chunk in response.iter_bytes():
+                    if time.monotonic() >= deadline:
+                        raise ValueError("Embedding 维度探测已超时，请重新保存")
+                    if len(body) + len(chunk) > _probe_max_bytes:
+                        raise ValueError("Embedding 探测响应超过 4MiB，请检查模型服务")
+                    body.extend(chunk)
+                data = json.loads(body)["data"]
+        if not isinstance(data, list) or len(data) != 1 or data[0]["index"] != 0:
+            raise ValueError("Embedding 探测应返回一个向量")
+        vector = data[0]["embedding"]
+        if not isinstance(vector, list) or not 1 <= len(vector) <= 65536 or any(
+            isinstance(value, bool) or not isinstance(value, (float, int)) or not math.isfinite(value)
+            for value in vector
+        ):
+            raise ValueError("Embedding 探测返回了无效的向量")
+        return len(vector)
+    except (httpx.HTTPError, json.JSONDecodeError, KeyError, TypeError, OverflowError) as exc:
+        # 不把服务响应或请求头拼入错误，避免泄露模型密钥。
+        raise ValueError("无法自动识别 Embedding 维度，请检查服务地址、模型和密钥后重新保存") from exc
 
 
 class Embedder(ABC):
@@ -28,7 +95,10 @@ class OpenAIEmbedder(Embedder):
 
     def embed(self, texts: list[str]) -> list[list[float]]:
         resp = self.client.embeddings.create(model=self.model, input=texts)
-        return [d.embedding for d in resp.data]
+        vectors = [d.embedding for d in sorted(resp.data, key=lambda item: item.index)]
+        if len(vectors) != len(texts) or any(len(vector) != self.dim for vector in vectors):
+            raise ValueError("Embedding 返回的向量数量或维度与当前索引不符")
+        return vectors
 
 
 class HashEmbedder(Embedder):
@@ -55,7 +125,7 @@ class HashEmbedder(Embedder):
 
 def build_embedder(config: Settings = settings) -> Embedder:
     if config.embedding_api_key and config.embedding_base_url and config.embedding_model:
-        logger.info("使用 OpenAI 兼容 embedding: %s", settings.embedding_model)
+        logger.info("使用 OpenAI 兼容 embedding: %s", config.embedding_model)
         return OpenAIEmbedder(
             config.embedding_base_url,
             config.embedding_api_key,

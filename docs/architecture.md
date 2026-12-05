@@ -25,7 +25,7 @@ EasyShare 由两个进程组成（Windows 为 .exe，macOS 为无后缀二进制
 │ internal/drive：WebDAV 共享服务                                 │
 │ internal/knowledge：知识网关（登录/问答代理，会话落盘）         │
 └───────┬────────────────────┬───────────────┬────────────┬──────┘
-        │ UDP 9527           │ TCP 9528      │ 127.0.0.1:19080 │ HTTP（公司内网）
+│ UDP 9527           │ TCP 9528      │ 127.0.0.1:19080 │ HTTPS（企业入口）
         │ 设备发现           │ 文件传输      │ WebDAV 共享（无认证） │ 知识服务（FastAPI）
         ▼                    ▼               ▼                ▼
    局域网设备             对端 EasyShare  资源管理器 / Finder  知识服务器（各公司部署）
@@ -33,7 +33,13 @@ EasyShare 由两个进程组成（Windows 为 .exe，macOS 为无后缀二进制
 
 关闭桌面窗口默认隐藏到托盘（OnBeforeClose 拦截），Core 继续运行。托盘菜单"退出"或界面"退出服务"才执行全量关闭。
 
-**账号控制面（RuoYi-Vue-Plus 6.0，Java，服务端部署）**：桌面端与 Core 均为其客户端。登录经控制面拿 JWT；云盘上传/下载由控制面模块 `platform-drive/` 验证身份后签发短期预签名 URL，客户端凭 URL 直传 RustFS，**不再持有任何对象存储静态凭据**（ADR-0007 不变量 1/3，`internal/cloud/defaults.go` 已删除）。2026-09-06 起共享空间授权主体泛化为**账号/部门**（es_space_member.member_type，部门来源 sys_dept 只读投影，生效权限=个人行∨部门行取宽；DDL 见 `deploy/ruoyi-db/easyshare-space-member-type.sql`）；同日 `platform-drive/` 增设 **es_file 目录层**：云盘列表响应带稳定 `fileId`（存量对象首次列举惰性补账）、presignPut 幂等登记、es_file 另有 `visible_depts` 文档级可见性（共享列表列举出口统一过滤，`POST /easyshare/drive/file-visibility` 设置）；删除支持按 fileId 或路径（过渡期双轨；DDL 见 `deploy/ruoyi-db/easyshare-file.sql`）。2026-10-16 起删除改**软删**（置 `state='recycled'` + `origin_path` 快照，对象保留），回收站三端点 `/recycle`｜`/recycle/restore`｜`/recycle/purge` 按 fileId 定位（DDL 见 `deploy/ruoyi-db/easyshare-file-recycle.sql`）；同日增设 **`POST /easyshare/drive/move`**：改名/移动走服务端 `CopyObject` + 删源，**字节不出对象存储、fileId 不变**（WebDAV 层优先用它，退化路径仍为「下载+上传+删除」）。列举出口（`GET /objects`）**同时**按 state 隐藏软删对象并跳过其惰性补账；下载签发口（`POST /presign-get`）与列举**共用同一份可见性判据**（回收站不可签、共享空间文档级可见性对下载同样生效）。详见 [`known-issues.md`](known-issues.md) KI-10 / KI-11。同日增设 **es_upload_session 上传会话**：`/easyshare/drive/upload-session/create|part|complete|abort` 四端点支撑 Multipart 断点续传（幂等 Complete、分片大小服务端定默认 8MB；DDL 见 `deploy/ruoyi-db/easyshare-upload-session.sql`，客户端会话快照在数据根 `upload-sessions/`）。2026-10-18 起支持**新建文件夹**：对象存储没有目录实体，目录落地为「键以 / 结尾的 0 字节标记对象」——`POST /easyshare/drive/mkdir` 创建（重复创建幂等，与本地文件系统行为对齐；不写 es_file 行，删除即直接删对象、**不进回收站**，`DELETE /object` 对无 active 行的对象直接删对象）；`GET /objects` 增加 `includeDirs` 参数（默认 false）让目录标记参与列举，**只有网盘页传 true**——挂载盘 / WebDAV / 快搜继续走默认列举，不会多出一种 0 字节「文件」；目录标识就是路径尾斜杠，服务端无 isDir 字段，前端 `frontend/src/utils/driveFolder.ts` 同款判断（该模块本就为目录占位预留了识别，本次补全的是控制面一侧）。非空文件夹暂不支持删除（递归删子树的事务边界未解决，前端拒绝并提示先清空）。客户端在线升级的版本清单与安装包也托管在控制面（匿名 `/easyshare/app/*`，安装包存 RustFS `releases/{version}/` 前缀、预签名直传，见第 4b 节）。环境组成：RuoYi admin（REST :8090）+ PostgreSQL 16（:5433，本机原生 PG 占用 5432 故容器映射 5433）+ Redis 7（:6380）+ plus-ui 管理后台（:8091，次要出口），dev 部署见 `deploy/ruoyi-db/`；**生产 Linux 服务器**部署见 `deploy/server-linux/`（RuoYi 容器化 temurin 21-jre + 知识服务 systemd，LAN 暴露 8000/8090/9000；控制面默认地址可构建期注入客户端：`build.ps1 -PlatformUrl`）。
+**账号控制面（RuoYi-Vue-Plus 6.0，Java，服务端部署）**：桌面端与 Core 经控制面取得账号令牌、空间权限和短期预签名 URL，字节直传 RustFS；客户端不持对象存储静态凭据（ADR-0007）。开发环境是 REST :8090、PostgreSQL :5433、Redis :6380 和 plus-ui :8091；企业单机部署默认仅本机监听，通过企业 HTTPS 代理暴露控制面、知识与 S3 三个入口，见 [部署说明](../deploy/server-linux/README.md)。
+
+**文件身份与发布（2026-11-26）**：逻辑路径、稳定 fileId 与不可变正文分离。单请求先写隐藏暂存键，分片写独立封存键；Complete 封存并核验真实大小、整文件 MD5，事务检查当前权限、预期 fileId/版本，保存旧版后原子切换 `es_file.content_path`。签发 URL 不登记新版本，晚到旧写不能覆盖已发布正文。会话保留完成回执；客户端仅在确认成功后显示完成。旧写协议拒绝使用，单请求与分片统一 commitProtocol=2。正文读取、列表、下载、移动、历史和回收站经控制面解析逻辑指针。
+
+**目录与生命周期**：目录由 es_file 的 directory 字段和对象标记共同表达，能力探测和版本协议见 [Windows 云端主存说明](windows-cloud-primary.md)。历史版本按 fileId 绑定，同名重建不会继承旧文件历史；恢复复制成新的不可变正文并推进当前版本。移动保留 fileId；历史恢复和移动在事务内重查当前编辑权限。回收站按 fileId 恢复或清除，逻辑删除提交后以独立事务检查活动文件、回收条目、历史和未完成上传的引用，再清理无引用正文与专属快照；失败保留墓碑指针，后台有界轮转重试，不预扣容量。新正文与临时对象不参与用户列表的惰性补账；上传暂存和过期分片按七天期限清理，跨文件的封存孤儿/历史保留期限仍需后续治理。
+
+**空间与迁移**：共享空间支持账号/部门授权及文件角色。涉及数据结构的迁移由发布清单固定顺序、校验摘要并在错误时停止；本轮增加 permission-governance 与 upload-publication，须先停旧写实例并排空旧签名，再整体升级控制面、Core 与桌面。在线升级与插件安装包仍存 releases/、market/ 前缀，相关接口见后文。
 
 ## 2. 主要代码入口
 
@@ -62,7 +68,7 @@ EasyShare 由两个进程组成（Windows 为 .exe，macOS 为无后缀二进制
 | `internal/namespace` | 系统文件入口：Windows Shell NameSpace / macOS Finder 挂载（双平台同一 `SpaceEntries` 模型） |
 | `internal/fsutil` | 跨平台磁盘/卷枚举、目录列举、打开文件/文件夹 |
 | `internal/logging` | 日志目录、追加写入和 5 MiB 轮转 |
-| `internal/task` | 传输任务状态机、持久化（终态 JSON 文件） |
+| `internal/task` | 传输任务状态机、恢复意图与 JSON 持久化；批量登记同一次刷盘成功后才提交内存 |
 | `frontend/src/services/core.ts` | Wails 绑定的前端适配层 |
 | `frontend/src/composables/useEasyShare.ts` | 前端状态、实时事件订阅、轮询 fallback |
 | `frontend/src/components/` | 概览、设备、传输、网盘、设置 UI |
@@ -105,6 +111,12 @@ Authorization: Bearer <apiToken>
 | `POST` | `/api/tasks` | 创建任务；云任务归属由服务端核验账号生成 |
 | `PATCH` | `/api/tasks/{id}` | 仅修改当前账号可见任务，归属字段不可变 |
 | `POST` | `/api/tasks/check-path` | 打开已记录云下载路径前验证账号归属 |
+| `POST` | `/api/tasks/resumable` | 持久化受账号约束的恢复意图与源/目标指纹 |
+| `POST` | `/api/tasks/resumable/batch` | 最多 256 条、JSON 总量不超过 1MiB；账号由 Core 派生，整块验证与刷盘后提交；桌面自动分块 |
+| `POST` | `/api/tasks/{id}/retry` | 原子领取新一次执行；拒绝重复恢复或旧账号 |
+| `PATCH` | `/api/tasks/{id}/attempt` | 带执行租约更新进度，拒绝旧 attempt 覆盖新执行 |
+| `POST` | `/api/tasks/{id}/retarget` | 持久化冲突副本的最终目标 |
+| `POST` | `/api/tasks/{id}/abandon` | 放弃受保护的执行意图 |
 | `GET` | `/api/events` | WebSocket 实时事件流 |
 | `POST` | `/api/transfers` | 发起文件发送 |
 | `POST` | `/api/transfers/{id}/accept` | 接受接收（可指定 saveDir） |
@@ -152,7 +164,7 @@ Authorization: Bearer <apiToken>
 | `PATCH` | `/api/knowledge/meetings/{id}/todos/{todoId}` | 编辑待办内容/负责人/期限或勾选完成 |
 | `DELETE` | `/api/knowledge/meetings/{id}/todos/{todoId}` | 删除待办 |
 | `DELETE` | `/api/knowledge/meetings/{id}` | 删除会议记录与音频 |
-| `ANY` | `/mcp` | 听记只读 MCP（Streamable HTTP，独立配对令牌 `mcpToken` 鉴权，7 个工具） |
+| `ANY` | `/mcp` | 企业知识与听记只读 MCP（Streamable HTTP，独立配对令牌 `mcpToken` 鉴权，8 个工具） |
 | `GET` | `/mcp/meetings/{id}/audio` | MCP 侧「音频地址」取原始 WAV（同一 `mcpToken`，不复用桌面 apiToken） |
 | `GET` / `POST` | `/api/mcp/info` · `/api/mcp/regenerate` | MCP 接入信息与令牌重新生成（走 apiToken，仅设置页调用） |
 | `POST` | `/api/shutdown` | 优雅退出全部 Core 服务 |
@@ -188,16 +200,22 @@ Authorization: Bearer <apiToken>
 | --- | --- | --- | --- |
 | `GET` | `/easyshare/service/config` | 登录 | 下发服务配置（未登记项空串，客户端回退推导） |
 | `PUT` | `/easyshare/service/config` | superadmin | 登记知识服务地址（空串=清除，回退推导；自动 strip 尾斜杠/校验 http 前缀） |
-| `GET` | `/easyshare/service/ai-config` | superadmin | 读 AI 能力配置（LLM 地址/模型/密钥掩码 + 听记开关；密钥明文不出控制面） |
+| `GET` | `/easyshare/service/ai-config` | superadmin | 读 LLM、Embedding、Rerank 配置及听记开关；密钥返回掩码和已设置标记，明文不出控制面 |
 | `PUT` | `/easyshare/service/ai-config` | superadmin | 保存 AI 配置（sys_config `drive.service.ai.config` 权威）并凭服务密钥（`drive.service.ai.secret`）**同步推送到知识服务 `PUT /admin/ai-config` 热生效**；推送失败不阻断保存，结果在响应 `pushed/pushError` |
 
 **AI 配置热生效链路（2026-10-12）**：管理页「AI 能力」卡片 → 控制面 sys_config（权威）→ 服务密钥头 `X-Service-Secret` 推送 → 知识服务写 `data/runtime_config.json` 覆盖层（优先于 .env，重启仍在）→ 原地重建 LLM 消费组件（RAG Generator/MultiHop/ContextualBuilder/听记 Summarizer）与 ASR 开关。知识服务推送端点固定收 camelCase（pydantic alias）。**坑：Java 推送客户端必须钉死 HTTP/1.1**——JDK HttpClient 默认 HTTP/2 语义对明文地址带 h2c 升级头，uvicorn/h11 回 422（排障实录见 `iterations/2026-10-12-AI能力配置化.md`）。
+
+**管理员模型配置（2026-12-04 夜间）**：管理页支持 LLM、Embedding 与 Rerank；密钥只返回掩码和已设置标记，留空保留。初次或更换 Embedding 模型/地址时自动探测维度并由控制面保存，三秒总预算、两个无队列工作槽、响应最多 4MiB。旧客户端省略新增字段也保留原覆盖；已有索引或运行任务时拒绝不兼容空间切换，会议归档与同步入库参加同一保护。部署服务间推送走 `KNOWLEDGE_INTERNAL_URL`。
+
+**知舟 NPS 容器部署**：三个域名共用公网 TCP 11080，NPS 规则 484 复用客户端 4 转发到 192.168.1.209:11080，独立 Nginx 在目标 LAN 终止 TLS。当前 Go 客户端的公网登录、上传发布、正文读回和知识 SSO 已验收；旧 TLS 客户端兼容性边界见[开通记录](iterations/2026-12-05-公网入口开通.md)。Java/Python/S3 内部正文走项目容器网络，PG/Redis 无宿主端口，控制/知识/对象诊断仅回环。Java 只挂载运行所需 JAR 与业务配置，TLS/ACME 和备份凭据不进入业务容器；发布强制重建刷新文件挂载。新装独立 JWT 签名密钥通过 `SATOKEN_JWTSECRETKEY` 绑定 Spring，旧配置升级须显式持久保存与轮换。每日一致性备份在主机 03:00 执行，完整备份校验与同机独立恢复均已取得实际证据。部署、源码快照和恢复入口见 [NPS 部署方案](../deploy/server-linux/NPS-DEPLOYMENT-PLAN.md)。
+
+**上传字节约束**：单次 PUT 与每个分片将确切 Content-Length 纳入 SigV4；声明来自持久会话或已校验资产，超出声明范围不签分片。原生客户端以已知字节数发送，零文件走明确零长度请求。完成时仍核验实际正文、身份、版本和权限，不能以字节传输成功代替发布成功。
 
 ## 4b-3. 成员功能权限与个人资料（2026-10-27 起）
 
 企业化整改第二轮：成员能自助改昵称/头像/密码，超管按人配置五项功能开关。第三轮（2026-10-27）补上角色/权限组与子管理员。DDL 见 `deploy/ruoyi-db/easyshare-user-permission.sql`（`es_user_permission`）、`easyshare-user-profile.sql`（`es_user_profile`）与 `easyshare-permission-role.sql`（`es_permission_role` / `es_user_role`），均幂等并纳入 `scripts/ship-control-plane.ps1` 的 `$easyshareSql` 每次重放。迭代记录见 [`iterations/2026-10-27-桌面端企业化整改-第二轮.md`](iterations/2026-10-27-桌面端企业化整改-第二轮.md) 与 [`iterations/2026-10-27-企业权限角色与子管理员.md`](iterations/2026-10-27-企业权限角色与子管理员.md)。
 
-**权限模型（角色优先，逐账号兜底）**：先验证账号及所属部门仍有效，再裁决功能。① 有角色绑定时取五项开关并集，逐账号行不参与；② 无角色时读逐账号行；③ 有效账号也没有逐账号行时保持既有五项全开的开箱策略。缺失/停用/删除主体、孤儿角色绑定和空布尔值不会获得缺省权限。drive 关闭时 shared 一并失效。删除角色或移除成员最后一个角色会先保存其当前有效限制，再解绑，避免复活旧的宽松配置。证据：`platform-drive/src/main/java/org/dromara/easyshare/drive/service/FeaturePermissionService.java` · `snapshot`、`platform-drive/src/main/java/org/dromara/easyshare/drive/service/PermissionSubjectService.java` · `activeUser`。
+**权限模型（角色优先，逐账号兜底）**：先验证账号及所属部门仍有效，再裁决功能。有角色绑定时取五项开关并集；无角色时读取逐账号行；新账号首次读取时固定当时的初始基线，默认五项关闭，不授予管理范围。迁移为已有账号保留原缺省权限快照，既有显式配置和角色不变；之后修改基线只作用于尚未固定初始授权的新账号。缺失/停用/删除主体、孤儿角色绑定和空布尔值失败关闭。drive 关闭时 shared 一并失效。删除最后一个角色前保存有效限制，防止旧宽松配置复活。证据：`platform-drive/src/main/java/org/dromara/easyshare/drive/service/FeaturePermissionService.java` · `snapshot`、`platform-drive/src/main/java/org/dromara/easyshare/drive/service/PermissionBaselineService.java` · `PermissionBaselineService`。
 
 **子管理员范围**：支持 `none`、`dept`（本部门）、`dept_children`（本部门及下级）、`specified`（指定有效部门）、`all`，多个角色取并集。指定范围从数据库真实加载；空、非法或溢出的部门 ID 拒绝扩大范围。子管理员不能修改超级管理员；角色定义、角色分配和空间授权仅超管可写。保存逐账号开关时在事务中再次确认当前管理范围；目标挂角色时拒绝无效的逐账号覆盖。证据：`platform-drive/src/main/java/org/dromara/easyshare/drive/service/PermissionRoleService.java` · `canManage`。
 
@@ -205,7 +223,7 @@ Authorization: Bearer <apiToken>
 
 | 方法 | 路径 | 鉴权 | 用途 |
 | --- | --- | --- | --- |
-| `GET` | `/easyshare/permission/mine` | 登录 | 自己的五项开关 + `adminScope` + 角色名（缺行按全开；SSO 与桌面端据此隐藏入口） |
+| `GET` | `/easyshare/permission/mine` | 登录 | 自己的五项开关、管理范围、角色及权限来源；缺行固定初始基线 |
 | `GET` | `/easyshare/permission/admin/members` | 超管或范围内子管理员 | 管理页成员矩阵：身份 + 生效权限 + 角色，按操作者范围裁剪 |
 | `GET` | `/easyshare/permission/admin/list` | superadmin | 全部**显式配置行**（旧版桌面端兼容；新客户端改读 `/admin/members`） |
 | `PUT` | `/easyshare/permission/admin` | 超管或范围内子管理员 | 保存某账号的逐账号五项开关（子管理员限有效管理范围；目标挂角色时拒绝） |
@@ -222,9 +240,20 @@ Authorization: Bearer <apiToken>
 
 **桌面端权限态**：登录、恢复和后台校验刷新通过 `MyPermission` 获取功能、管理范围及角色。读取失败时保留可展示的账号身份，但清空功能和管理入口并通知界面，不再按全开放行；管理桥也拒绝无效权限。请求绑定发起时的账号状态，迟到的失败/注销不能覆盖后续成功登录。管理员保存后重新读取实际状态；保存失败保留草稿，写成功但重读失败明确显示需要核验。角色管理/分配仅超管可见，子管理员看到自己的有效管理范围。证据：`app.go` · `syncAccountProfile`、`frontend/src/composables/useEasyShare.ts` · `useEasyShare`。
 
-**已知边界**：插件商城的公开包目录保持匿名，plugin 开关控制企业客户端的使用入口，不等同于撤回已经安装的包。功能角色取并集；新有效账号无配置仍为全开；移除文件显式成员后回到继承授权，不是显式拒绝。既有已下载字节和已签发存储 URL 无法追溯撤回。需要最小权限开户的企业应先分配受限角色。
+**已知边界**：插件商城公开包目录保持匿名，plugin 开关控制企业客户端入口，不会撤回已安装的包。功能角色取并集；移除文件显式成员后回到继承授权，不是显式拒绝。已下载字节和已签发存储 URL 无法追溯撤回；新 PUT/分片签名最长十五分钟。员工交接当前提供范围内只读资产清点，尚不执行资产转移。
 
-**授权写入与审计（2026-11-25）**：权限开关、角色、角色分配、空间成员与文件成员变更在同一事务内先取得数据库授权互斥行，再锁定组织/相关账号并复验操作者范围，最后记录修改前后状态。锁冲突立即返回刷新重试，审计失败回滚授权；未完成迁移时写入失败关闭。需要先执行 `deploy/ruoyi-db/easyshare-permission-hardening.sql`，再升级所有控制面实例；旧实例不遵守新锁协议，不可混跑授权写入口。证据：`platform-drive/src/main/java/org/dromara/easyshare/drive/service/PermissionWriteService.java` · `begin`、`platform-drive/src/main/java/org/dromara/easyshare/drive/service/PermissionWriteService.java` · `audit`。
+**授权写入与审计（2026-12-04）**：权限开关、角色、角色分配、空间成员与文件成员变更在同一事务内先取得数据库授权互斥行，再锁定组织/相关账号并复验操作者范围，最后记录修改前后状态。保护行也供发布、删除、移动及正文清理使用。短时争用由事务等待消化，上限 2 秒且不污染连接池会话；组织/账号锁冲突仍立即返回重试，审计失败回滚授权，未完成迁移时写入失败关闭。需要先执行 `deploy/ruoyi-db/easyshare-permission-hardening.sql`，再升级所有控制面实例；旧实例不遵守新锁协议，不可混跑授权写入口。全局保护行仍限制并发提交吞吐，不能据此宣称已经完成容量扩展。证据：`platform-drive/src/main/java/org/dromara/easyshare/drive/service/PermissionWriteService.java` · `begin`、`platform-drive/src/main/java/org/dromara/easyshare/drive/service/PermissionWriteService.java` · `audit`、`platform-drive/src/main/java/org/dromara/easyshare/drive/mapper/EsPermissionWriteMapper.java` · `lockGuard`。
+
+### 权限日常治理（2026-11-26）
+
+| 方法 | 控制面路径 | 作用 |
+| --- | --- | --- |
+| `GET/PUT` | `/easyshare/permission/admin/baseline` | 超管读取/保存新账号初始功能基线；带 revision 防止覆盖他人修改 |
+| `GET` | `/easyshare/permission/admin/audit` | 当前管理范围内的变更审计，按 ID 游标分页和时间/主体/动作筛选 |
+| `GET` | `/easyshare/permission/admin/audit/export` | 同样鉴权的 CSV 分页；桌面收到全部页后才交付文件 |
+| `GET` | `/easyshare/permission/admin/handover/{userId}/summary` | 只读清点已登记资产；不能据此转移文件所有权 |
+
+子管理员同时受变更当时部门和当前管理范围限制，不能由审计看到范围外内容；历史缺少主体范围的信息仅超管可见。界面分开显示“尚未读取”、空结果、读取失败、保存中与保存成功。基线变更失败/冲突保留草稿，换号使旧请求失效。证据：`frontend/src/components/PermissionGovernancePanel.vue` · `saveBaseline`、`platform-drive/src/main/java/org/dromara/easyshare/drive/service/PermissionAuditService.java` · `PermissionAuditService`。
 
 ## 4b-4. 文件成员与知识实时权限（2026-11-23 起）
 
@@ -236,6 +265,7 @@ Authorization: Bearer <apiToken>
 | `GET` | `/easyshare/file-member/{fileId}/candidates` | 先验文件 manage，再按关键词与上限返回同共享空间有效账号/部门的最小展示字段；写接口执行同一候选范围规则 |
 | `POST` | `/easyshare/knowledge/acl/access` | 根据当前登录身份批量裁决文件阅读/原件下载；无权限或非 active 文件不返回可用授权 |
 | `POST` | `/easyshare/knowledge/acl/bind` | 按文件身份＋预期版本或旧受管对象 key 核验真实源与内容，返回可信文件关联，不接受客户端声明归属 |
+| `POST` | `/easyshare/knowledge/acl/presign-source` | 用户登录令牌＋知识服务密钥双认证；按 fileId/预期版本核验下载权限、不可变正文、大小与摘要后签发内网原件 URL，正文读取不经过公网映射 |
 
 共享文件首先要求账号有效且仍有空间访问权，然后才裁决上传者/显式文件成员/可见部门/空间默认角色。空间撤权后，上传者和旧文件成员也失去入口。
 
@@ -267,11 +297,16 @@ Authorization: Bearer <apiToken>
 
 前端入口：侧边栏「插件中心」（商城 tab + 已装管理）+ 已启用插件的动态导航项（视图名 `plugin:{id}`）；设置页有插件管理卡与「从 zip 安装」。
 
+**2026-12-04 运行时加固**：能力入口统一拒绝未安装/停用插件，包括无需额外权限的能力；KV 读改写与启停/卸载在同一管理器事务中串行，损坏数据报错并保留原件。ZIP 目录项可正常解压，声明大小与实际解压读取均有上限；本地包读取先检查普通文件与大小。升级目录换入失败恢复旧版本。静态资源用根目录句柄防链接逃逸，流式响应 HEAD/Range，私有文件与非规范路径不可访问。前端拒绝旧页面响应回填到重载后的页面，列表刷新只接受最新请求；连接与页面载入超过 15 秒提供重试，使用既有淡入语言。证据：`internal/plugin/registry.go` · `InvokeFor`、`internal/plugin/install.go` · `extractZip`、`internal/plugin/install.go` · `swapIn`、`internal/plugin/handler.go` · `HTTPHandler`、`frontend/src/components/PluginHost.vue` · `loadHost`。
+
+桌面 `/mcp` 新增 `query_knowledge(question)`，复用当前知识会话与生产 `/query`，检索策略由服务端决定，返回答案及带稳定文件身份的结构化引用。取消贯通 HTTP，最长两分钟；响应期间账号或知识服务变化时丢弃旧答案，不向 Agent 暴露账号令牌。既有七个听记工具保持兼容。独立 Python stdio 桥可通过进程环境 `KNOWLEDGE_AUTH_TOKEN` 传入有效用户会话，默认仍支持历史无鉴权本地服务；企业客户端优先复用桌面配对通道。证据：`internal/meetingsmcp/knowledge.go` · `registerKnowledgeQuery`、`knowledge/app/mcp_tools.py` · `query_knowledge`。
+
 ### WebSocket 事件类型
 
 | type | data | 触发时机 |
 | --- | --- | --- |
-| `transfer.updated` | Task 对象 | 传输进度/状态变化（100ms 节流） |
+| `transfer.updated` | Task 对象 | 传输进度/状态变化；云任务每秒统一验权，保留最多 64 项最新事件，完整列表按账号快照恢复 |
+| `tasks.changed` | 空 | 批量登记后一次通知，重取当前账号完整快照，不广播源路径或账号信息 |
 | `status.changed` | Status 对象 | 服务启停 |
 | `drive.status.changed` | 驱动器状态 | WebDAV 启停 |
 | `error` | ErrorResponse | 传输失败等异步错误 |
@@ -342,6 +377,8 @@ desktop eventStream (Go 协程，指数退避重连)
 - 知识服务登录态持久化在 `knowledge.json`（与 config.json 同目录，仅 Core 读写）：桌面进程保存设置时整份回写旧 config.json，令牌若存其中会被冲掉，故独立成文件。`mode` 区分手动登录（password）与随客户端账号的统一登录（sso），登出客户端账号只清后者。令牌不出 Core，前端只见登录态视图（`internal/knowledge`）。
 - 插件系统（桌面端进程，见 §4c）：登记表 `plugins.json`、插件包 `plugins/{id}/`、插件私有 KV `plugins-data/{id}.json`（均在 config.json 同目录）；剪切板历史 `clipboard/history.jsonl`（追加写 + 环形截断默认 1000 条）与图片 `clipboard/files/{sha256}.png`（默认 200MB LRU），设置在 `clipboard/settings.json`。
 
+任务恢复的资格来自服务端保存的意图，不能从失败文案推断。进程身份由 PID 与创建时间共同确认；旧版缺少恢复信息的任务只读展示。恢复前验证账号、源文件和目标版本；上传可重用相同内容的分片会话，下载从头重试并在替换目标前重新核验。点击重试只表示请求已受理，真正 running/completed 由后续事件确认，错误留在对应行。前端快照采用浅层不可变更新，保留未变化的任务身份，避免高频进度触发全表深层追踪。证据：`internal/task/resume.go` · `ResumeIntent`、`frontend/src/composables/useEasyShare.ts` · `useEasyShare`。
+
 ## 8. 云盘与对象存储
 
 **现行链路（ADR-0007，P2 起）**：桌面端 `internal/drive` 持控制面 JWT 调 `platform-drive/` 换短期预签名 URL（PUT 15m / GET 10m），直传/直取 RustFS；对象键强制落在 `users/{userId}/`（个人）或 `shared/`（共享）命名空间，服务端拒绝跨用户 key。配额与池上限（物理容量探测、预留水位、两种"满"分开报错）见 ADR-0007「空间授权与配额」。
@@ -359,6 +396,16 @@ desktop eventStream (Go 协程，指数退避重连)
 - **会议听记大文件通道（2026-10-12）**：音频上传/回放不经 Wails 绑定（绑定是 JSON 通道，塞不下上百 MB），前端同源 `fetch /kapi/meetings/*` → 桌面进程 `pluginAssetMiddleware` 接管（`appmeetings.go`；dev 下 Vite 会吞 fallback Handler，必须 Middleware 阶段拦截）→ desktop.Client 流式转发 → Core 上述 meetings 路由 → 知识服务 `/meetings`。列表/详情/管理/归档走常规 Wails 绑定。
 - **听记实时上屏（2026-10-13，刻意不用 WebSocket）**：录音时按 600ms 定长分片（16kHz 单声道 s16le = 19200 字节）经 Wails 绑定（base64）→ Core → 知识服务 `POST /meetings/{id}/stream`，**请求即回当前字幕快照**——推流方向是采集端主动供数，请求-响应天然带背压，避开 WebView 跨源与 apiToken 不能进前端两件事。稳态单片往返实测 176ms（RTF 0.303）。流式会话只活在知识服务内存（闲置 30min 回收），**实时文本是预览**：停止后整段离线重跑（同一条记录，`transcribe` 带 `meeting_id` 复用）给出终态分段/标点/说话人。听记页挂载即调 `stream/warm`，否则首片承担约 70s 的模型冷加载。
 - **听记实时上屏的韧性（2026-10-20，用户报「切页就中止」「不出流式字」）**：三条约束落到代码上——① 推流**必须**走 Wails 绑定（`appmeetings.go` · `MeetingStreamChunk`），因为它不挂在组件生命周期上；`fetch` 在组件卸载时会被打断。② 单片 12s 超时（`frontend/src/services/meetingSession.ts` · `withTimeout`），失败先 `GET /meetings/{id}/stream/live` 续快照再推下一片，**连续 3 次才降级为 3 秒轮询**，录音全程不受影响。③ 服务端推理锁在**会话自己**身上（`knowledge/app/meetings/stream.py` · `feed`），会话表锁只保护容器，多场并发不再互相堵死。断行按「句末/逗号/24 字」（`knowledge/app/meetings/livenow.py` · `should_break`），上屏不再是憋一整句才出。流式模型同样吃热词（`hotword` 参数，与离线同口径）。
+### 知识更新与恢复（2026-11-26）
+
+受管文件从控制面签发的实际正文 URL 取源，校验大小与 SHA-256 后再核对 fileId/version，失败不退回旧逻辑键。目录监听和裸入库入口排除内部正文、暂存、版本、回收站与知识产物目录；旧内部来源在任务库打开时隔离，不能作为无 ACL 共享知识暴露。
+
+`GET /health` 只证明进程存活；未读取远端索引时数量为 null，Go 网关保留未知，界面显示“待统计”，不能显示为零。`GET /ready` 检查任务库、索引、存储与任务执行器，全部可用才返回 HTTP 200 和 `status=ready`。部署门禁使用后者，不能用端口可连接代替业务就绪。
+
+`POST /jobs/{job_id}/retry` 接收 `expected_retry_count`，在持久化事务中检查资格并增加次数；桌面通过 Core `/api/knowledge/jobs/{job_id}/retry` 和 `KnowledgeRetryJob` 调用。失败任务保留错误与上次成功版本，重试只更新最新任务状态，不提前抹掉仍可阅读的内容。自动监听任务有退避和重试上限，人工恢复仍须实时权限。
+
+词法检索按内容修订号失效，正文相同块数的替换、删除、来源或权限元数据变化都会使 BM25 重建。目录监听区分扫描失败与文件删除，确认删除才撤下旧知识；改名按内容与记录身份处理。企业个人知识绑定控制面 issuer 与不可变 subject_id，用户名只用于展示；没有可信身份的旧数据不会因同名账号被自动认领。证据：`knowledge/app/kb/revision.py` · `content_revision`、`knowledge/app/auth/identity.py` · `personal_identity`、`knowledge/app/api/routes.py` · `retry_job`。
+
 ## 9. 跨平台抽象
 
 | 能力 | Windows | macOS |
@@ -394,7 +441,7 @@ desktop eventStream (Go 协程，指数退避重连)
 `knowledge/` 是 Python FastAPI 服务，独立于 Go 双进程运行（架构与运行说明见 [`../knowledge/README.md`](../knowledge/README.md)，方向见 [`knowledge-platform.md`](knowledge-platform.md)）：
 
 - 文档解析管线：TXT/Markdown/DOCX/PDF/XLSX/PPTX 与 PNG/JPEG/BMP/TIFF 统一解析（含 Office OLE/OOXML 真实格式预检、可选 PaddleOCR 页级识别）→ 结构化清洗 → Markdown 渲染 → 结构感知切块（标题边界 + 层级上下文 + 表格完整性）→ 版本化索引；PDF 走三层解析路由（pdf-inspector 快路由 → MinerU 深度解析 → 本地管线兜底，全部默认关闭、逐级回退，manifest `parsing` 字段留痕）
-- 向量检索：阿里云百炼 DashScope qwen3.7-text-embedding（1024 维），未配置时退回 HashEmbedder（仅跑通流程），供应商故障时自动降级 BM25；向量库支持 Milvus Standalone（docker-compose 部署，IVF_FLAT + COSINE）或 JSON 文件存储（开发/测试），由 `MILVUS_URI` 配置切换
+- 向量检索：管理员配置兼容 OpenAI 的 Embedding 地址、模型和密钥，系统探测实际维度；旧环境仍支持 DashScope 配置。未配置时退回 HashEmbedder，只用于流程验证，供应商故障时降级 BM25。向量库支持 Milvus Standalone（IVF_FLAT + COSINE）或 JSON 文件存储，由 `MILVUS_URI` 配置切换。
 - LLM 生成：SenseNova deepseek-v4-flash（推理模型），未配置时 /query 降级为纯检索；chunk 携带入库时间（`ingested_at`），prompt 注入文档时间并指示优先依据较新文档、对可能过时的内容提示时效
 - OCR 能力：`/health` 声明 provider/availability/reason/formats；manifest 记录 OCR 页、失败页、低置信度块和耗时；`/query` contexts 返回块 ID、来源位置、提取方式和入库时间
 - 检索质量评测：`tests/retrieval/` 标注集 + recall@5 / MRR 基线进入 pytest 回归

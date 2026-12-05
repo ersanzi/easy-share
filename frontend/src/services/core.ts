@@ -1,3 +1,4 @@
+import { account } from '../../wailsjs/go/models'
 import {
   AcceptTransfer,
   AcceptTransferAs,
@@ -14,6 +15,11 @@ import {
   AdminAssignRoles,
   AdminDeletePermissionRole,
   AdminSavePermissionRole,
+  AdminPermissionBaseline,
+  AdminSavePermissionBaseline,
+  AdminPermissionAudit,
+  AdminPermissionAuditExport,
+  AdminPermissionHandoverSummary,
   FileMemberList,
   FileMemberCandidates,
   CloudListInSpace,
@@ -67,6 +73,7 @@ import {
   CloudUploadPaths,
   CurrentUser,
   DeleteTask,
+  RetryTask,
   ChangePassword,
   GetLogDirectory,
   GetSettings,
@@ -76,6 +83,7 @@ import {
   KnowledgeDocuments,
   KnowledgeDownload,
   KnowledgeHealth,
+  KnowledgeRetryJob,
   KnowledgeLogin,
   KnowledgeLogout,
   KnowledgeStatus,
@@ -148,6 +156,12 @@ import {
   UploadAvatar,
 } from '../../wailsjs/go/main/App'
 import type {
+  KnowledgeProcessingJob,
+  PermissionBaseline,
+  PermissionAuditQuery,
+  PermissionAuditPage,
+  PermissionAuditExportPage,
+  PermissionHandoverSummary,
   AuthUser,
   Capacity,
   CloudFile,
@@ -219,6 +233,7 @@ export const core = {
   selectShareDirectory: SelectShareDirectory,
   clearHistory: ClearHistory,
   deleteTask: DeleteTask,
+  retryTask: (id: string) => RetryTask(id) as Promise<void>,
   openFile: OpenFile,
   openReceiveFolder: OpenReceiveFolder,
   // 任务完成后在资源管理器 / Finder 中定位文件
@@ -268,6 +283,8 @@ export const core = {
     KnowledgeLogin(serverUrl, username, password) as Promise<KnowledgeStatusData>,
   knowledgeLogout: KnowledgeLogout,
   knowledgeHealth: () => KnowledgeHealth() as Promise<KnowledgeHealthData>,
+  knowledgeRetryJob: (jobId: string, expectedRetryCount: number) =>
+    KnowledgeRetryJob(jobId, expectedRetryCount) as Promise<KnowledgeProcessingJob>,
   knowledgeAsk: (question: string) => KnowledgeAsk(question) as Promise<KnowledgeAnswer>,
   // 知识库清单：最近更新排序；ready 与 status 分开（更新失败仍可读上一版）
   knowledgeDocuments: (limit = 200) => KnowledgeDocuments(limit) as Promise<KnowledgeDocumentList>,
@@ -357,6 +374,16 @@ export const core = {
   adminSavePermissionRole: (role: AdminRole) => AdminSavePermissionRole(role as never),
   adminDeletePermissionRole: (roleID: string) => AdminDeletePermissionRole(roleID),
   adminAssignRoles: (userID: string, roleIDs: string[]) => AdminAssignRoles(userID, roleIDs),
+  // 治理沿用 Wails → Core → 控制面；CSV 分页信息由 Go 读取响应头。
+  adminPermissionBaseline: () => AdminPermissionBaseline() as Promise<PermissionBaseline>,
+  adminSavePermissionBaseline: (policy: PermissionBaseline) =>
+    AdminSavePermissionBaseline(policy as never) as Promise<PermissionBaseline>,
+  adminPermissionAudit: (query: PermissionAuditQuery) =>
+    AdminPermissionAudit(query as never) as Promise<PermissionAuditPage>,
+  adminPermissionAuditExport: (query: PermissionAuditQuery) =>
+    AdminPermissionAuditExport(query as never) as Promise<PermissionAuditExportPage>,
+  adminPermissionHandoverSummary: (userID: string) =>
+    AdminPermissionHandoverSummary(userID) as Promise<PermissionHandoverSummary>,
   // 文档级成员角色（企业权限第三片）：上传者/manage 档读写，控制面按四档梯子裁决
   // 空间感知动作：服务端权限是裁决源，前端不拼对象存储前缀。
   cloudListInSpace: (space: string) => CloudListInSpace(space) as Promise<DriveFileEntry[]>,
@@ -389,8 +416,8 @@ export const core = {
   adminCapacity: () => AdminCapacity() as Promise<Capacity>,
   // AI 能力配置（控制面权威；保存后控制面推送知识服务热生效）
   adminAiConfigGet: () => AdminAiConfigGet() as Promise<AiCapabilityConfig>,
-  adminAiConfigSave: (llmBaseUrl: string, llmModel: string, llmApiKey: string, asrEnabled: boolean | null, asrSpeakerEnabled: boolean | null) =>
-    AdminAiConfigSave(llmBaseUrl, llmModel, llmApiKey, asrEnabled, asrSpeakerEnabled) as Promise<AiCapabilityConfig>,
+  adminAiConfigSave: (body: import('../types/core').AiCapabilitySave) =>
+    AdminAiConfigSave(new account.AiConfigSave(body)) as Promise<AiCapabilityConfig>,
   adminSharedMembers: () => AdminSharedMembers() as Promise<AdminSharedMember[]>,
   adminKnowledgeStats: (days: number) => AdminKnowledgeStats(days) as Promise<KnowledgeStats>,
   adminListDepts: () => AdminListDepts() as Promise<AdminDept[]>,

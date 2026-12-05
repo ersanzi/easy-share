@@ -8,6 +8,7 @@ import org.dromara.easyshare.drive.domain.AdminMemberVo;
 import org.dromara.easyshare.drive.domain.EsPermissionRole;
 import org.dromara.easyshare.drive.domain.EsUserPermission;
 import org.dromara.easyshare.drive.domain.PermissionVo;
+import org.dromara.easyshare.drive.domain.PermissionResolutionVo;
 import org.dromara.easyshare.drive.domain.RoleVo;
 import org.dromara.easyshare.drive.domain.SysDeptRow;
 import org.dromara.easyshare.drive.domain.SysUserDept;
@@ -70,6 +71,7 @@ public class PermissionRoleService {
     private final SysDeptRowMapper sysDeptRowMapper;
     private final PermissionSubjectService subjects;
     private final PermissionWriteService writes;
+    private final PermissionBaselineService baseline;
 
     /**
      * 全部角色（管理页角色列表）。
@@ -187,6 +189,7 @@ public class PermissionRoleService {
             row.setDrive(Boolean.TRUE.equals(role.getDrive()));
             row.setShared(Boolean.TRUE.equals(role.getShared()));
             row.setPlugin(Boolean.TRUE.equals(role.getPlugin()));
+            row.setPermissionSource("role_snapshot"); row.setBaselineRevision(null);
             if (insert) {
                 permissionMapper.insert(row);
             } else {
@@ -225,6 +228,7 @@ public class PermissionRoleService {
             if (insert) { row = new EsUserPermission(); row.setUserId(userId); }
             row.setKnowledge(snapshot.knowledge()); row.setMeeting(snapshot.meeting());
             row.setDrive(snapshot.drive()); row.setShared(snapshot.shared()); row.setPlugin(snapshot.plugin());
+            row.setPermissionSource("role_snapshot"); row.setBaselineRevision(null);
             if (insert) permissionMapper.insert(row); else permissionMapper.updateById(row);
         }
         userRoleMapper.deleteByUser(userId);
@@ -357,9 +361,17 @@ public class PermissionRoleService {
                 .filter(java.util.Objects::nonNull)
                 .toList();
             boolean active = subjects.activeUser(user.getUserId()) != null;
-            PermissionVo flags = active && roleIds.size() == roles.size()
-                ? FeaturePermissionService.effective(user.getUserId(), roles, rows.get(user.getUserId()))
-                : PermissionVo.none(user.getUserId());
+            EsUserPermission row = rows.get(user.getUserId());
+            PermissionResolutionVo resolved;
+            if (!active || roleIds.size() != roles.size()) {
+                resolved = new PermissionResolutionVo(PermissionVo.none(user.getUserId()),
+                    active ? "invalid_binding" : "inactive", null);
+            } else if (!roles.isEmpty()) {
+                resolved = new PermissionResolutionVo(PermissionVo.union(user.getUserId(), roles), "role", null);
+            } else {
+                resolved = row == null ? baseline.preview(user.getUserId()) : PermissionResolutionVo.ofRow(row);
+            }
+            PermissionVo flags = resolved.permissions();
             members.add(new AdminMemberVo(
                 user.getUserId(),
                 user.getUserName(),
@@ -374,7 +386,8 @@ public class PermissionRoleService {
                 flags.plugin(),
                 List.copyOf(roleIds),
                 roles.stream().map(EsPermissionRole::getRoleName).toList(),
-                active ? scopeOfMember(user.getUserId(), roles, user.getDeptId()) : SCOPE_NONE));
+                active ? scopeOfMember(user.getUserId(), roles, user.getDeptId()) : SCOPE_NONE,
+                resolved.permissionSource(), resolved.baselineRevision()));
         }
         return members;
     }
@@ -404,9 +417,30 @@ public class PermissionRoleService {
     }
 
     /** 管理范围解析结果：{@code all=true} 不限部门；否则按部门集合裁剪成员 */
-    private record MemberRange(boolean all, Set<Long> deptIds) {
+    public record MemberRange(boolean all, Set<Long> deptIds) {
+
+        public MemberRange { deptIds = Set.copyOf(deptIds); }
 
         static final MemberRange ALL = new MemberRange(true, Set.of());
+    }
+
+    /** 治理只读接口复用同一管理范围，不用展示用的 adminScope 推断部门集合。 */
+    public MemberRange reviewRange(Long actorId) {
+        MemberRange range = rangeOf(actorId);
+        if (range == null) throw new ServiceException("当前账号没有管理权限");
+        return range;
+    }
+
+    /** 离职准备允许读取停用但未删除的员工；无权目标统一拒绝，不泄露其状态。 */
+    public SysUserDept requireReviewTarget(Long actorId, Long targetId) {
+        MemberRange range = reviewRange(actorId);
+        if (targetId == null || targetId <= 0) throw new ServiceException("无权查看该账号");
+        SysUserDept target = sysUserDeptMapper.selectById(targetId);
+        if (target == null || !"0".equals(target.getDelFlag())
+            || (!LoginHelper.isSuperAdmin(actorId) && LoginHelper.isSuperAdmin(targetId))
+            || (!range.all() && (target.getDeptId() == null || !range.deptIds().contains(target.getDeptId()))))
+            throw new ServiceException("无权查看该账号");
+        return target;
     }
 
     /**

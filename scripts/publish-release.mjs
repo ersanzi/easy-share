@@ -3,6 +3,7 @@ import { createReadStream } from 'node:fs'
 import { stat } from 'node:fs/promises'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { validatePlatformUrl } from './check-platform-url.mjs'
 
 const CLIENT_ID = 'e5cd7e4891bf95d1d19206ce24a7b32e'
 const FORMAL_VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/
@@ -90,6 +91,7 @@ async function localDigest(installerPath) {
 /**
  * 发布正式安装包；依赖注入仅用于测试与超时预算调整，不读取任何环境文件。
  * 第二参数可传 { fetch, warn, controlTimeoutMs, transferTimeoutMs }。
+ * allowLoopbackForTests 仅供本地 fixture helper 注入，CLI/环境变量没有此开关。
  */
 export async function publishRelease({ platformUrl, username, password, installerPath, version,
   notes = '', platform = 'windows', kind = 'installer' } = {}, dependencies = {}) {
@@ -100,9 +102,11 @@ export async function publishRelease({ platformUrl, username, password, installe
     if (typeof username !== 'string' || !username.trim() || typeof password !== 'string' || !password.trim()) fail(stage, '缺少发布凭据；CLI 仅接受 EASYSHARE_RELEASE_USERNAME/PASSWORD 环境变量')
     if (typeof installerPath !== 'string' || !installerPath) fail(stage, '必须提供安装包路径')
     if (typeof notes !== 'string') fail(stage, '更新说明必须为字符串')
-    const base = httpUrl(platformUrl, stage)
-    if (base.search || base.hash) fail(stage, '控制面 URL 不得包含查询参数或片段')
-    base.pathname = `${base.pathname.replace(/\/+$/, '')}/`
+    let origin
+    try {
+      origin = validatePlatformUrl(platformUrl, { mode: dependencies.allowLoopbackForTests === true ? 'test-loopback' : 'release' })
+    } catch (error) { fail(stage, error.message) }
+    const base = new URL(origin + '/')
     const fetchImpl = dependencies.fetch ?? globalThis.fetch
     const warn = dependencies.warn ?? (message => console.error(message))
     const controlTimeoutMs = dependencies.controlTimeoutMs ?? CONTROL_TIMEOUT_MS
@@ -118,7 +122,7 @@ export async function publishRelease({ platformUrl, username, password, installe
     const digest = await localDigest(installerPath)
     if (digest.sizeBytes !== info.size) fail(stage, '计算摘要时安装包大小变化')
     const local = { version, platform, kind, filename, sizeBytes: info.size, sha256: digest.sha256, notes }
-    if (base.protocol === 'http:') warn('安全警告：HTTP 控制面连接未加密；请仅在可信网络使用，公网部署建议配置 HTTPS。')
+    if (base.protocol === 'http:') warn('测试 helper 正在使用本机 HTTP fixture；正式发布仅接受 HTTPS。')
 
     let token
     const endpoint = suffix => new URL(suffix, base)
@@ -247,7 +251,7 @@ export async function runCli(argv = process.argv.slice(2), env = process.env, de
       options[key] = value
     }
     if (!options.version) fail('cli', '必须提供 --version；调用前请完成产品版本与正式 tag 校验')
-    options.platformUrl ??= env.EASYSHARE_RELEASE_URL || env.PLATFORM_URL
+    options.platformUrl ??= env.EASYSHARE_RELEASE_URL !== undefined && env.EASYSHARE_RELEASE_URL !== '' ? env.EASYSHARE_RELEASE_URL : env.PLATFORM_URL
     options.username = env.EASYSHARE_RELEASE_USERNAME
     options.password = env.EASYSHARE_RELEASE_PASSWORD
     const result = await publishRelease(options, dependencies)

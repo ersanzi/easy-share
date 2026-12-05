@@ -97,6 +97,12 @@ class ProcessingJobResponse(BaseModel):
     finished_at: str | None = None
 
 
+class RetryJobRequest(BaseModel):
+    """以页面看到的失败次数作为幂等前置条件，重复点击不会启动下一次重试。"""
+
+    expected_retry_count: int | None = Field(default=None, ge=0)
+
+
 class DocumentSummary(BaseModel):
     """知识库清单一行：最新任务状态 + 最近一次成功版本。"""
 
@@ -120,6 +126,8 @@ class DocumentSummary(BaseModel):
     processed_at: str | None = None
     source_bytes: int = 0
     can_download: bool = True
+    retry_count: int = 0
+    can_retry: bool = False
 
 
 class DocumentListResponse(BaseModel):

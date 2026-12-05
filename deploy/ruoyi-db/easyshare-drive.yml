@@ -6,8 +6,12 @@
 #
 # 用法：java -jar ruoyi-admin.jar --spring.config.additional-location=file:./deploy/ruoyi-db/easyshare-drive.yml
 easyshare:
+  knowledge:
+    internal-url: ${KNOWLEDGE_INTERNAL_URL:}
   drive:
     endpoint: ${RUSTFS_ENDPOINT:http://127.0.0.1:9000}
+    # 公网只用于签发给客户端的 URL；服务端正文操作可走容器内网，避免 NPS 绕行。
+    internal-endpoint: ${RUSTFS_INTERNAL_ENDPOINT:}
     region: us-east-1
     access-key: ${RUSTFS_ACCESS_KEY}
     secret-key: ${RUSTFS_SECRET_KEY}

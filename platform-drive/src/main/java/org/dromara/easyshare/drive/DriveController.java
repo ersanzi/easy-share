@@ -316,75 +316,19 @@ public class DriveController {
     @PostMapping("/presign-put")
     @org.springframework.transaction.annotation.Transactional(rollbackFor = Exception.class)
     public R<PresignVo> presignPut(@Validated @RequestBody PutBo body) {
-        DriveKeys.requireUserPath(body.path());
+        if (!Integer.valueOf(2).equals(body.commitProtocol())) {
+            throw new org.dromara.common.core.exception.ServiceException("上传协议已升级，请更新客户端后重试");
+        }
         Long userId = LoginHelper.getUserId();
-        long size = body.size() == null ? 0L : body.size();
-        String space = body.space();
-        Long ownerId = ownerIdOf(space, userId);
-        String prefix = EsSpace.TYPE_SHARED.equals(space)
-            ? spaceService.checkSharedWritable(userId, size)
-            : spaceService.checkPersonalWritable(userId, size);
-        // 覆盖已有文件 = 「上传新版」动作：共享空间按文档级角色拦（edit 起步；
-        // 新路径无行不拦，建新文件走空间级写权限）。未登记行不拦与列表口径一致。
-        if (EsSpace.TYPE_SHARED.equals(space)) {
-            fileRoleService.assertEditable(
-                fileService.selectActiveByPath(space, ownerId,
-                    DriveKeys.normalizeRelative(body.path())), userId);
-        }
-        // 签发即视为将写入：作废缓存，下一次校验重新聚合真实用量
-        usageService.invalidate(prefix);
-        String path = DriveKeys.normalizeRelative(body.path());
-        EsFile current = fileService.lockActiveForPresign(space, ownerId, path);
-        boolean unfinishedRetry = sameUnfinishedUpload(current, userId, size, body.expectedVersion(), body.contentMd5())
-            && storage.metadataAt(prefix, path) == null;
-        if (unfinishedRetry) {
-            // 上次只登记了同一份上传意图；不复制不存在的旧对象、不重复推进版本。
-            // 仍校验既有版本、目录类型与祖先；行锁保持到本事务签发完成。
-            fileService.assertVersion(space, ownerId, path, current.getVersionId());
-        } else {
-            fileService.assertVersion(space, ownerId, path, body.expectedVersion());
-            versionService.snapshot(userId, space, ownerId, prefix, path);
-        }
-        // 数据库哈希只是候选；确认真实对象大小和单请求 ETag 后才允许秒传。
-        EsFile source = null;
-        if (body.contentMd5() != null && !body.contentMd5().isBlank()) {
-            EsFile candidate = fileService.findByContentHash(space, ownerId, body.contentMd5());
-            if (candidate != null && !candidate.directoryEntry() && !candidate.getFilePath().equals(path)) {
-                DriveStorage.ObjectMetadata metadata = storage.metadataAt(prefix, candidate.getFilePath());
-                if (metadata != null && metadata.matches(size, body.contentMd5())) {
-                    source = candidate;
-                }
-            }
-        }
-        if (!unfinishedRetry) {
-            fileService.registerOnPresign(space, ownerId, userId, path, size,
-                body.expectedVersion(), body.contentMd5());
-        }
-        if (source != null) {
-            // 若 Copy 期间源消失或出错，事务回滚本次登记，不留下假成功/新幽灵版本。
-            storage.copyAt(prefix, source.getFilePath(), path);
-            usageService.invalidate(prefix);
-            return R.ok(new PresignVo(null, path, true));
-        }
-        // 上传声明可见范围（可选，仅共享空间语义）：登记后立即写入目录层
-        if (body.visibleDepts() != null && !body.visibleDepts().isEmpty()
-            && EsSpace.TYPE_SHARED.equals(space)) {
-            fileService.setRegisteredVisibleDepts(space, ownerId,
-                userId, body.path(), body.visibleDepts());
-        }
-        return R.ok(new PresignVo(storage.presignPutAt(prefix, body.path()), body.path(), false));
+        String space = body.space() == null || body.space().isBlank() ? EsSpace.TYPE_PERSONAL : body.space();
+        if (body.size() == null) throw new org.dromara.common.core.exception.ServiceException("请提供完整文件大小");
+        EsUploadSession session = uploadService.createSingle(space, ownerIdOf(space, userId), userId,
+            body.path(), body.size(), body.expectedVersion(), body.contentMd5(), body.visibleDepts());
+        return R.ok(new PresignVo(uploadService.presignSingle(session), session.getFilePath(), false,
+            session.getSessionId(), 2));
     }
 
-    // 仅恢复同一上传者的精确意图；不同内容、空哈希、其他版本绝不借缺对象绕过 CAS。
-    static boolean sameUnfinishedUpload(EsFile row, Long userId, long size, Long expectedVersion, String md5) {
-        return row != null && !row.directoryEntry() && EsFile.STATE_ACTIVE.equals(row.getState())
-            && Objects.equals(row.getUploadBy(), userId)
-            && expectedVersion != null && expectedVersion >= 0 && expectedVersion < Long.MAX_VALUE
-            && Objects.equals(row.getVersionId(), expectedVersion + 1L)
-            && size >= 0 && Objects.equals(row.getFileSize(), size)
-            && DriveFileService.MD5_RELIABLE_CLIENT.equals(row.getMd5Reliable())
-            && md5 != null && md5.matches("(?i)[0-9a-f]{32}") && md5.equalsIgnoreCase(row.getContentMd5());
-    }
+
 
     /**
      * 签发下载用预签名 URL。
@@ -479,7 +423,7 @@ public class DriveController {
             fileRoleService.assertEditable(
                 fileService.selectActiveByPath(body.space(), ownerId, from), userId);
         }
-        // 行改 → 复制 → 删源，失败时补偿（顺序理由与补偿细节见 DriveMoveService）
+        // 事务内发布新路径并保存旧路径墓碑；正文保持不可变，失败不依赖对象回滚。
         moveService.move(body.space(), ownerId, prefix, from, to);
         usageService.invalidate(prefix);
         return R.ok(new MoveVo(to));
@@ -589,7 +533,7 @@ public class DriveController {
     public R<SessionVo> uploadCreate(@Validated @RequestBody PutBo body) {
         Long userId = LoginHelper.getUserId();
         long size = body.size() == null ? 0L : body.size();
-        String space = body.space();
+        String space = body.space() == null || body.space().isBlank() ? EsSpace.TYPE_PERSONAL : body.space();
         Long ownerId = ownerIdOf(space, userId);
         // 与 presignPut 同口径：覆盖已有文件 = 「上传新版」动作，共享空间按文档级角色拦
         if (EsSpace.TYPE_SHARED.equals(space)) {
@@ -601,7 +545,7 @@ public class DriveController {
             ownerId, userId, body.path(), size, body.expectedVersion(),
             body.contentMd5());
         return R.ok(new SessionVo(session.getSessionId(), session.getUploadId(),
-            session.getPartSize()));
+            session.getPartSize(), 2));
     }
 
     /**
@@ -1008,7 +952,12 @@ public class DriveController {
          * 直接服务端复制既有对象，客户端跳过字节上传（分片路径在 complete 判定）。
          * 不传 = 不判秒传，行为与本字段引入前一致。
          */
-        String contentMd5) {
+        String contentMd5,
+        Integer commitProtocol) {
+        public PutBo(String path, String space, Long size, List<Long> visibleDepts,
+                     Long expectedVersion, String contentMd5) {
+            this(path, space, size, visibleDepts, expectedVersion, contentMd5, null);
+        }
     }
 
     /**
@@ -1018,7 +967,8 @@ public class DriveController {
      * @param path    对应的相对路径
      * @param deduped 秒传命中标记（切片 6）：true = 服务端已复制既有对象，无需上传
      */
-    public record PresignVo(String url, String path, boolean deduped) {
+    public record PresignVo(String url, String path, boolean deduped, Long sessionId, Integer commitProtocol) {
+        public PresignVo(String url, String path, boolean deduped) { this(url, path, deduped, null, null); }
     }
 
     /**
@@ -1078,7 +1028,7 @@ public class DriveController {
      * @param uploadId  S3 MultipartUpload uploadId（分片 URL 签名用）
      * @param partSize  服务端定的分片大小（客户端按此切，不自行选择）
      */
-    public record SessionVo(Long sessionId, String uploadId, Long partSize) {
+    public record SessionVo(Long sessionId, String uploadId, Long partSize, Integer commitProtocol) {
     }
 
     /**
@@ -1094,7 +1044,7 @@ public class DriveController {
      */
     public record CompleteBo(
         @NotNull(message = "会话ID不能为空") Long sessionId,
-        @NotEmpty(message = "分片清单不能为空") @Valid List<PartEtag> parts) {
+        @NotNull(message = "请提供分片清单；单文件上传传空数组") @Valid List<PartEtag> parts) {
 
         public record PartEtag(
             @NotNull Integer partNumber,

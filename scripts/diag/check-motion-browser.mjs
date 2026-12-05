@@ -23,6 +23,9 @@ api.Login = () => Promise.resolve(testUser);
 api.AdminPermissionMembers = () => Promise.resolve([{userId:'1876001234567890124',userName:'test',nickName:'测试成员',deptId:'101',deptName:'产品部',status:'0',...features,roleIds:[],roleNames:[],adminScope:'none'}]);
 api.AdminPermissionRoles = () => Promise.resolve([]);
 api.CloudUsage = () => Promise.resolve({usedBytes:12345678,quotaBytes:1073741824});
+api.PluginList = () => Promise.resolve([{id:'motion-example',name:'状态验收插件',version:'1.0.0',entry:'index.html',icon:'',description:'',builtin:false,disabled:false,permissions:[]}]);
+let pluginHostAttempts = 0;
+api.PluginHostBase = () => ++pluginHostAttempts === 1 ? Promise.reject(new Error('fixture unavailable')) : Promise.resolve(location.origin);
 const handlers = new Map();
 const oldRuntime = window.runtime;
 window.runtime = new Proxy({}, {get:(_,key) => key === 'EventsOnMultiple'
@@ -30,17 +33,19 @@ window.runtime = new Proxy({}, {get:(_,key) => key === 'EventsOnMultiple'
   : key === 'EventsOff' ? name => handlers.delete(name) : oldRuntime[key]});
 window.__motionEmit = (name,data) => handlers.get(name)?.(data);
 `
-await page.route('**/mock.ts', async route => {
+await page.route('**/mock.{ts,js}', async route => {
   const response = await route.fetch()
   await route.fulfill({ response, body: (await response.text()) + '\n' + fixture })
 })
+await page.route('**/plugins/motion-example/index.html', route => route.fulfill({contentType:'text/html',body:'<!doctype html><html lang="zh-CN"><body>插件页面已加载</body></html>'}))
 const frames = count => page.evaluate(count => new Promise(resolve => {
   const next = () => --count > 0 ? requestAnimationFrame(next) : resolve()
   requestAnimationFrame(next)
 }), count)
 const check = (value, reason) => { if (!value) throw new Error(reason) }
 const base = process.env.EASYSHARE_MOTION_URL || 'http://127.0.0.1:5178'
-const report = { date: new Date().toISOString(), browser: await browser.version(), viewport: { width:1440, height:960 }, source:'真实 Vue 源码 + 独立浏览器 Wails 替身', checks:[], measurements:[] }
+const report = { date: new Date().toISOString(), browser: await browser.version(), viewport: { width:1440, height:960 }, source:base.endsWith(':5179') ? '生产优化 Vue 构建 + 独立浏览器 Wails 替身' : '真实 Vue 源码 + 独立浏览器 Wails 替身', checks:[], measurements:[] }
+let traceSession
 try {
   await page.goto(base + '/?scene=overview')
   await page.locator('.workspace').waitFor()
@@ -62,6 +67,8 @@ try {
   await page.screenshot({ path:path.join(output,'activity.png') })
   await page.keyboard.press('Escape')
   await frames(20)
+	// 帧数不等于时长，高刷新率下 20 帧可能短于退出过渡；等待可观察的最终状态。
+	await page.locator('.activity-backdrop').waitFor({ state:'hidden' })
   check(await page.locator('.activity-backdrop').isHidden(), '抽屉退出未完成')
   await page.locator('.shutdown-btn').click()
   await page.locator('.confirm-card').waitFor({ state:'visible' })
@@ -69,14 +76,32 @@ try {
   check(await page.locator('.confirm-submit').evaluate(element => element === document.activeElement), '确认框焦点未限制')
   await page.keyboard.press('Escape')
   await frames(15)
+	await page.locator('.confirm-overlay').waitFor({ state:'hidden' })
   check(await page.locator('.confirm-overlay').isHidden(), '确认框关闭未完成')
   report.checks.push({ name:'确认框键盘循环/退出', passed:true })
   // 页面立即提交最新目标；不排队等退出，不保留陈旧界面。
   await page.getByRole('button',{name:/附近设备/}).click()
-  await page.getByRole('button',{name:/任务中心/}).click()
+  await page.locator('.nav-item').filter({hasText:'任务中心'}).click()
   await page.locator('.transfer-panel').waitFor()
   await frames(15)
   report.checks.push({name:'连续页面切换落在最新目标',passed:true})
+  await page.getByRole('button', {name:'扩展',exact:true}).click()
+  await page.getByRole('button', {name:/状态验收插件/}).click()
+  await page.locator('.plugin-loading').getByRole('button', {name:'重试'}).click()
+  await page.locator('.plugin-frame.loaded').waitFor()
+  await page.locator('.plugin-loading').waitFor({state:'hidden'})
+  check(await page.locator('.plugin-host').getAttribute('aria-busy') === 'false', '插件恢复后仍处于忙碌状态')
+  report.checks.push({name:'插件连接失败/重试/载入淡入/静态就绪',passed:true})
+  await page.screenshot({path:path.join(output,'plugin-loaded.png')})
+  await page.getByRole('button',{name:'设置',exact:true}).click()
+  await page.getByRole('button',{name:'修改密码',exact:true}).click()
+  for (const label of ['当前密码','新密码','再次输入新密码']) {
+    check(await page.getByLabel(label,{exact:true}).getAttribute('type') === 'password', '密码字段缺少可访问名称：'+label)
+  }
+  report.checks.push({name:'密码表单展开/字段原生标签',passed:true})
+  await page.getByRole('button',{name:'总览',exact:true}).click()
+  await page.locator('.nav-item').filter({hasText:'任务中心'}).click()
+  await page.locator('.transfer-panel').waitFor()
   await page.evaluate(async () => {
     const original = await window.go.main.App.GetSnapshot()
     const tasks = Array.from({length:1000}, (_,index)=>({...original.tasks[0],id:'perf-'+index,fileName:'企业文件-'+index+'.pdf',status:'running',totalBytes:1000000,transferredBytes:(index%99)*10000,updatedAt:'2026-11-25T00:00:00Z'}))
@@ -88,10 +113,15 @@ try {
   await frames(25)
   const session = await page.context().newCDPSession(page)
   await session.send('Performance.enable')
+  if (process.env.EASYSHARE_MOTION_TRACE === '1') {
+    traceSession = session
+    await session.send('Tracing.start', {categories:'devtools.timeline,blink,blink.user_timing,cc,disabled-by-default-devtools.timeline.frame',transferMode:'ReturnAsStream'})
+  }
   const measure = async (name, mode) => {
     const before = await session.send('Performance.getMetrics')
     const result = await page.evaluate(mode => new Promise(resolve => {
       const intervals=[],slowFrames=[];let previous=0,index=0;const start=performance.now()
+      performance.mark('motion-'+mode+'-start')
       const longTasks=[]
       const observed=PerformanceObserver.supportedEntryTypes?.includes('longtask')
       const collect=entries=>entries.forEach(entry=>longTasks.push({startMs:entry.startTime-start,durationMs:entry.duration}))
@@ -108,7 +138,7 @@ try {
           else {const n=index%8;const task={...window.__motionTasks[n],transferredBytes:(index%99)*10000};window.__motionTasks[n]=task;window.__motionEmit('core-event',JSON.stringify({type:'transfer.updated',data:task}))}
         }
         if(now-start<5000)requestAnimationFrame(tick)
-        else {if(observer){collect(observer.takeRecords());observer.disconnect()}const sorted=[...intervals].sort((a,b)=>a-b);resolve({rows:document.querySelectorAll('.transfer-row').length,longTasks:observed?longTasks:null,slowFrames,frames:intervals.length,p50Ms:sorted[Math.floor(sorted.length*.5)],p95Ms:sorted[Math.floor(sorted.length*.95)],maxMs:Math.max(...intervals),framesOver25Ms:intervals.filter(n=>n>25).length,durationMs:now-start,overflowPx:document.documentElement.scrollWidth-innerWidth})}
+        else {performance.mark('motion-'+mode+'-end');if(observer){collect(observer.takeRecords());observer.disconnect()}const sorted=[...intervals].sort((a,b)=>a-b);resolve({rows:document.querySelectorAll('.transfer-row').length,longTasks:observed?longTasks:null,slowFrames,frames:intervals.length,p50Ms:sorted[Math.floor(sorted.length*.5)],p95Ms:sorted[Math.floor(sorted.length*.95)],maxMs:Math.max(...intervals),framesOver25Ms:intervals.filter(n=>n>25).length,durationMs:now-start,overflowPx:document.documentElement.scrollWidth-innerWidth})}
       }
       requestAnimationFrame(tick)
     }),mode)
@@ -167,6 +197,16 @@ try {
   report.failure=String(error)
   process.exitCode=1
 } finally {
+  if (traceSession) {
+    const complete = new Promise(resolve => traceSession.once('Tracing.tracingComplete', resolve))
+    await traceSession.send('Tracing.end')
+    const { stream } = await complete
+    let trace = '', eof = false
+    while (!eof) { const part = await traceSession.send('IO.read', {handle:stream}); trace += part.data; eof = part.eof }
+    await traceSession.send('IO.close', {handle:stream})
+    await writeFile(path.join(output,'trace.json'), trace)
+    report.profiled = true
+  }
   report.errors=errors
   await writeFile(path.join(output,'report.json'),JSON.stringify(report,null,2)+'\n')
   console.log(JSON.stringify(report,null,2))

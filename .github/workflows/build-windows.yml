@@ -21,12 +21,8 @@ jobs:
     timeout-minutes: 45
 
     env:
-      # 客户端烘焙的控制面地址。走 -ldflags -X 覆盖 internal/config.defaultPlatformBaseURL，
-      # 同事装完开箱即指向公司服务器（开箱即用原则，见 ADR-0007）。
-      # 为什么必须有：漏传时该变量退回源码默认值 http://localhost:8090，客户端连自己电脑，
-      # 表现为「装上了但登不进去」，且构建过程毫无异常——v0.3.0 就是这么废掉的。
-      # 改地址改这里（仓库变量），不改代码；两个工作流共用同一个值。
-      PLATFORM_URL: ${{ vars.PLATFORM_URL || 'http://47.96.128.231:11054' }}
+      # 必须显式配置仓库变量；共用门禁仅接受非 loopback 的 HTTPS origin。
+      PLATFORM_URL: ${{ vars.PLATFORM_URL }}
 
     steps:
       - name: 检出代码
@@ -45,13 +41,16 @@ jobs:
           cache: npm
           cache-dependency-path: frontend/package-lock.json
 
+      - name: 校验发布控制面 HTTPS origin
+        run: node scripts/check-platform-url.mjs --release --github-env
+
       - name: 校验发布版本与 tag
         run: node scripts/check-release-version.mjs
 
       - name: 发布链路回归
         run: |
           node scripts/diag/check-release-pipeline.mjs
-          node --test scripts/diag/release-version.test.mjs scripts/diag/publish-release.test.mjs
+          node --test scripts/diag/release-version.test.mjs scripts/diag/publish-release.test.mjs scripts/diag/platform-url.test.mjs
 
       - name: 安装 NSIS
         shell: pwsh
@@ -80,16 +79,6 @@ jobs:
         run: |
           go install github.com/wailsapp/wails/v2/cmd/wails@v2.13.0
           echo "$(go env GOPATH)/bin" >> $env:GITHUB_PATH
-
-      - name: 校验并生成 ldflags
-        shell: pwsh
-        run: |
-          if ([string]::IsNullOrWhiteSpace($env:PLATFORM_URL)) {
-            throw "PLATFORM_URL 为空：客户端会退回 http://localhost:8090，连不上服务器"
-          }
-          "EASYSHARE_LDFLAGS=-X easyshare/internal/config.defaultPlatformBaseURL=$($env:PLATFORM_URL)" |
-            Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-          Write-Host "烘焙控制面地址：$($env:PLATFORM_URL)"
 
       - name: 构建 Core
         run: |
@@ -197,7 +186,7 @@ jobs:
       group: control-plane-update
       cancel-in-progress: false
     env:
-      PLATFORM_URL: ${{ vars.PLATFORM_URL || 'http://47.96.128.231:11054' }}
+      PLATFORM_URL: ${{ vars.PLATFORM_URL }}
     steps:
       - name: 检出本次 tag
         uses: actions/checkout@v6
@@ -207,6 +196,8 @@ jobs:
         uses: actions/setup-node@v6
         with:
           node-version: 22
+      - name: 校验发布控制面 HTTPS origin
+        run: node scripts/check-platform-url.mjs --release --github-env
       - name: 下载本次构建的安装资产
         uses: actions/download-artifact@v6
         with:

@@ -1,7 +1,8 @@
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { core } from '../services/core'
 import { useConfirm } from './useConfirm'
-import type { AuthUser, CoreSnapshot, TransferTask, Space, SpaceType } from '../types/core'
+import { taskCanRetry } from '../utils/tasks'
+import type { AuthUser, CoreSnapshot, TransferTask, Space, SpaceType, RetryActionState } from '../types/core'
 import { EventsOff, EventsOn, OnFileDrop, OnFileDropOff } from '../../wailsjs/runtime/runtime'
 
 const emptySnapshot = (): CoreSnapshot => ({
@@ -44,7 +45,8 @@ const retainTaskRows = (previous: TransferTask[], incoming: TransferTask[]) => {
 }
 
 export function useEasyShare() {
-  const snapshot = ref<CoreSnapshot>(emptySnapshot())
+  // Core 快照以不可变行替换；避免每次进度事件递归追踪整张任务表。
+  const snapshot = shallowRef<CoreSnapshot>(emptySnapshot())
   const loading = ref(true)
   const error = ref('')
   const shuttingDown = ref(false)
@@ -54,6 +56,19 @@ export function useEasyShare() {
   const droppedDirs = ref<string[]>([])
   const dropSending = ref(false)
   const activeView = ref('overview')
+  const taskRetryStates = ref<Record<string, RetryActionState>>({})
+  let retryGeneration = 0
+  const retryOrigins = new Map<string, string>()
+  const retryStamp = (task: TransferTask) => [task.attempt ?? 0, task.status, task.updatedAt ?? '', task.retryable].join(':')
+  const reconcileRetries = () => {
+    for (const [id, state] of Object.entries(taskRetryStates.value)) {
+      const task = snapshot.value.tasks.find(item => item.id === id)
+      if (state.phase !== 'pending' && (!task || retryOrigins.get(id) !== retryStamp(task))) {
+        delete taskRetryStates.value[id]; retryOrigins.delete(id)
+      }
+    }
+  }
+  watch(() => snapshot.value.tasks, reconcileRetries)
   // 账号登录态（P1）。未登录一律 isAdmin=false，登出后必须回到此值以收起「管理」入口。
   const emptyUser: AuthUser = {
     loggedIn: false,
@@ -147,13 +162,37 @@ export function useEasyShare() {
 
   // 换号/撤权立即清掉已经画出的账号历史，迟到快照不能重新填回。
   watch([() => currentUser.value.userId || '', () => currentUser.value.loggedIn, () => currentUser.value.features?.drive === true], () => {
+    ++retryGeneration; taskRetryStates.value = {}; retryOrigins.clear()
     snapshotRevision++
-    snapshot.value.tasks = snapshot.value.tasks.filter(deviceTask)
+    snapshot.value = { ...snapshot.value, tasks: snapshot.value.tasks.filter(deviceTask) }
     const current = snapshotRevision
     void (refreshing ?? Promise.resolve()).then(() => {
       if (!inactive() && current === snapshotRevision) void refresh()
     })
   }, { flush: 'sync' })
+
+  const retryTask = async (id: string) => {
+    const task = snapshot.value.tasks.find(item => item.id === id)
+    const state = taskRetryStates.value[id]
+    if (inactive() || !currentUser.value.loggedIn || !currentUser.value.features?.drive || !task || !taskCanRetry(task)
+      || state?.phase === 'pending' || state?.phase === 'accepted') return
+    const generation = retryGeneration
+    retryOrigins.set(id, retryStamp(task))
+    taskRetryStates.value[id] = { phase: 'pending', message: '正在提交恢复请求…' }
+    // 作废重试前发出的旧快照；继续使用现有事件流与刷新兜底。
+    snapshotRevision++
+    try {
+      await core.retryTask(id)
+      if (inactive() || generation !== retryGeneration) return
+      taskRetryStates.value[id] = { phase: 'accepted', message: '恢复请求已受理，等待任务状态更新。' }
+      reconcileRetries()
+      await refresh()
+    } catch (value) {
+      if (inactive() || generation !== retryGeneration) return
+      taskRetryStates.value[id] = { phase: 'error', message: '恢复请求失败：' + errorMessage(value) }
+      reconcileRetries()
+    }
+  }
 
   const act = async (operation: string, action: () => Promise<unknown>) => {
     if (inactive()) return false
@@ -293,12 +332,14 @@ export function useEasyShare() {
           const task = event.data as TransferTask
           if (!deviceTask(task) && (!currentUser.value.loggedIn || !currentUser.value.features?.drive)) break
           snapshotRevision++
-          const index = snapshot.value.tasks.findIndex(t => t.id === task.id)
+          const tasks = [...snapshot.value.tasks]
+          const index = tasks.findIndex(t => t.id === task.id)
           if (index >= 0) {
-            snapshot.value.tasks[index] = task
+            tasks[index] = task
           } else {
-            snapshot.value.tasks = [task, ...snapshot.value.tasks]
+            tasks.unshift(task)
           }
+          snapshot.value = { ...snapshot.value, tasks }
           break
         }
         case 'status.changed':
@@ -397,6 +438,7 @@ export function useEasyShare() {
   })
   onBeforeUnmount(() => {
     disposed = true
+    ++retryGeneration
     stopPolling()
     EventsOff('core-event')
     EventsOff('update:available')
@@ -423,6 +465,8 @@ export function useEasyShare() {
     dropSending,
     activeView,
     activeTasks,
+    taskRetryStates,
+    retryTask,
     currentUser,
     driveSpaces,
     selectedDriveSpace,

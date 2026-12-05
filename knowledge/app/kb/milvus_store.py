@@ -10,6 +10,8 @@ import logging
 import threading
 from typing import Any
 
+from app.kb.revision import content_revision
+
 logger = logging.getLogger(__name__)
 
 # 延迟导入 pymilvus，未安装时不阻塞启动
@@ -62,7 +64,17 @@ class MilvusVectorStore:
         """幂等创建 collection + 索引。"""
         client = self._get_client()
         if client.has_collection(self.collection_name):
-            return
+            description = client.describe_collection(self.collection_name)
+            embedding_field = next(field for field in description["fields"] if field["name"] == "embedding")
+            actual_dim = int(embedding_field["params"]["dim"])
+            if actual_dim == self.dim:
+                return
+            # 首次配置允许替换启动时创建的空 schema；不能删除已有向量。
+            rows = client.query(collection_name=self.collection_name, filter="",
+                                output_fields=["id"], limit=1, consistency_level="Strong")
+            if rows:
+                raise ValueError(f"Milvus 索引维度为 {actual_dim}，已有内容不能切换为 {self.dim}，请先完成索引重建")
+            client.drop_collection(self.collection_name)
 
         schema = client.create_schema(auto_id=False, enable_dynamic_field=False)
         schema.add_field("id", DataType.VARCHAR, is_primary=True, max_length=256)
@@ -110,6 +122,7 @@ class MilvusVectorStore:
         metadata_raw = row.get("metadata", "{}")
         metadata = json.loads(metadata_raw) if isinstance(metadata_raw, str) else metadata_raw
         return {
+            **({"embedding": row["embedding"]} if "embedding" in row else {}),
             "id": row["id"],
             "doc_id": row.get("doc_id", ""),
             "file_id": row.get("file_id", ""),
@@ -131,62 +144,66 @@ class MilvusVectorStore:
             client = self._get_client()
             client.delete(
                 collection_name=self.collection_name,
-                filter=f'doc_id == "{doc_id}"',
+                filter=f'doc_id == {json.dumps(doc_id)}',
             )
 
     def replace_doc(self, doc_id: str, items: list[dict]) -> None:
         """在同一锁内替换文档索引，避免先删后加导致查询短暂看不到数据。"""
         with self.lock:
+            previous = self.get_doc(doc_id)
             client = self._get_client()
-            client.delete(
-                collection_name=self.collection_name,
-                filter=f'doc_id == "{doc_id}"',
-            )
-            if items:
-                rows = [self._to_row(item) for item in items]
-                client.insert(collection_name=self.collection_name, data=rows)
+            expression = f'doc_id == {json.dumps(doc_id)}'
+            try:
+                client.delete(collection_name=self.collection_name, filter=expression)
+                if items:
+                    client.insert(collection_name=self.collection_name, data=[self._to_row(item) for item in items])
+            except Exception:
+                # 插入失败也可能已写入部分行，先清理再恢复带向量的旧版本。
+                client.delete(collection_name=self.collection_name, filter=expression)
+                if previous:
+                    client.insert(collection_name=self.collection_name, data=[self._to_row(item) for item in previous])
+                raise
 
     def get_doc(self, doc_id: str) -> list[dict]:
-        with self.lock:
-            client = self._get_client()
-            rows = client.query(
-                collection_name=self.collection_name,
-                filter=f'doc_id == "{doc_id}"',
-                output_fields=["id", "doc_id", "file_id", "version_id", "text", "metadata"],
-                limit=16384,
-            )
-            return [self._from_row(row) for row in rows]
+        return self._snapshot(f'doc_id == {json.dumps(doc_id)}', embeddings=True)
 
     def count(self) -> int:
         """索引记录总数（双后端协议）：走 collection 统计，不拉数据。"""
         client = self._get_client()
-        stats = client.get_collection_stats(self.collection_name) or {}
+        stats = client.get_collection_stats(self.collection_name, timeout=3) or {}
         row_count = stats.get("row_count", 0) if isinstance(stats, dict) else 0
         # 兼容旧版本把 row_count 包成列表的返回形态
         if isinstance(row_count, (list, tuple)):
             row_count = row_count[0] if row_count else 0
         return int(row_count)
 
-    def snapshot_records(self) -> list[dict]:
-        """全量拉取索引记录（不含 embedding），供 BM25 等派生索引全量重建，按 offset 分页。"""
-        records: list[dict] = []
-        page_size = 16384
+    def _snapshot(self, filter_expr: str = "", *, embeddings: bool = False) -> list[dict]:
+        fields = ["id", "doc_id", "file_id", "version_id", "text", "metadata"]
+        if embeddings:
+            fields.append("embedding")
         with self.lock:
-            client = self._get_client()
-            offset = 0
-            while True:
-                rows = client.query(
-                    collection_name=self.collection_name,
-                    filter="",
-                    output_fields=["id", "doc_id", "file_id", "version_id", "text", "metadata"],
-                    limit=page_size,
-                    offset=offset,
-                )
-                records.extend(self._from_row(row) for row in rows)
-                if len(rows) < page_size:
-                    break
-                offset += page_size
+            iterator = self._get_client().query_iterator(collection_name=self.collection_name,
+                filter=filter_expr, output_fields=fields, batch_size=1000,
+                consistency_level="Strong", timeout=5)
+            records = []
+            try:
+                while True:
+                    rows = iterator.next()
+                    if not rows:
+                        break
+                    records.extend(self._from_row(row) for row in rows)
+            finally:
+                iterator.close()
         return records
+
+    def snapshot_records(self) -> list[dict]:
+        """迭代完整快照，避免 offset + limit 超过服务端窗口后丢失词法索引。"""
+        return self._snapshot()
+
+    def snapshot_with_revision(self) -> tuple[str, list[dict]]:
+        # 远端内容可能由另一实例修改，不能使用本进程计数器或 collection 行数。
+        records = self.snapshot_records()
+        return content_revision(records), records
 
     def doc_visible_depts(self) -> dict[str, list[str]]:
         """聚合 doc_id → 可见部门列表（与 JSON 库同语义，CSV 解析）。"""
@@ -258,8 +275,7 @@ class MilvusVectorStore:
 
             filter_expr = ""
             if doc_ids:
-                ids_str = ", ".join(f'"{d}"' for d in doc_ids)
-                filter_expr = f"doc_id in [{ids_str}]"
+                filter_expr = f"doc_id in {json.dumps(doc_ids)}"
 
             results = client.search(
                 collection_name=self.collection_name,
@@ -268,6 +284,8 @@ class MilvusVectorStore:
                 filter=filter_expr or None,
                 output_fields=["id", "doc_id", "file_id", "version_id", "text", "metadata"],
                 search_params=_SEARCH_PARAMS,
+                consistency_level="Strong",
+                timeout=5,
             )
 
             records = []

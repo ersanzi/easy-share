@@ -1,0 +1,18 @@
+# 独立 TLS 入口；只在证书和三个域名已核验后由运维启用。
+version: "3.8"
+services:
+  edge:
+    image: ${EDGE_IMAGE:-nginx:1.27-alpine}
+    network_mode: host
+    entrypoint: ["nginx"]
+    command: ["-g", "daemon off;"]
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - ./control-plane/nginx-nps.conf:/etc/nginx/nginx.conf:ro
+      - ./control-plane/tls:/tls:ro
+    tmpfs: ["/var/cache/nginx", "/var/run", "/tmp:mode=1777"]
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options: {max-size: "10m", max-file: "3"}

@@ -6,6 +6,7 @@ import org.dromara.common.core.exception.ServiceException;
 import org.dromara.easyshare.drive.domain.EsPermissionRole;
 import org.dromara.easyshare.drive.domain.EsUserPermission;
 import org.dromara.easyshare.drive.domain.PermissionVo;
+import org.dromara.easyshare.drive.domain.PermissionResolutionVo;
 import org.dromara.easyshare.drive.mapper.EsUserPermissionMapper;
 import org.dromara.easyshare.drive.mapper.EsUserRoleMapper;
 import org.springframework.stereotype.Service;
@@ -44,6 +45,7 @@ public class FeaturePermissionService {
     private final EsUserRoleMapper userRoleMapper;
     private final PermissionSubjectService subjects;
     private final PermissionWriteService writes;
+    private final PermissionBaselineService baseline;
 
     /**
      * 判断账号是否启用某功能。
@@ -106,7 +108,7 @@ public class FeaturePermissionService {
         if (roles != null && !roles.isEmpty()) {
             return PermissionVo.union(userId, roles);
         }
-        return row == null ? PermissionVo.all(userId) : PermissionVo.of(row);
+        return row == null ? PermissionVo.none(userId) : PermissionVo.of(row);
     }
 
     /**
@@ -145,7 +147,7 @@ public class FeaturePermissionService {
             throw new ServiceException("该成员的功能权限由角色决定，请调整角色分配或先移除角色");
         }
         EsUserPermission existing = mapper.selectById(userId);
-        PermissionVo before = effective(userId, List.of(), existing);
+        PermissionVo before = existing == null ? baseline.preview(userId).permissions() : PermissionVo.of(existing);
         if (existing == null) {
             EsUserPermission row = new EsUserPermission();
             row.setUserId(userId);
@@ -161,17 +163,35 @@ public class FeaturePermissionService {
 
     /** 取权限快照；非法 ID 视为五项全关（只可能来自内部调用，正常登录态到不了这里） */
     private PermissionVo snapshot(Long userId) {
+        return resolve(userId, true).permissions();
+    }
+
+    public PermissionResolutionVo resolved(Long userId) {
+        return resolve(userId, true);
+    }
+
+    /** 管理查询及交接预览只读，不能提前固定员工的初始权限。 */
+    public PermissionResolutionVo preview(Long userId) {
+        return resolve(userId, false);
+    }
+
+    private PermissionResolutionVo resolve(Long userId, boolean initialize) {
         if (userId == null || userId <= 0) {
-            return new PermissionVo(0L, false, false, false, false, false);
+            return new PermissionResolutionVo(PermissionVo.none(0L), "inactive", null);
         }
-        if (subjects.activeUser(userId) == null) return PermissionVo.none(userId);
+        if (subjects.activeUser(userId) == null) return new PermissionResolutionVo(PermissionVo.none(userId), "inactive", null);
         List<EsPermissionRole> roles = userRoleMapper.selectRolesOfUser(userId);
         // 孤儿绑定不能退回缺省全开；历史坏数据按最小权限处理。
         if (roles.size() != userRoleMapper.selectRoleIdsOfUser(userId).size())
-            return PermissionVo.none(userId);
+            return new PermissionResolutionVo(PermissionVo.none(userId), "invalid_binding", null);
         // 有角色时逐账号行不参与裁决，省掉这次查询
         EsUserPermission row = roles.isEmpty() ? mapper.selectById(userId) : null;
-        return effective(userId, roles, row);
+        if (!roles.isEmpty()) return new PermissionResolutionVo(PermissionVo.union(userId, roles), "role", null);
+        if (row != null) return PermissionResolutionVo.ofRow(row);
+        if (!initialize) return baseline.preview(userId);
+        baseline.initialize(userId);
+        // 初始化等待期间可能已分配角色或停用了账号，重新裁决且不递归写入。
+        return resolve(userId, false);
     }
 
     private static void apply(EsUserPermission row, boolean knowledge, boolean meeting,
@@ -181,5 +201,7 @@ public class FeaturePermissionService {
         row.setDrive(drive);
         row.setShared(shared);
         row.setPlugin(plugin);
+        row.setPermissionSource("explicit");
+        row.setBaselineRevision(null);
     }
 }

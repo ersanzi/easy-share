@@ -56,7 +56,7 @@ class PermissionRoleServiceTest {
         sysDeptRowMapper = mock(SysDeptRowMapper.class);
         service = new PermissionRoleService(roleMapper, userRoleMapper, permissionMapper,
             sysUserDeptMapper, sysDeptRowMapper, PermissionTestFixtures.directory(sysUserDeptMapper, sysDeptRowMapper),
-            mock(PermissionWriteService.class));
+            mock(PermissionWriteService.class), PermissionTestFixtures.legacyBaseline());
     }
 
     private static EsPermissionRole role(long roleId, String scope, boolean knowledge, boolean meeting,

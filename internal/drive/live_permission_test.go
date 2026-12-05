@@ -79,8 +79,8 @@ func TestLiveSharedSpaceRequiresMembership(t *testing.T) {
 	//    ⚠️ 第一版我把 test 当成「非成员」——其实他是我授过 read 的，
 	//    于是「他能签出 URL」被我误报成权限绕过。**测试断言与真实授权状态必须对上**，
 	//    否则报出来的「缺陷」只是自己的配置写错了。
-	readerToken := liveLogin(t, baseURL, "test", "666666")    // 有 read
-	outsiderToken := liveLogin(t, baseURL, "test1", "666666") // 无任何授权
+	readerToken := liveLogin(t, baseURL, mustEnv(t, "EASYSHARE_LIVE_USER_B"), mustEnv(t, "EASYSHARE_LIVE_PASS_B"))   // 有 read
+	outsiderToken := liveLogin(t, baseURL, mustEnv(t, "EASYSHARE_LIVE_USER_C"), mustEnv(t, "EASYSHARE_LIVE_PASS_C")) // 无任何授权
 
 	// ②-1 有 read 的成员：能读、能签 URL —— 这是**正常**，不是绕过
 	if got := readObjectIn(t, ctx, client, readerToken, drive.SpaceShared, path); got != content {
@@ -124,7 +124,7 @@ func TestLiveSharedSpaceRequiresMembership(t *testing.T) {
 func TestLivePersonalSpaceIsolatedAcrossUsers(t *testing.T) {
 	baseURL := liveEnv(t)
 	adminToken := liveLogin(t, baseURL, mustEnv(t, "EASYSHARE_LIVE_USER_A"), mustEnv(t, "EASYSHARE_LIVE_PASS_A"))
-	otherToken := liveLogin(t, baseURL, "test", "666666")
+	otherToken := liveLogin(t, baseURL, mustEnv(t, "EASYSHARE_LIVE_USER_B"), mustEnv(t, "EASYSHARE_LIVE_PASS_B"))
 	client := drive.New(baseURL)
 	ctx := context.Background()
 

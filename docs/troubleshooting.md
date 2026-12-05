@@ -1,5 +1,56 @@
 # EasyShare 故障排查
 
+## NPS 隔离试点、新装与真实任务准备（2026-12-05）
+
+- **首装已有证书就被判为旧安装**：证书、固定运维镜像和空数据目录可以先于配置到达。`deploy/server-linux/ops.py` · `initialize` 只放行合法 `acme`、`tls`、`ops-image` 和完全空的普通 `state`、`releases` 目录。部分旧 env、未知内容、非空数据或链接继续拒绝。保留现场资产后按明确迁移处理，不能为了首装成功清空目录。
+- **容器依赖检查报布尔值或端口非法**：Compose/systemd 的 env 单引号不能原样交给 Docker `--env-file`。Docker 会保留引号，使 `AUTH_ENABLED='true'` 和 `PORT='8000'` 变为非法的类型值。`deploy/server-linux/ops.py` · `knowledge_python` 先用 `read_env` 解码，再通过 `--env` 键名继承值。核对解码后的实际字段，不关闭 Settings 校验。真实 Docker 的失败及修复见 `build/diag/ops-env-retry-proof.json`。
+- **知识源码失败重试沿用旧目录**：目录存在不等于候选可用。`deploy/server-linux/ops.py` · `knowledge_snapshot` 重试仍校验严格清单、全部 SHA256 和普通文件，拒绝篡改、硬链接及符号链接。`deploy/server-linux/ops.py` · `update_knowledge` 必须显式选择 revision 或带摘要的 source archive；停写更新不能提前重启写入服务。
+- **恢复到同机后误用原项目或原脚本**：容器恢复显式使用独立 `--project` 和空目标，先核对 `主机名:绝对目录:项目名`。`deploy/server-linux/ops.py` · `restore` 拒绝既有容器及卷，恢复自己的 `tools/server-linux` 和 launcher，重定位状态路径并固定镜像。成功时保持停机，检查 HTTPS 配置后单独 resume；失败目标保留 `restore-incomplete.json`，不复用半套数据。
+- **同机恢复通过后误认为已有灾难恢复**：带样本与干净备份的两次空目标恢复已核验文件 ID、版本、SHA256、冻结原件和知识状态。恢复副本的业务容器已停止，原栈保持就绪。证据仅覆盖同机独立项目、卷和路径，不能替代异机副本或磁盘损坏恢复；见 `build/evidence/nps-2026-12-04/server-acceptance-final/recovery-isolation.json` 和 `build/evidence/nps-2026-12-04/server-acceptance-final/clean-recovery-check.json`。
+- **每日备份重复生成或完成标记掩盖损坏**：`deploy/server-linux/daily-backup.sh` · `verify` 始终验证完整组件、摘要和归档路径；同日重复运行还要核对成功标记中的 manifest SHA256，仅复查已有备份。现场 wrapper 实际执行和重复校验已通过，timer 为 enabled/active，下一次 `2026-12-06 03:00:00 Asia/Shanghai`。总耗时包含备份、校验及其他步骤，停写时长没有单独量测，不能拿 wrapper 总耗时承诺停写窗口。
+- **Certbot 证书归档被链接安全检查拒绝**：不要放宽所有 tar 链接。`deploy/server-linux/ops.py` · `archive_control_plane` 只接受指向受管 `acme/archive` 普通文件的证书链接，归档保存内容和映射。`deploy/server-linux/ops.py` · `restore_acme_links` 校验路径及内容后重建 lineage。人工 DNS 签发的证书没有自动续期，须另行完成续期流程。
+- **新装 admin 登录校验失败或登录审计 NPE**：首装内部凭据的 48 字符长度超过 RuoYi 登录的 30 字符上限。`deploy/server-linux/ops.py` · `initialize` 生成 30 字符 admin 密码，`deploy/server-linux/ops.py` · `migrate` 在写 SQL 前验证 24 至 30 字符。缺失或空白 User-Agent 属于合法 HTTP 请求，`platform-drive/src/main/java/org/dromara/easyshare/drive/LoginUserAgentFilter.java` · `doFilterInternal` 在请求上下文捕获前补齐 Unknown，多值头第一值空白也同样处理，不要求客户端伪造浏览器头。
+- **部署使用默认 JWT 密钥或换机后会话签名失效**：`deploy/server-linux/ops.py` · `validate_jwt_signing_key` 校验新装独立随机十六进制密钥，配置持久化并通过 `SATOKEN_JWTSECRETKEY` 绑定。新模板拒绝缺项。旧备份按原模板恢复停机，显式轮换后重新创建 ruoyi 会使旧令牌失效，不能在恢复过程自动生成另一密钥。
+- **Java 挂载包含证书、env 或访问日志泄露预签名**：控制面仅只读挂载 JAR、yml 与容量统计目录，不挂整个 control-plane。`deploy/server-linux/tls-proxy-nps.conf.example` · `log_format easyshare` 记录 `$uri`，不记录请求 query，避免把预签名写入访问日志。
+- **小配额仍允许先 PUT 大正文**：Complete 的大小检查发生在对象已写入之后。`platform-drive/src/main/java/org/dromara/easyshare/drive/DriveStorage.java` · `presignPutAt` 和 `platform-drive/src/main/java/org/dromara/easyshare/drive/DriveStorage.java` · `presignPartAt` 将准确 Content-Length 纳入签名，应用安装包与插件资产也传登记大小。现场验证必须查看签名的 `SignedHeaders`，以不匹配正文确认 403 且对象不存在；仅看到 Complete 拒绝不能证明传输额度受控。
+- **首次模型保存后查询或会议仍用旧模型**：`knowledge/app/services.py` · `reload_ai_components` 在模型、任务和索引锁内构造候选，落盘后统一切换检索、生成及会议组件。首次语义 Embedding 自动探测维度。非空索引或入库中拒绝不兼容空间切换；先完成重建，再切服务商或模型，不能直接复用旧向量。没有模型密钥时解析与关键词检索通过也不算语义验收。
+- **插件生成内容上传失败后无法 Retry**：系统临时目录不适合作为可恢复任务的源。`app_plugin_upload.go` · `createPluginUploadSource` 在宿主私有目录写入并 Sync，`app_plugin_upload.go` · `uploadPluginContent` 等待真实上传、封存、校验及完成回执。失败由任务保留正文；`app_plugin_upload.go` · `cleanupPluginUploadSource` 只删除受管随机源文件，拒绝链接，不清理普通文件。
+- **千文件开始上传前长时间无进展**：原逐条登记每个文件都序列化全部历史并 Sync。`internal/task/resume.go` · `CreateResumableMany` 全量验证后一次持久化，成功才提交整批；`internal/api/task_retry.go` · `createResumableTaskBatch` 限制 256 条和 1MiB，成功只发一条无正文失效通知。`app_task_resume_folder.go` · `uploadResumableFolder` 保留逐文件 SHA256/MD5 与版本校验，按实际 JSON 字节切块。后块失败只保留真实已提交前缀，不把部分失败显示为全部成功。
+- **大批任务汇总栈溢出**：不要对全部时间或优先级参数展开调用 `Math.max` 或 `Math.min`。`frontend/src/utils/tasks.ts` · `summarizeBatchTasks` 一遍汇总，保留空集合和历史时间语义。准备阶段提速不证明渲染、传输或慢帧尾部已解决。
+- **Windows race 二进制在测试开始前退出 `0xc0000139`**：本机默认链接 PE 从 kernel32 导入不存在的 WaitOnAddress/WakeByAddress 符号。PATH 调整没有解决。使用已安装 MinGW，在当前进程设置 `CC`，并执行 `go test -race -ldflags=-linkmode=external -p 1 -count=1 -json ./internal/task ./internal/api ./internal/desktop .`，由同步 API 导入库解决加载问题。实际四包顶层 179 PASS、12 SKIP、0 FAIL，没有竞态报告；独立故意竞态程序退出 66 并报告竞态。该结果不是 645 项全仓 race，通过证据见 `build/evidence/nps-2026-12-04/go-race-final-20261205-summary.json` 与 `build/evidence/race-runtime-20261205/diagnosis.md`。
+
+本轮真实 IO 实验对 1000 个缓存 1KiB 文件做每侧 5 次交错测量。App 首 claim 前准备中位等待从 42.663 秒降至 5.530 秒，20 个样本均核验任务、源哈希、queued 持久意图与重载。完整复现及限制见 `build/evidence/task-batch-2026-12-05/report.md`。现场结果、新版 JAR 与完整恢复的独立验收状态见[本轮记录](iterations/2026-12-04-NPS部署与管理员模型配置.md)。
+
+## 插件、Agent 接入与安装包验收（2026-12-04）
+
+1. **控制面整包误找 LiteFlow 6.0.0**：不要给 Maven 全局传 `-Drevision=6.0.0`。它会覆盖第三方已发布 POM 内部的 `${revision}`。本仓父 POM 已固定版本，按开发手册的 reactor 命令打包；CI 同时验证实际 `ruoyi-admin.jar`，只测试 drive 模块不足以发现整包依赖问题。
+2. **并行文件操作偶发提示权限正在更新**：授权、发布、删除与移动共用保护行。原 `NOWAIT` 会把短事务冲突直接交给用户；当前保护行在事务内等待最多 2 秒，组织/账号锁仍立即拒绝冲突，失败仍回滚。若持续超时，检查长事务和存储耗时，不要改为无界等待或跳过授权。
+3. **隔离活栈不能按小整数猜账号和角色**：真实种子数据使用 19 位 ID。按 API 返回的用户名、角色 key 和部门 ID 装配，测试普通账号必须用最小权限角色。配额回归读取当前账号 ID 与原配额，结束后恢复实际原值。
+4. **旧活栈用例只 PUT 字节就读回失败**：新上传协议还要求封存确认和发布，需从 `UploadIfVersion` 走完整链路。目录已经是持久实体，非空目录不能当空目录删除，空目录进入回收站。应更新这些断言，不能放宽生产协议迎合旧测试。
+5. **插件 KV 为 `null` 后保存崩溃**：JSON 可解析不等于键值表有效。`loadKV` 拒绝空表引用并保留原文件；恢复已有备份后重试，不能静默覆盖草稿。
+
+- **停用插件后仍可调用能力**：不能只检查 manifest 权限。安装/停用状态必须在 `InvokeFor` 入口裁决，无需额外权限的能力同样受控。
+- **同时保存丢数据或临时文件被占用**：单个插件 KV 的读取、修改、写回是同一事务；只让最后的 Rename 原子不能防止前面的读改写覆盖。损坏数据必须保留原件并返回错误，不能自动当作空表保存。
+- **升级失败后插件不见了**：换入 staging 失败时要恢复旧目录；不能在失败分支仍删掉旧版本。回滚失败保留备份目录及完整错误。
+- **打开插件一直等待或短暂离线跳回首页**：保留最近可用列表，仅接受最新刷新；连接与页面加载超时给重试，旧页面 RPC 响应不能发给重新登记的页面。
+- **企业 MCP 查询返回 401**：桌面配对通道复用当前知识登录态；独立 stdio 桥通过进程环境 `KNOWLEDGE_AUTH_TOKEN` 携带有效用户会话。不要关闭企业鉴权来绕过错误，不把令牌写进工具参数或日志。
+- **Wails 返回成功但安装包没更新**：找不到 NSIS 时 Wails 可返回 0。完整构建必须先检查 makensis，并核对安装包属于本次生成，不能只检查旧文件存在。直接调用 Wails 后也要查看实际打包结果。
+- **高刷新率下验收误报退出未完成**：固定 20 帧不等于 200ms，等待实际隐藏状态。性能报告同时保留 p95、最大慢帧和测试负载，不能只挑较好结果。
+
+复现、修复和剩余正式部署条件见[本轮记录](iterations/2026-12-04-正式使用与Agent平台冲刺.md)。
+
+## 企业试点升级与恢复（2026-11-26）
+
+- **上传签名成功但未显示完成**：签发和传字节不等于发布成功。新协议必须取得 Complete 回执，核对返回的 fileId/版本；响应丢失时重试同一会话，不能另造成功状态。旧版客户端会被 commitProtocol=2 门禁拒绝，须同批升级控制面、Core 与桌面。
+- **升级后旧上传覆盖新文件**：新正文使用独立封存键，升级前仍须排空旧版对逻辑键的签名。先核实旧配置的最大 TTL，再执行 quiesce 并等待该上界；最低十五分钟不代表旧配置一定只有十五分钟。迁移失败不得启动新写入，也不能直接降级到忽略 content_path 的旧服务。
+- **恢复任务提示源文件/目标已变化**：这是保留新内容的保护。上传只有源内容、版本和账号一致才复用分片；下载从头重试，在最终落位前核验目标。旧任务缺少恢复意图时不提供“继续”。重试受理后仍要等真实运行事件，拒绝和错误显示在对应行。
+- **回收站清理后容量仍未下降**：文件历史可能仍引用不可变正文；永久删除与物理回收不是同一步。不要手工删除 .content/.versions/.recycle 前缀；检查引用与清理日志，再按保留策略处置。全盘孤儿和历史保留策略仍未闭环。
+- **知识更新失败或个人旧数据不可见**：可读取的上次成功版本会保留。新企业身份使用 issuer + subject_id，不能用重命名或复用用户名抢认旧归属；缺少可证明身份的数据需要专门迁移。监听目录不可达应修复挂载，不能当作批量删除信号。
+- **health 正常但发布被拒绝**：知识 /health 只做存活检查，/ready 才验证依赖。检查其 jobs/index/storage/runner 状态与服务日志，不能改脚本跳过 503 或把旧健康响应当就绪。
+- **备份恢复被拒绝**：先执行 verify-backup，校验全部文件、摘要和归档路径，再确认 target 返回的完整目标。恢复只接受空目标；已有数据不做覆盖式恢复。脚本本地替身测试不等于实际恢复演练，须在隔离服务器恢复并抽样回读文件与知识。
+
+本轮变更、命令入口、测试及现场边界见 [迭代记录](iterations/2026-11-25-企业试点可靠性与可用性.md) 和 [部署说明](../deploy/server-linux/README.md)。
+
 ## 1. 先收集日志
 
 日志目录：
@@ -174,7 +225,7 @@ Get-Process | Where-Object ProcessName -Like 'easyshare*'
 powershell -ExecutionPolicy Bypass -File scripts/build.ps1
 ```
 
-`go test -race` 在部分 Windows/MinGW 工具链中可能因运行时 DLL 报 `0xc0000139`；这属于环境限制，不能替代普通测试和真实 Windows 集成验收。
+本机此前 `go test -race` 因 PE 导入符号报 `0xc0000139`。2026-12-05 已通过显式 external linker 解决，并实际跑过 task/API/desktop/App 四包。命令、检测器负对照和作用域见本文「NPS 隔离试点、新装与真实任务准备」。该结果不替代全仓 race 或真实 Windows 集成验收。
 
 ## 9. macOS 构建报重复 `AppDelegate`
 
@@ -438,7 +489,7 @@ knowledge/.venv/Scripts/python.exe -m pytest knowledge/tests/integration -q -m i
 3. **共享增量收到 DRIVE_SYNC_RESET_REQUIRED**：丢弃共享缓存与旧游标，重新全量列举。文件 ACL 变化并不总产生文件内容日志，只合并增量无法正确撤权。个人增量发生日志缺口/非法游标同样要求重建，不保存失败响应中的水位。
 4. **退出弹层仍能点到按钮或 Tab 进入旧内容**：v-if 删除不会再更新旧 VNode 的绑定属性，应在离场钩子立即设置 inert。可频繁反向的确认框/抽屉复用同一节点，业务关闭不能等待动画结束。
 5. **千行任务在更新时掉帧**：只把 width 改为 transform 不够，需检查未变化的行是否仍整体重绘/渲染。本轮复用任务对象与 VNode、保留首屏并延迟屏外渲染后，长列表实测 p95 从约 50ms 降至约 10ms；仍有 120ms 的单帧尖峰，详见迭代证据。不要用全局 will-change、永久图层提升或砍掉键盘访问换结果。
-6. **Go race 测试退出 0xc0000139**：本机 race 测试程序尚未执行测试就无法启动。普通 Go 回归与重复并发场景不等于 race 验证通过，应在支持该 Go race 运行时的环境补跑，并保留原始错误。
+6. **Go race 测试退出 0xc0000139**：2026-11-25 记录的是测试开始前的加载失败。2026-12-05 已定位 PE 导入符号并通过 external linker 跑过四个真实项目包，原始错误与故意竞态负对照保留在 `build/evidence/race-runtime-20261205/diagnosis.md`。普通测试与四包 race 的统计分别保留，不能称为全仓 race 通过。
 
 7. **升级后旧云任务历史不见了，但 LAN 还在**：旧记录没有可验证账号归属，不能按当前登录人认领。新云任务由 Core 根据控制面稳定账号生成 ownerId；清历史对云下载只是隐藏，仍保留应用打开路径的保护记录。该机制不替代 Windows 文件系统权限。
 8. **WPS 企业登录仍报验证码/加密挑战**：新入口代理控制面密码认证，不再接受本地密码备用登录；当前未实现额外验证码或加密挑战，不能关闭控制面安全策略来掩盖兼容问题。部署前验证真实认证配置。企业 lab/debug 诊断路由已关闭，404 是边界，不是服务进程未启动。

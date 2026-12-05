@@ -45,6 +45,27 @@ def test_knowledge_health_gets_status() -> None:
     assert payload["records"] == 42
 
 
+def test_mcp_http_preserves_enterprise_identity() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.headers.get("authorization") != "Bearer fixture-user":
+            return httpx.Response(401, json={"detail": "login required"})
+        return httpx.Response(200, json={"answer": "authorized answer", "contexts": []})
+
+    with _mock_client(handler) as client:
+        with pytest.raises(httpx.HTTPStatusError):
+            query_knowledge("报销标准", base_url="https://svc", client=client)
+        result = query_knowledge("报销标准", base_url="https://svc", client=client, bearer_token="fixture-user")
+    assert result["answer"] == "authorized answer"
+
+
+def test_mcp_never_sends_identity_to_insecure_remote() -> None:
+    calls = []
+    with _mock_client(lambda request: calls.append(request) or httpx.Response(200, json={})) as client:
+        with pytest.raises(ValueError, match="HTTPS"):
+            query_knowledge("报销标准", base_url="http://remote.example", client=client, bearer_token="fixture-user")
+    assert calls == []
+
+
 def test_format_query_result_includes_citations_and_time() -> None:
     text = format_query_result({
         "answer": "单笔上限五千元。",

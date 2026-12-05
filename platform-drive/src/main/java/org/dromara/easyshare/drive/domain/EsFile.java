@@ -21,6 +21,8 @@ import java.time.LocalDateTime;
 @EqualsAndHashCode(callSuper = true)
 @TableName("es_file")
 public class EsFile extends BaseEntity {
+    /** 已发布正文的不可变对象键；null 表示升级前按 filePath 存放。 */
+    private String contentPath;
 
     /** 个人空间 */
     public static final String TYPE_PERSONAL = EsSpace.TYPE_PERSONAL;

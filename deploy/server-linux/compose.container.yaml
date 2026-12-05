@@ -1,0 +1,138 @@
+# 独立容器部署：宿主只需 Docker；持久数据由完整备份流程管理。
+version: "3.8"
+services:
+  postgres:
+    image: ${POSTGRES_IMAGE:-postgres:16}
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:?required}
+      POSTGRES_USER: ${POSTGRES_USER:?required}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?required}
+      TZ: Asia/Shanghai
+    volumes: ["ruoyi-pg-data:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+    logging: &logs
+      driver: json-file
+      options: {max-size: "10m", max-file: "3"}
+  redis:
+    image: ${REDIS_IMAGE:-redis:7}
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?required}
+    command: ["sh", "-ec", "exec redis-server --requirepass \"$$REDIS_PASSWORD\" --appendonly yes"]
+    volumes: ["ruoyi-redis-data:/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=$$REDIS_PASSWORD redis-cli ping | grep -qx PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+    logging: *logs
+  rustfs:
+    image: ${RUSTFS_IMAGE:-rustfs/rustfs:1.0.0-beta.10@sha256:60f4f2f41ce95216f8cac676e69f9d90c0bfec458a3bc7fd7fb9b7c2452ac57a}
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      RUSTFS_ACCESS_KEY: ${RUSTFS_ACCESS_KEY:?required}
+      RUSTFS_SECRET_KEY: ${RUSTFS_SECRET_KEY:?required}
+      RUSTFS_VOLUMES: /data
+      RUSTFS_ADDRESS: 0.0.0.0:9000
+      RUSTFS_CONSOLE_ENABLE: "false"
+      RUSTFS_OBS_LOG_DIRECTORY: /logs
+    ports: ["127.0.0.1:${S3_PORT:-9000}:9000"]
+    volumes: ["rustfs-data:/data", "rustfs-logs:/logs"]
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:9000/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+    logging: *logs
+  ruoyi:
+    image: ${JAVA_IMAGE:-eclipse-temurin:21-jre-jammy}
+    labels:
+      com.easyshare.jar-sha256: ${RELEASE_SHA256:-unreleased}
+    depends_on:
+      postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
+      rustfs: {condition: service_healthy}
+    environment:
+      TZ: Asia/Shanghai
+      JAVA_TOOL_OPTIONS: -Xmx2g
+      # Spring Boot 环境绑定去掉属性内连字符：sa-token.jwt-secret-key。
+      SATOKEN_JWTSECRETKEY: ${SA_TOKEN_JWT_SECRET_KEY:?explicit JWT signing key required}
+      RUSTFS_ACCESS_KEY: ${RUSTFS_ACCESS_KEY:?required}
+      RUSTFS_SECRET_KEY: ${RUSTFS_SECRET_KEY:?required}
+      RUSTFS_BUCKET: ${RUSTFS_BUCKET:?required}
+      RUSTFS_ENDPOINT: ${RUSTFS_ENDPOINT:?required}
+      RUSTFS_INTERNAL_ENDPOINT: http://rustfs:9000
+      RUSTFS_CAPACITY_PATH: /storage-capacity
+      KNOWLEDGE_INTERNAL_URL: http://knowledge:8000
+      SPRING_DATASOURCE_DYNAMIC_DATASOURCE_MASTER_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:?required}
+      SPRING_DATASOURCE_DYNAMIC_DATASOURCE_MASTER_DRIVERCLASSNAME: org.postgresql.Driver
+      SPRING_DATASOURCE_DYNAMIC_DATASOURCE_MASTER_USERNAME: ${POSTGRES_USER:?required}
+      SPRING_DATASOURCE_DYNAMIC_DATASOURCE_MASTER_PASSWORD: ${POSTGRES_PASSWORD:?required}
+      SPRING_DATA_REDIS_HOST: redis
+      SPRING_DATA_REDIS_PORT: "6379"
+      SPRING_DATA_REDIS_PASSWORD: ${REDIS_PASSWORD:?required}
+    volumes:
+      # 发布强制重建容器刷新文件挂载；业务进程不读取 TLS/ACME 或备份凭据。
+      - ./control-plane/ruoyi-admin.jar:/app/ruoyi-admin.jar:ro
+      - ./control-plane/easyshare-drive.yml:/app/easyshare-drive.yml:ro
+      - rustfs-data:/storage-capacity:ro
+    command:
+      - java
+      - -jar
+      - /app/ruoyi-admin.jar
+      - --spring.profiles.active=prod
+      - --logging.level.org.dromara=INFO
+      - --server.port=8090
+      - --captcha.enable=false
+      - --api-decrypt.enabled=false
+      - --spring.config.additional-location=file:/app/easyshare-drive.yml
+    ports: ["127.0.0.1:${CONTROL_PORT:?required}:8090"]
+    restart: unless-stopped
+    logging: *logs
+  knowledge:
+    image: ${KNOWLEDGE_IMAGE:?required}
+    user: "10001:10001"
+    init: true
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    depends_on:
+      postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
+      rustfs: {condition: service_healthy}
+    env_file: [./control-plane/knowledge.env]
+    environment:
+      PYTHONDONTWRITEBYTECODE: "1"
+      PYTHONPATH: ${KNOWLEDGE_SOURCE_DIR:?required}/engine
+      HF_HOME: ${KNOWLEDGE_STATE_DIR:?required}/model-cache
+      XDG_CACHE_HOME: ${KNOWLEDGE_STATE_DIR:?required}/cache
+      HOST: 0.0.0.0
+      PORT: "8000"
+      CONTROL_PLANE_URL: http://ruoyi:8090
+      RUSTFS_ENDPOINT: http://rustfs:9000
+    working_dir: ${KNOWLEDGE_SOURCE_DIR:?required}
+    volumes:
+      - ${KNOWLEDGE_SOURCE_DIR:?required}:${KNOWLEDGE_SOURCE_DIR:?required}:ro
+      - ${KNOWLEDGE_STATE_DIR:?required}:${KNOWLEDGE_STATE_DIR:?required}
+    tmpfs: ["/tmp:mode=1777"]
+    command: ["python", "-m", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1"]
+    ports: ["127.0.0.1:${KNOWLEDGE_PORT:?required}:8000"]
+    stop_grace_period: 60s
+    healthcheck:
+      test: ["CMD", "python", "-c", "import json,urllib.request; r=urllib.request.urlopen('http://127.0.0.1:8000/ready',timeout=5); assert r.status==200 and json.load(r)['status']=='ready'"]
+      interval: 15s
+      timeout: 7s
+      retries: 20
+    restart: unless-stopped
+    logging: *logs
+volumes:
+  ruoyi-pg-data:
+  ruoyi-redis-data:
+  rustfs-data:
+  rustfs-logs:

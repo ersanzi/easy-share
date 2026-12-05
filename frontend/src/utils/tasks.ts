@@ -3,7 +3,7 @@ import type { TaskKind, TaskStatus, TransferTask } from '../types/core'
 export type TaskSection = 'active' | 'attention' | 'recent'
 
 const activeStatuses = new Set<TaskStatus>(['accepted', 'running', 'queued'])
-const attentionStatuses = new Set<TaskStatus>(['pending', 'paused', 'waiting_network', 'failed'])
+const attentionStatuses = new Set<TaskStatus>(['pending', 'paused', 'waiting_network', 'failed', 'interrupted'])
 const terminalStatuses = new Set<TaskStatus>(['completed', 'rejected', 'failed', 'cancelled'])
 
 // 旧任务没有 kind 时只能按方向推断为局域网任务；不猜测云端或知识任务。
@@ -40,6 +40,7 @@ export const taskStatusLabel = (status: TaskStatus | string) => ({
   queued: '排队中',
   paused: '已暂停',
   waiting_network: '等待网络',
+  interrupted: '已中断',
   completed: '已完成',
   rejected: '已拒绝',
   failed: '失败',
@@ -48,6 +49,12 @@ export const taskStatusLabel = (status: TaskStatus | string) => ({
 
 export const taskIsTerminal = (status: TaskStatus) => terminalStatuses.has(status)
 export const taskIsActive = (status: TaskStatus) => activeStatuses.has(status)
+
+// 恢复资格与方式以服务端为准，不从“失败”或已有本地文件推断可续传。
+export const taskCanRetry = (task: TransferTask) => task.retryable === true
+  && ['cloud_upload', 'cloud_download'].includes(taskKind(task))
+  && ['interrupted', 'failed', 'queued', 'waiting_network', 'paused'].includes(task.status)
+  && ['restart', 'resume_or_restart'].includes(task.retryMode ?? '')
 
 export const taskSection = (task: TransferTask): TaskSection => {
   if (activeStatuses.has(task.status)) return 'active'
@@ -62,6 +69,43 @@ export const taskTimestamp = (task: TransferTask) => {
   if (!value) return 0
   const timestamp = Date.parse(value)
   return Number.isFinite(timestamp) ? timestamp : 0
+}
+
+export interface BatchTaskSummary {
+  totalBytes: number
+  transferredBytes: number
+  completedCount: number
+  failedCount: number
+  interruptedCount: number
+  activeCount: number
+  priority: number
+  timestamp: number
+}
+
+// 一遍汇总批次，避免多次创建中间数组及大批量参数展开导致的调用栈溢出。
+export const summarizeBatchTasks = (tasks: readonly TransferTask[]): BatchTaskSummary => {
+  const summary: BatchTaskSummary = {
+    totalBytes: 0,
+    transferredBytes: 0,
+    completedCount: 0,
+    failedCount: 0,
+    interruptedCount: 0,
+    activeCount: 0,
+    // 保留空数组的 min/max 语义，也允许有效的 1970 年之前时间戳。
+    priority: Infinity,
+    timestamp: -Infinity,
+  }
+  for (const task of tasks) {
+    summary.totalBytes += task.totalBytes
+    summary.transferredBytes += task.transferredBytes
+    if (task.status === 'completed') summary.completedCount++
+    if (taskIsTerminal(task.status) && task.status !== 'completed') summary.failedCount++
+    if (task.status === 'interrupted') summary.interruptedCount++
+    if (taskIsActive(task.status)) summary.activeCount++
+    summary.priority = Math.min(summary.priority, taskPriority(task))
+    summary.timestamp = Math.max(summary.timestamp, taskTimestamp(task))
+  }
+  return summary
 }
 
 export const compareTasks = (left: TransferTask, right: TransferTask) => {

@@ -30,6 +30,13 @@ class AiConfigBody(BaseModel):
     llm_base_url: str = Field("", alias="llmBaseUrl")
     llm_model: str = Field("", alias="llmModel")
     llm_api_key: str = Field("", alias="llmApiKey")
+    embedding_base_url: str = Field("", alias="embeddingBaseUrl")
+    embedding_model: str = Field("", alias="embeddingModel")
+    embedding_api_key: str = Field("", alias="embeddingApiKey")
+    embedding_dim: int | None = Field(None, alias="embeddingDim", ge=1, le=65536)
+    rerank_base_url: str = Field("", alias="rerankBaseUrl")
+    rerank_model: str = Field("", alias="rerankModel")
+    rerank_api_key: str = Field("", alias="rerankApiKey")
     asr_enabled: bool | None = Field(None, alias="asrEnabled")
     asr_speaker_enabled: bool | None = Field(None, alias="asrSpeakerEnabled")
 
@@ -42,19 +49,23 @@ def update_ai_config(body: AiConfigBody, request: Request) -> dict:
     if not expected or not provided or not hmac.compare_digest(provided, expected):
         raise HTTPException(status.HTTP_403_FORBIDDEN, "服务密钥缺失或不匹配")
 
-    raw = body.model_dump()
-    if not raw["llm_api_key"]:
-        # 密钥空串不走「清除」语义（防误触丢钥）：沿用现有覆盖值
-        raw["llm_api_key"] = AiConfigStore(services.config.runtime_config_path).load().get("llm_api_key", "")
+    raw = body.model_dump(exclude_unset=True)
     overlay, errors = normalize_overlay(raw)
     if errors:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "；".join(errors))
 
-    saved = AiConfigStore(services.config.runtime_config_path).save(overlay)
-    applied, warnings = services.reload_ai_components(saved)
+    try:
+        applied, warnings = services.reload_ai_components(overlay)
+    except ValueError as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
     logger.info("AI 配置已下发并热重载: applied=%s warnings=%s", applied, warnings)
     return {
         "applied": applied,
         "warnings": warnings,
-        "masked": {"llmApiKey": masked_key(services.config.llm_api_key)},
+        "embeddingDim": services.config.embedding_dim,
+        "masked": {
+            "llmApiKey": masked_key(services.config.llm_api_key),
+            "embeddingApiKey": masked_key(services.config.embedding_api_key),
+            "rerankApiKey": masked_key(services.config.rerank_api_key),
+        },
     }

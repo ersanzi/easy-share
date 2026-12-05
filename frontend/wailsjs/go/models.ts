@@ -1,5 +1,5 @@
 export namespace account {
-	
+
 	export class AdminMember {
 	    userId: string;
 	    userName: string;
@@ -15,11 +15,11 @@ export namespace account {
 	    roleIds: string[];
 	    roleNames: string[];
 	    adminScope: string;
-	
+
 	    static createFrom(source: any = {}) {
 	        return new AdminMember(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.userId = source["userId"];
@@ -49,11 +49,11 @@ export namespace account {
 	    shared: boolean;
 	    plugin: boolean;
 	    memberCount?: number;
-	
+
 	    static createFrom(source: any = {}) {
 	        return new AdminRole(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.roleId = source["roleId"];
@@ -73,25 +73,77 @@ export namespace account {
 	    llmModel: string;
 	    apiKeySet: boolean;
 	    apiKeyMasked: string;
+	    embeddingBaseUrl: string;
+	    embeddingModel: string;
+	    embeddingDim?: number;
+	    embeddingApiKeySet: boolean;
+	    embeddingApiKeyMasked: string;
+	    rerankBaseUrl: string;
+	    rerankModel: string;
+	    rerankApiKeySet: boolean;
+	    rerankApiKeyMasked: string;
 	    asrEnabled?: boolean;
 	    asrSpeakerEnabled?: boolean;
 	    pushed: boolean;
 	    pushError: string;
-	
+
 	    static createFrom(source: any = {}) {
 	        return new AiConfig(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.llmBaseUrl = source["llmBaseUrl"];
 	        this.llmModel = source["llmModel"];
 	        this.apiKeySet = source["apiKeySet"];
 	        this.apiKeyMasked = source["apiKeyMasked"];
+	        this.embeddingBaseUrl = source["embeddingBaseUrl"];
+	        this.embeddingModel = source["embeddingModel"];
+	        this.embeddingDim = source["embeddingDim"];
+	        this.embeddingApiKeySet = source["embeddingApiKeySet"];
+	        this.embeddingApiKeyMasked = source["embeddingApiKeyMasked"];
+	        this.rerankBaseUrl = source["rerankBaseUrl"];
+	        this.rerankModel = source["rerankModel"];
+	        this.rerankApiKeySet = source["rerankApiKeySet"];
+	        this.rerankApiKeyMasked = source["rerankApiKeyMasked"];
 	        this.asrEnabled = source["asrEnabled"];
 	        this.asrSpeakerEnabled = source["asrSpeakerEnabled"];
 	        this.pushed = source["pushed"];
 	        this.pushError = source["pushError"];
+	    }
+	}
+	export class AiConfigSave {
+	    llmBaseUrl: string;
+	    llmModel: string;
+	    llmApiKey: string;
+	    embeddingBaseUrl: string;
+	    embeddingModel: string;
+	    embeddingApiKey: string;
+	    embeddingDim?: number;
+	    rerankBaseUrl: string;
+	    rerankModel: string;
+	    rerankApiKey: string;
+	    asrEnabled?: boolean;
+	    asrSpeakerEnabled?: boolean;
+
+	    static createFrom(source: any = {}) {
+	        return new AiConfigSave(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.llmBaseUrl = source["llmBaseUrl"];
+	        this.llmModel = source["llmModel"];
+	        this.llmApiKey = source["llmApiKey"];
+	        this.embeddingBaseUrl = source["embeddingBaseUrl"];
+	        this.embeddingModel = source["embeddingModel"];
+	        this.embeddingApiKey = source["embeddingApiKey"];
+	        this.embeddingDim = source["embeddingDim"];
+	        this.rerankBaseUrl = source["rerankBaseUrl"];
+	        this.rerankModel = source["rerankModel"];
+	        this.rerankApiKey = source["rerankApiKey"];
+	        this.asrEnabled = source["asrEnabled"];
+	        this.asrSpeakerEnabled = source["asrSpeakerEnabled"];
 	    }
 	}
 	export class Capacity {
@@ -102,11 +154,11 @@ export namespace account {
 	    committedBytes: number;
 	    usedBytes: number;
 	    unlimitedCount: number;
-	
+
 	    static createFrom(source: any = {}) {
 	        return new Capacity(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.enabled = source["enabled"];
@@ -125,11 +177,11 @@ export namespace account {
 	    drive: boolean;
 	    shared: boolean;
 	    plugin: boolean;
-	
+
 	    static createFrom(source: any = {}) {
 	        return new FeatureFlags(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.userId = source["userId"];
@@ -148,11 +200,11 @@ export namespace account {
 	    status: string;
 	    createTime: string;
 	    loginDate: string;
-	
+
 	    static createFrom(source: any = {}) {
 	        return new ManagedUser(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.userId = source["userId"];
@@ -170,11 +222,11 @@ export namespace account {
 	    password: string;
 	    deptId?: string;
 	    roleIds?: string[];
-	
+
 	    static createFrom(source: any = {}) {
 	        return new NewUser(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.userName = source["userName"];
@@ -184,6 +236,269 @@ export namespace account {
 	        this.roleIds = source["roleIds"];
 	    }
 	}
+	export class PermissionAuditExport {
+	    csv: string;
+	    nextBeforeId?: string;
+	    hasMore: boolean;
+
+	    static createFrom(source: any = {}) {
+	        return new PermissionAuditExport(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.csv = source["csv"];
+	        this.nextBeforeId = source["nextBeforeId"];
+	        this.hasMore = source["hasMore"];
+	    }
+	}
+	export class PermissionAuditFlags {
+	    knowledge?: boolean;
+	    meeting?: boolean;
+	    drive?: boolean;
+	    shared?: boolean;
+	    plugin?: boolean;
+
+	    static createFrom(source: any = {}) {
+	        return new PermissionAuditFlags(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.knowledge = source["knowledge"];
+	        this.meeting = source["meeting"];
+	        this.drive = source["drive"];
+	        this.shared = source["shared"];
+	        this.plugin = source["plugin"];
+	    }
+	}
+	export class PermissionAuditItem {
+	    auditId: string;
+	    actorId?: string;
+	    action: string;
+	    targetId?: string;
+	    targetUserId?: string;
+	    createTime: string;
+	    beforePermissions?: PermissionAuditFlags;
+	    afterPermissions?: PermissionAuditFlags;
+
+	    static createFrom(source: any = {}) {
+	        return new PermissionAuditItem(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.auditId = source["auditId"];
+	        this.actorId = source["actorId"];
+	        this.action = source["action"];
+	        this.targetId = source["targetId"];
+	        this.targetUserId = source["targetUserId"];
+	        this.createTime = source["createTime"];
+	        this.beforePermissions = this.convertValues(source["beforePermissions"], PermissionAuditFlags);
+	        this.afterPermissions = this.convertValues(source["afterPermissions"], PermissionAuditFlags);
+	    }
+
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class PermissionAuditPage {
+	    items: PermissionAuditItem[];
+	    nextBeforeId?: string;
+	    hasMore: boolean;
+
+	    static createFrom(source: any = {}) {
+	        return new PermissionAuditPage(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.items = this.convertValues(source["items"], PermissionAuditItem);
+	        this.nextBeforeId = source["nextBeforeId"];
+	        this.hasMore = source["hasMore"];
+	    }
+
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class PermissionAuditQuery {
+	    limit: number;
+	    beforeId?: string;
+	    targetUserId?: string;
+	    actorId?: string;
+	    action?: string;
+	    fromTime?: string;
+	    toTime?: string;
+
+	    static createFrom(source: any = {}) {
+	        return new PermissionAuditQuery(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.limit = source["limit"];
+	        this.beforeId = source["beforeId"];
+	        this.targetUserId = source["targetUserId"];
+	        this.actorId = source["actorId"];
+	        this.action = source["action"];
+	        this.fromTime = source["fromTime"];
+	        this.toTime = source["toTime"];
+	    }
+	}
+	export class PermissionBaseline {
+	    revision: number;
+	    knowledge: boolean;
+	    meeting: boolean;
+	    drive: boolean;
+	    shared: boolean;
+	    plugin: boolean;
+
+	    static createFrom(source: any = {}) {
+	        return new PermissionBaseline(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.revision = source["revision"];
+	        this.knowledge = source["knowledge"];
+	        this.meeting = source["meeting"];
+	        this.drive = source["drive"];
+	        this.shared = source["shared"];
+	        this.plugin = source["plugin"];
+	    }
+	}
+	export class PermissionHandoverAssets {
+	    personalActiveFiles: number;
+	    personalRecycledFiles: number;
+	    personalRegisteredBytes: number;
+	    sharedUploadedFiles: number;
+	    explicitSpaceGrants: number;
+	    explicitFileGrants: number;
+
+	    static createFrom(source: any = {}) {
+	        return new PermissionHandoverAssets(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.personalActiveFiles = source["personalActiveFiles"];
+	        this.personalRecycledFiles = source["personalRecycledFiles"];
+	        this.personalRegisteredBytes = source["personalRegisteredBytes"];
+	        this.sharedUploadedFiles = source["sharedUploadedFiles"];
+	        this.explicitSpaceGrants = source["explicitSpaceGrants"];
+	        this.explicitFileGrants = source["explicitFileGrants"];
+	    }
+	}
+	export class PermissionResolution {
+	    permissions: FeatureFlags;
+	    permissionSource: string;
+	    baselineRevision?: number;
+
+	    static createFrom(source: any = {}) {
+	        return new PermissionResolution(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.permissions = this.convertValues(source["permissions"], FeatureFlags);
+	        this.permissionSource = source["permissionSource"];
+	        this.baselineRevision = source["baselineRevision"];
+	    }
+
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class PermissionHandoverSummary {
+	    userId: string;
+	    status: string;
+	    deptId?: string;
+	    permission: PermissionResolution;
+	    adminScope: string;
+	    assignedRoleCount: number;
+	    assets: PermissionHandoverAssets;
+	    assetCoverage: string;
+	    transferSupported: boolean;
+
+	    static createFrom(source: any = {}) {
+	        return new PermissionHandoverSummary(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.userId = source["userId"];
+	        this.status = source["status"];
+	        this.deptId = source["deptId"];
+	        this.permission = this.convertValues(source["permission"], PermissionResolution);
+	        this.adminScope = source["adminScope"];
+	        this.assignedRoleCount = source["assignedRoleCount"];
+	        this.assets = this.convertValues(source["assets"], PermissionHandoverAssets);
+	        this.assetCoverage = source["assetCoverage"];
+	        this.transferSupported = source["transferSupported"];
+	    }
+
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+
 	export class Space {
 	    spaceId: string;
 	    spaceType: string;
@@ -193,11 +508,11 @@ export namespace account {
 	    usedBytes: number;
 	    status: string;
 	    permission: string;
-	
+
 	    static createFrom(source: any = {}) {
 	        return new Space(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.spaceId = source["spaceId"];
@@ -213,17 +528,17 @@ export namespace account {
 	export class UserPage {
 	    total: number;
 	    rows: ManagedUser[];
-	
+
 	    static createFrom(source: any = {}) {
 	        return new UserPage(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.total = source["total"];
 	        this.rows = this.convertValues(source["rows"], ManagedUser);
 	    }
-	
+
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -246,18 +561,18 @@ export namespace account {
 }
 
 export namespace api {
-	
+
 	export class Status {
 	    core: boolean;
 	    discovery: boolean;
 	    receiver: boolean;
 	    webdav: boolean;
 	    cloudEnabled: boolean;
-	
+
 	    static createFrom(source: any = {}) {
 	        return new Status(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.core = source["core"];
@@ -271,7 +586,7 @@ export namespace api {
 }
 
 export namespace cloud {
-	
+
 	export class File {
 	    key: string;
 	    name: string;
@@ -285,11 +600,11 @@ export namespace cloud {
 	    createdAt?: any;
 	    uploadByName?: string;
 	    versionId?: number;
-	
+
 	    static createFrom(source: any = {}) {
 	        return new File(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.key = source["key"];
@@ -303,7 +618,7 @@ export namespace cloud {
 	        this.uploadByName = source["uploadByName"];
 	        this.versionId = source["versionId"];
 	    }
-	
+
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -331,11 +646,11 @@ export namespace cloud {
 	    contentUrl?: string;
 	    text?: string;
 	    truncated?: boolean;
-	
+
 	    static createFrom(source: any = {}) {
 	        return new Preview(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.key = source["key"];
@@ -352,15 +667,15 @@ export namespace cloud {
 }
 
 export namespace desktop {
-	
+
 	export class McpConnection {
 	    url: string;
 	    token: string;
-	
+
 	    static createFrom(source: any = {}) {
 	        return new McpConnection(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.url = source["url"];
@@ -371,18 +686,18 @@ export namespace desktop {
 	    status: api.Status;
 	    peers: discovery.Peer[];
 	    tasks: task.Task[];
-	
+
 	    static createFrom(source: any = {}) {
 	        return new Snapshot(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.status = this.convertValues(source["status"], api.Status);
 	        this.peers = this.convertValues(source["peers"], discovery.Peer);
 	        this.tasks = this.convertValues(source["tasks"], task.Task);
 	    }
-	
+
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -405,7 +720,7 @@ export namespace desktop {
 }
 
 export namespace discovery {
-	
+
 	export class Peer {
 	    deviceId: string;
 	    deviceName: string;
@@ -413,11 +728,11 @@ export namespace discovery {
 	    transferPort: number;
 	    // Go type: time
 	    lastSeen: any;
-	
+
 	    static createFrom(source: any = {}) {
 	        return new Peer(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.deviceId = source["deviceId"];
@@ -426,7 +741,7 @@ export namespace discovery {
 	        this.transferPort = source["transferPort"];
 	        this.lastSeen = this.convertValues(source["lastSeen"], null);
 	    }
-	
+
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -449,7 +764,7 @@ export namespace discovery {
 }
 
 export namespace drive {
-	
+
 	export class FileMemberCandidate {
 	    memberType: string;
 	    memberId: string;
@@ -474,11 +789,11 @@ export namespace drive {
 	    role: string;
 	    memberName?: string;
 	    grantable?: boolean;
-	
+
 	    static createFrom(source: any = {}) {
 	        return new FileMemberRole(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.memberType = source["memberType"];
@@ -499,11 +814,11 @@ export namespace drive {
 	    versionId: number;
 	    // Go type: time
 	    deletedAt?: any;
-	
+
 	    static createFrom(source: any = {}) {
 	        return new RecycleEntryView(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.directory = source["directory"];
@@ -516,7 +831,7 @@ export namespace drive {
 	        this.versionId = source["versionId"];
 	        this.deletedAt = this.convertValues(source["deletedAt"], null);
 	    }
-	
+
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -547,11 +862,11 @@ export namespace drive {
 	    visitCount: number;
 	    // Go type: time
 	    createdAt?: any;
-	
+
 	    static createFrom(source: any = {}) {
 	        return new ShareLink(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.shareId = source["shareId"];
@@ -564,7 +879,7 @@ export namespace drive {
 	        this.visitCount = source["visitCount"];
 	        this.createdAt = this.convertValues(source["createdAt"], null);
 	    }
-	
+
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -590,11 +905,11 @@ export namespace drive {
 	    // Go type: time
 	    createdAt?: any;
 	    createdBy?: number;
-	
+
 	    static createFrom(source: any = {}) {
 	        return new VersionEntry(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.versionId = source["versionId"];
@@ -603,7 +918,7 @@ export namespace drive {
 	        this.createdAt = this.convertValues(source["createdAt"], null);
 	        this.createdBy = source["createdBy"];
 	    }
-	
+
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -626,7 +941,7 @@ export namespace drive {
 }
 
 export namespace fsutil {
-	
+
 	export class DriveInfo {
 	    letter: string;
 	    label: string;
@@ -634,11 +949,11 @@ export namespace fsutil {
 	    totalBytes: number;
 	    freeBytes: number;
 	    usedPct: number;
-	
+
 	    static createFrom(source: any = {}) {
 	        return new DriveInfo(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.letter = source["letter"];
@@ -657,11 +972,11 @@ export namespace fsutil {
 	    // Go type: time
 	    modTime: any;
 	    ext: string;
-	
+
 	    static createFrom(source: any = {}) {
 	        return new FileEntry(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.name = source["name"];
@@ -671,7 +986,7 @@ export namespace fsutil {
 	        this.modTime = this.convertValues(source["modTime"], null);
 	        this.ext = source["ext"];
 	    }
-	
+
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -694,7 +1009,7 @@ export namespace fsutil {
 }
 
 export namespace knowledge {
-	
+
 	export class Context {
 	    doc_id?: string;
 	    file_id?: string;
@@ -704,11 +1019,11 @@ export namespace knowledge {
 	    ingested_at?: string;
 	    text: string;
 	    block_ids: string[];
-	
+
 	    static createFrom(source: any = {}) {
 	        return new Context(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.doc_id = source["doc_id"];
@@ -725,11 +1040,11 @@ export namespace knowledge {
 	    doc_id?: string;
 	    score?: number;
 	    ingested_at?: string;
-	
+
 	    static createFrom(source: any = {}) {
 	        return new SourceRef(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.doc_id = source["doc_id"];
@@ -741,18 +1056,18 @@ export namespace knowledge {
 	    answer: string;
 	    sources: SourceRef[];
 	    contexts: Context[];
-	
+
 	    static createFrom(source: any = {}) {
 	        return new Answer(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.answer = source["answer"];
 	        this.sources = this.convertValues(source["sources"], SourceRef);
 	        this.contexts = this.convertValues(source["contexts"], Context);
 	    }
-	
+
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -776,11 +1091,11 @@ export namespace knowledge {
 	    filename: string;
 	    chunks: number;
 	    chars: number;
-	
+
 	    static createFrom(source: any = {}) {
 	        return new ArchiveResult(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.doc_id = source["doc_id"];
@@ -792,18 +1107,18 @@ export namespace knowledge {
 	export class CitedDoc {
 	    file_id: string;
 	    count: number;
-	
+
 	    static createFrom(source: any = {}) {
 	        return new CitedDoc(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.file_id = source["file_id"];
 	        this.count = source["count"];
 	    }
 	}
-	
+
 	export class DocumentSourceLocation {
 	    page?: number;
 	    sheet?: string;
@@ -811,11 +1126,11 @@ export namespace knowledge {
 	    paragraph?: number;
 	    table?: number;
 	    row?: number;
-	
+
 	    static createFrom(source: any = {}) {
 	        return new DocumentSourceLocation(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.page = source["page"];
@@ -834,11 +1149,11 @@ export namespace knowledge {
 	    rows?: string[][];
 	    source: DocumentSourceLocation;
 	    metadata?: Record<string, any>;
-	
+
 	    static createFrom(source: any = {}) {
 	        return new DocumentBlock(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.id = source["id"];
@@ -849,7 +1164,7 @@ export namespace knowledge {
 	        this.source = this.convertValues(source["source"], DocumentSourceLocation);
 	        this.metadata = source["metadata"];
 	    }
-	
+
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -880,11 +1195,11 @@ export namespace knowledge {
 	    blocks: DocumentBlock[];
 	    source_sha256: string;
 	    pipeline_version: string;
-	
+
 	    static createFrom(source: any = {}) {
 	        return new Document(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.schema_version = source["schema_version"];
@@ -899,7 +1214,7 @@ export namespace knowledge {
 	        this.source_sha256 = source["source_sha256"];
 	        this.pipeline_version = source["pipeline_version"];
 	    }
-	
+
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -918,8 +1233,10 @@ export namespace knowledge {
 		    return a;
 		}
 	}
-	
+
 	export class DocumentSummary {
+	    can_retry: boolean;
+	    retry_count: number;
 	    can_download: boolean;
 	    job_id: string;
 	    file_id: string;
@@ -938,13 +1255,15 @@ export namespace knowledge {
 	    characters: number;
 	    processed_at?: string;
 	    source_bytes: number;
-	
+
 	    static createFrom(source: any = {}) {
 	        return new DocumentSummary(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.can_retry = source["can_retry"];
+	        this.retry_count = source["retry_count"];
 	        this.can_download = source["can_download"];
 	        this.job_id = source["job_id"];
 	        this.file_id = source["file_id"];
@@ -967,16 +1286,16 @@ export namespace knowledge {
 	}
 	export class DocumentList {
 	    documents: DocumentSummary[];
-	
+
 	    static createFrom(source: any = {}) {
 	        return new DocumentList(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.documents = this.convertValues(source["documents"], DocumentSummary);
 	    }
-	
+
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -1010,11 +1329,11 @@ export namespace knowledge {
 	    chunks: number;
 	    warnings: string[];
 	    processed_at: string;
-	
+
 	    static createFrom(source: any = {}) {
 	        return new DocumentManifest(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.can_download = source["can_download"];
@@ -1033,22 +1352,22 @@ export namespace knowledge {
 	        this.processed_at = source["processed_at"];
 	    }
 	}
-	
-	
+
+
 	export class DocumentView {
 	    manifest: DocumentManifest;
 	    document: Document;
-	
+
 	    static createFrom(source: any = {}) {
 	        return new DocumentView(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.manifest = this.convertValues(source["manifest"], DocumentManifest);
 	        this.document = this.convertValues(source["document"], Document);
 	    }
-	
+
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -1071,11 +1390,11 @@ export namespace knowledge {
 	    total: number;
 	    avg_faithfulness?: number;
 	    avg_unsupported_ratio?: number;
-	
+
 	    static createFrom(source: any = {}) {
 	        return new GenerationQuality(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.total = source["total"];
@@ -1084,15 +1403,15 @@ export namespace knowledge {
 	    }
 	}
 	export class Health {
-	    records: number;
-	    documents: number;
+	    records?: number;
+	    documents?: number;
 	    llm: string;
 	    watch_dirs: number;
-	
+
 	    static createFrom(source: any = {}) {
 	        return new Health(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.records = source["records"];
@@ -1104,11 +1423,11 @@ export namespace knowledge {
 	export class HotwordsResult {
 	    words: string[];
 	    max: number;
-	
+
 	    static createFrom(source: any = {}) {
 	        return new HotwordsResult(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.words = source["words"];
@@ -1124,11 +1443,11 @@ export namespace knowledge {
 	    most_cited_docs: CitedDoc[];
 	    documents: number;
 	    llm: string;
-	
+
 	    static createFrom(source: any = {}) {
 	        return new KnowledgeStats(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.days = source["days"];
@@ -1140,7 +1459,7 @@ export namespace knowledge {
 	        this.documents = source["documents"];
 	        this.llm = source["llm"];
 	    }
-	
+
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -1166,11 +1485,11 @@ export namespace knowledge {
 	    due_hint: string;
 	    done: boolean;
 	    source: string;
-	
+
 	    static createFrom(source: any = {}) {
 	        return new MeetingTodo(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.id = source["id"];
@@ -1186,11 +1505,11 @@ export namespace knowledge {
 	    start: number;
 	    end: number;
 	    gist?: string;
-	
+
 	    static createFrom(source: any = {}) {
 	        return new MeetingChapter(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.title = source["title"];
@@ -1203,11 +1522,11 @@ export namespace knowledge {
 	    title: string;
 	    text: string;
 	    bullets: string[];
-	
+
 	    static createFrom(source: any = {}) {
 	        return new MeetingSection(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.title = source["title"];
@@ -1220,11 +1539,11 @@ export namespace knowledge {
 	    key_points?: string[];
 	    sections?: MeetingSection[];
 	    chapters?: MeetingChapter[];
-	
+
 	    static createFrom(source: any = {}) {
 	        return new MeetingSummary(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.minutes = source["minutes"];
@@ -1232,7 +1551,7 @@ export namespace knowledge {
 	        this.sections = this.convertValues(source["sections"], MeetingSection);
 	        this.chapters = this.convertValues(source["chapters"], MeetingChapter);
 	    }
-	
+
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -1256,11 +1575,11 @@ export namespace knowledge {
 	    end: number;
 	    text: string;
 	    speaker: string;
-	
+
 	    static createFrom(source: any = {}) {
 	        return new MeetingSegment(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.start = source["start"];
@@ -1289,11 +1608,11 @@ export namespace knowledge {
 	    mindmap?: string;
 	    template_id?: string;
 	    segment_count: number;
-	
+
 	    static createFrom(source: any = {}) {
 	        return new Meeting(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.id = source["id"];
@@ -1316,7 +1635,7 @@ export namespace knowledge {
 	        this.template_id = source["template_id"];
 	        this.segment_count = source["segment_count"];
 	    }
-	
+
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -1337,25 +1656,25 @@ export namespace knowledge {
 	}
 	export class MeetingAskResult {
 	    answer: string;
-	
+
 	    static createFrom(source: any = {}) {
 	        return new MeetingAskResult(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.answer = source["answer"];
 	    }
 	}
-	
+
 	export class MeetingChatTurn {
 	    role: string;
 	    content: string;
-	
+
 	    static createFrom(source: any = {}) {
 	        return new MeetingChatTurn(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.role = source["role"];
@@ -1368,11 +1687,11 @@ export namespace knowledge {
 	    points: string[];
 	    last_line_at: number;
 	    checked_at: string;
-	
+
 	    static createFrom(source: any = {}) {
 	        return new MeetingLiveCheck(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.verdict = source["verdict"];
@@ -1385,11 +1704,11 @@ export namespace knowledge {
 	export class MeetingLiveLine {
 	    text: string;
 	    at: number;
-	
+
 	    static createFrom(source: any = {}) {
 	        return new MeetingLiveLine(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.text = source["text"];
@@ -1401,11 +1720,11 @@ export namespace knowledge {
 	    lines: MeetingLiveLine[];
 	    current: string;
 	    elapsed_seconds: number;
-	
+
 	    static createFrom(source: any = {}) {
 	        return new MeetingLiveSession(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.recording = source["recording"];
@@ -1413,7 +1732,7 @@ export namespace knowledge {
 	        this.current = source["current"];
 	        this.elapsed_seconds = source["elapsed_seconds"];
 	    }
-	
+
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -1438,11 +1757,11 @@ export namespace knowledge {
 	    elapsed_seconds: number;
 	    last_line_at: number;
 	    active_seconds: boolean;
-	
+
 	    static createFrom(source: any = {}) {
 	        return new MeetingLiveView(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.lines = this.convertValues(source["lines"], MeetingLiveLine);
@@ -1451,7 +1770,7 @@ export namespace knowledge {
 	        this.last_line_at = source["last_line_at"];
 	        this.active_seconds = source["active_seconds"];
 	    }
-	
+
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -1470,19 +1789,19 @@ export namespace knowledge {
 		    return a;
 		}
 	}
-	
-	
-	
-	
+
+
+
+
 	export class MeetingVoiceprint {
 	    name: string;
 	    sample_seconds: number;
 	    updated_at: string;
-	
+
 	    static createFrom(source: any = {}) {
 	        return new MeetingVoiceprint(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.name = source["name"];
@@ -1491,6 +1810,9 @@ export namespace knowledge {
 	    }
 	}
 	export class ProcessingJob {
+	    retry_count: number;
+	    error_code?: string;
+	    error_message?: string;
 	    id: string;
 	    file_id: string;
 	    version_id: string;
@@ -1505,6 +1827,9 @@ export namespace knowledge {
 
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.retry_count = source["retry_count"];
+	        this.error_code = source["error_code"];
+	        this.error_message = source["error_message"];
 	        this.id = source["id"];
 	        this.file_id = source["file_id"];
 	        this.version_id = source["version_id"];
@@ -1514,7 +1839,7 @@ export namespace knowledge {
 	        this.progress = source["progress"];
 	    }
 	}
-	
+
 	export class StatusView {
 	    configured: boolean;
 	    loggedIn: boolean;
@@ -1522,11 +1847,11 @@ export namespace knowledge {
 	    username: string;
 	    role: string;
 	    mode: string;
-	
+
 	    static createFrom(source: any = {}) {
 	        return new StatusView(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.configured = source["configured"];
@@ -1541,15 +1866,15 @@ export namespace knowledge {
 }
 
 export namespace main {
-	
+
 	export class AdminDept {
 	    deptId: string;
 	    deptName: string;
-	
+
 	    static createFrom(source: any = {}) {
 	        return new AdminDept(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.deptId = source["deptId"];
@@ -1561,11 +1886,11 @@ export namespace main {
 	    memberId: string;
 	    permission: string;
 	    name: string;
-	
+
 	    static createFrom(source: any = {}) {
 	        return new AdminSharedMember(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.memberType = source["memberType"];
@@ -1583,11 +1908,11 @@ export namespace main {
 	    isAdmin: boolean;
 	    adminScope: string;
 	    features: account.FeatureFlags;
-	
+
 	    static createFrom(source: any = {}) {
 	        return new AuthUser(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.loggedIn = source["loggedIn"];
@@ -1599,7 +1924,7 @@ export namespace main {
 	        this.adminScope = source["adminScope"];
 	        this.features = this.convertValues(source["features"], account.FeatureFlags);
 	    }
-	
+
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -1673,11 +1998,11 @@ export namespace main {
 	export class FilesDroppedEvent {
 	    files: string[];
 	    dirs: string[];
-	
+
 	    static createFrom(source: any = {}) {
 	        return new FilesDroppedEvent(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.files = source["files"];
@@ -1688,11 +2013,11 @@ export namespace main {
 	    ok: boolean;
 	    data?: number[];
 	    error?: string;
-	
+
 	    static createFrom(source: any = {}) {
 	        return new PluginInvokeResult(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.ok = source["ok"];
@@ -1705,11 +2030,11 @@ export namespace main {
 	    knowledgeUrlSource: string;
 	    knowledgeUrlAuthoritative: boolean;
 	    platformBaseUrl: string;
-	
+
 	    static createFrom(source: any = {}) {
 	        return new ServiceEndpoints(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.knowledgeUrl = source["knowledgeUrl"];
@@ -1722,11 +2047,11 @@ export namespace main {
 	    deviceName: string;
 	    receiveDir: string;
 	    webdavRoot: string;
-	
+
 	    static createFrom(source: any = {}) {
 	        return new Settings(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.deviceName = source["deviceName"];
@@ -1740,11 +2065,11 @@ export namespace main {
 	    size: number;
 	    uploadByName: string;
 	    fileId: string;
-	
+
 	    static createFrom(source: any = {}) {
 	        return new SharedFileVo(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.key = source["key"];
@@ -1760,11 +2085,11 @@ export namespace main {
 	    filename: string;
 	    size: number;
 	    sha256: string;
-	
+
 	    static createFrom(source: any = {}) {
 	        return new UpdateAssetInfo(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.id = source["id"];
@@ -1783,11 +2108,11 @@ export namespace main {
 	    asset?: UpdateAssetInfo;
 	    installedMode: boolean;
 	    canAutoInstall: boolean;
-	
+
 	    static createFrom(source: any = {}) {
 	        return new UpdateCheckResult(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.currentVersion = source["currentVersion"];
@@ -1799,7 +2124,7 @@ export namespace main {
 	        this.installedMode = source["installedMode"];
 	        this.canAutoInstall = source["canAutoInstall"];
 	    }
-	
+
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -1822,7 +2147,7 @@ export namespace main {
 }
 
 export namespace plugin {
-	
+
 	export class Info {
 	    id: string;
 	    name: string;
@@ -1833,11 +2158,11 @@ export namespace plugin {
 	    builtin: boolean;
 	    disabled: boolean;
 	    permissions: string[];
-	
+
 	    static createFrom(source: any = {}) {
 	        return new Info(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.id = source["id"];
@@ -1856,11 +2181,11 @@ export namespace plugin {
 	    filename: string;
 	    sizeBytes: number;
 	    sha256: string;
-	
+
 	    static createFrom(source: any = {}) {
 	        return new MarketAsset(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.id = source["id"];
@@ -1880,11 +2205,11 @@ export namespace plugin {
 	    publishedAt: string;
 	    asset?: MarketAsset;
 	    updateAvailable?: boolean;
-	
+
 	    static createFrom(source: any = {}) {
 	        return new MarketItem(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.id = source["id"];
@@ -1898,7 +2223,7 @@ export namespace plugin {
 	        this.asset = this.convertValues(source["asset"], MarketAsset);
 	        this.updateAvailable = source["updateAvailable"];
 	    }
-	
+
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -1924,11 +2249,11 @@ export namespace plugin {
 	    installedVersion: string;
 	    isUpdate: boolean;
 	    newPermissions: string[];
-	
+
 	    static createFrom(source: any = {}) {
 	        return new PreviewResult(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.id = source["id"];
@@ -1943,8 +2268,149 @@ export namespace plugin {
 }
 
 export namespace task {
-	
+
+	export class ProcessIdentity {
+	    pid: number;
+	    started: string;
+
+	    static createFrom(source: any = {}) {
+	        return new ProcessIdentity(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.pid = source["pid"];
+	        this.started = source["started"];
+	    }
+	}
+	export class Execution {
+	    token: string;
+	    process: ProcessIdentity;
+
+	    static createFrom(source: any = {}) {
+	        return new Execution(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.token = source["token"];
+	        this.process = this.convertValues(source["process"], ProcessIdentity);
+	    }
+
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class FileFingerprint {
+	    exists: boolean;
+	    size: number;
+	    modifiedNs: number;
+	    sha256?: string;
+	    md5?: string;
+
+	    static createFrom(source: any = {}) {
+	        return new FileFingerprint(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.exists = source["exists"];
+	        this.size = source["size"];
+	        this.modifiedNs = source["modifiedNs"];
+	        this.sha256 = source["sha256"];
+	        this.md5 = source["md5"];
+	    }
+	}
+
+	export class RemoteFingerprint {
+	    fileId: number;
+	    version: number;
+	    size: number;
+	    md5?: string;
+	    modified?: string;
+
+	    static createFrom(source: any = {}) {
+	        return new RemoteFingerprint(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.fileId = source["fileId"];
+	        this.version = source["version"];
+	        this.size = source["size"];
+	        this.md5 = source["md5"];
+	        this.modified = source["modified"];
+	    }
+	}
+	export class ResumeIntent {
+	    schema: number;
+	    space: string;
+	    objectKey: string;
+	    sourcePath?: string;
+	    source: FileFingerprint;
+	    expectedVersion: number;
+	    remote: RemoteFingerprint;
+	    targetPath?: string;
+	    targetParent?: string;
+	    target: FileFingerprint;
+
+	    static createFrom(source: any = {}) {
+	        return new ResumeIntent(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.schema = source["schema"];
+	        this.space = source["space"];
+	        this.objectKey = source["objectKey"];
+	        this.sourcePath = source["sourcePath"];
+	        this.source = this.convertValues(source["source"], FileFingerprint);
+	        this.expectedVersion = source["expectedVersion"];
+	        this.remote = this.convertValues(source["remote"], RemoteFingerprint);
+	        this.targetPath = source["targetPath"];
+	        this.targetParent = source["targetParent"];
+	        this.target = this.convertValues(source["target"], FileFingerprint);
+	    }
+
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
 	export class Task {
+	    resumeIntent?: ResumeIntent;
+	    execution?: Execution;
+	    attempt?: number;
+	    retryable: boolean;
+	    retryMode?: string;
+	    retryReason?: string;
 	    hidden?: boolean;
 	    ownerId?: string;
 	    id: string;
@@ -1965,13 +2431,19 @@ export namespace task {
 	    createdAt: any;
 	    // Go type: time
 	    updatedAt: any;
-	
+
 	    static createFrom(source: any = {}) {
 	        return new Task(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.resumeIntent = this.convertValues(source["resumeIntent"], ResumeIntent);
+	        this.execution = this.convertValues(source["execution"], Execution);
+	        this.attempt = source["attempt"];
+	        this.retryable = source["retryable"];
+	        this.retryMode = source["retryMode"];
+	        this.retryReason = source["retryReason"];
 	        this.hidden = source["hidden"];
 	        this.ownerId = source["ownerId"];
 	        this.id = source["id"];
@@ -1991,7 +2463,7 @@ export namespace task {
 	        this.createdAt = this.convertValues(source["createdAt"], null);
 	        this.updatedAt = this.convertValues(source["updatedAt"], null);
 	    }
-	
+
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;

@@ -1,27 +1,9 @@
 package drive_test
 
-// 活栈用例：验证 CAS 端到端可用，并**记录它尚未接到上传路径上**这个事实。
-//
-// 背景（一次自我更正）：上一轮我给控制面加了 expectedVersion（乐观并发校验），
-// 也加了 drive.Client.PresignPutIfVersion，并在文档里写成「静默覆盖被消灭」。
-// 本轮按**真实上传路径**实测后发现那句话**说过头了**：
-//
-//	client.Upload(...) → PresignPut(..., nil) → 不带版本 → 服务端不校验
-//
-// 即 Upload / UploadFile / 挂载盘 / 客户端上传**全部不经过 CAS**，
-// 两个 Upload 先后写同一路径仍然静默覆盖（本文件第二条用例实测复现）。
-//
-// 为什么当时没发现：我只测了**带 expectedVersion 的 HTTP 调用**（curl 级），
-// 没有从 Go 客户端走一遍**生产调用链**。「接口能工作」与「生产路径在用它」是两件事。
-//
-// 本文件因此分两条：
-//   ① CAS 本身可用（带版本时确实拒绝）—— 证明能力是真的；
-//   ② 不带版本时仍会覆盖 —— 把「尚未接线」变成可复现的**事实记录**，
-//      而不是靠读代码推断。
-//
-// 接线时机：路线图切片 5b（双向同步）—— 到那时客户端才**持有**「我看到的版本」，
-// 才有东西可以断言。当前 UI 上传语义是「把这个文件放到这个路径」，
-// 调用方没有版本可传，强行要求只会绑死升级。
+// 活栈用例：沿生产上传的签发、字节传输、封存确认验证 CAS。
+// 显式旧版本必须拒绝；未提供版本时服务端捕获开始上传时的版本，
+// 顺序完成的第二次上传可以成为新版本，上传期间的竞态仍由发布时 CAS 拒绝。
+// 保留历史测试名称供旧迭代引用，当前语义以此处和生产客户端为准。
 
 import (
 	"bytes"
@@ -69,7 +51,7 @@ func readObject(t *testing.T, ctx context.Context, client *drive.Client, token, 
 // TestLiveCASRejectsStaleVersion 验证 CAS 端到端可用（带版本时会拒绝）。
 //
 // 这条走的是**真实控制面 + 真实对象存储**，且用的是 Go 客户端的能力，
-// 而不是裸 curl —— 它证明「能力是真的」，与下面那条「能力没被生产路径使用」并列。
+// 不能只验证预签名 URL：新协议必须完成封存和发布后才能读回内容。
 func TestLiveCASRejectsStaleVersion(t *testing.T) {
 	baseURL := liveEnv(t)
 	token := login(t, baseURL, "EASYSHARE_LIVE_USER_A", "EASYSHARE_LIVE_PASS_A")
@@ -89,18 +71,14 @@ func TestLiveCASRejectsStaleVersion(t *testing.T) {
 
 	// ① 首次登记：expectedVersion=0（我认为文件还不存在）
 	zero := int64(0)
-	url, err := client.PresignPutIfVersion(ctx, token, drive.SpacePersonal, path,
-		int64(len(payload)), &zero)
-	if err != nil {
-		t.Fatalf("首次登记应成功，实得: %v", err)
-	}
-	if err := putRawBytes(ctx, url, payload); err != nil {
+	if err := client.UploadIfVersion(ctx, token, drive.SpacePersonal, path,
+		bytes.NewReader(payload), int64(len(payload)), &zero); err != nil {
 		t.Fatalf("首次上传失败: %v", err)
 	}
 
 	// ② 再用**同一个过期版本**（0）去写 → 必须被拒
-	if _, err := client.PresignPutIfVersion(ctx, token, drive.SpacePersonal, path,
-		int64(len(payload)), &zero); err == nil {
+	if err := client.UploadIfVersion(ctx, token, drive.SpacePersonal, path,
+		bytes.NewReader(payload), int64(len(payload)), &zero); err == nil {
 		t.Fatal("用过期版本重复首次写入竟然成功——CAS 未生效")
 	} else if !strings.Contains(err.Error(), "已被其他人修改") {
 		t.Errorf("错误信息应说明版本冲突，实得: %v", err)
@@ -120,12 +98,9 @@ func TestLiveCASRejectsStaleVersion(t *testing.T) {
 	if current < 1 {
 		t.Fatalf("列表未回填 versionId（实得 %d）——客户端无从知道自己看到的是哪一版", current)
 	}
-	url2, err := client.PresignPutIfVersion(ctx, token, drive.SpacePersonal, path,
-		int64(len(payload)), &current)
-	if err != nil {
-		t.Fatalf("带当前版本重试应成功，实得: %v", err)
-	}
-	if err := putRawBytes(ctx, url2, []byte("second-version")); err != nil {
+	second := []byte("second-version")
+	if err := client.UploadIfVersion(ctx, token, drive.SpacePersonal, path,
+		bytes.NewReader(second), int64(len(second)), &current); err != nil {
 		t.Fatalf("重试上传失败: %v", err)
 	}
 	if got := readObject(t, ctx, client, token, path); got != "second-version" {
@@ -134,12 +109,8 @@ func TestLiveCASRejectsStaleVersion(t *testing.T) {
 
 }
 
-// TestLiveUploadPathDoesNotUseCAS 记录事实：**上传路径尚未经过 CAS**。
-//
-// 这条断言的是「当前行为」而不是「理想行为」——它的价值在于：
-//   - 把「CAS 存在但生产路径没用它」从读代码推断变成**可复现证据**；
-//   - 谁将来把 Upload 接上 CAS，这条会失败，从而**被迫更新此处说明**，
-//     不至于悄悄改变语义却没人知道。
+// TestLiveUploadPathDoesNotUseCAS 保留历史名称，验证未提供版本的顺序上传。
+// 第二次上传开始时已能观察到第一版，捕获该版本后允许提交新内容。
 func TestLiveUploadPathDoesNotUseCAS(t *testing.T) {
 	baseURL := liveEnv(t)
 	token := login(t, baseURL, "EASYSHARE_LIVE_USER_A", "EASYSHARE_LIVE_PASS_A")
@@ -152,7 +123,7 @@ func TestLiveUploadPathDoesNotUseCAS(t *testing.T) {
 		strings.NewReader("AAAA"), 4); err != nil {
 		t.Fatalf("A 上传失败: %v", err)
 	}
-	// 第二次上传：真实上传路径（Upload）不带 expectedVersion
+	// 第二次上传不显式传版本，服务端捕获签发时已经提交的第一版。
 	errB := client.Upload(ctx, token, drive.SpacePersonal, path,
 		strings.NewReader("BBBB"), 4)
 	final := readObject(t, ctx, client, token, path)
@@ -160,11 +131,10 @@ func TestLiveUploadPathDoesNotUseCAS(t *testing.T) {
 	t.Logf("真实上传路径：A 成功；B err=%v；最终内容=%q", errB, final)
 
 	if errB != nil {
-		t.Errorf("Upload 竟然带了 CAS（B 被拒：%v）——"+
-			"说明上传路径已接线，请更新本用例与相关文档说明", errB)
+		t.Errorf("顺序开始的第二次上传应完成，实得：%v", errB)
 	}
 	if final != "BBBB" {
-		t.Errorf("预期 B 覆盖 A（当前语义），实得 %q", final)
+		t.Errorf("当前内容应为第二次已完成上传，实得 %q", final)
 	}
 
 }

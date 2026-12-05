@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# 部署到安装根目录；镜像内容 ID 由发布包提供，不在运行时拉取可变 tag。
+set -eu
+ROOT=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
+TARGET_ROOT=$(readlink -m -- "${EASYSHARE_TARGET_ROOT:-$ROOT}")
+BACKUP_ROOT=$(readlink -m -- "${EASYSHARE_BACKUP_ROOT:-${ROOT%/*}/easyshare-backups}")
+test "$TARGET_ROOT" != / && test "$BACKUP_ROOT" != / || { printf '%s\n' 'Use dedicated installation and backup directories.' >&2; exit 1; }
+test -d "$TARGET_ROOT" && test -d "$BACKUP_ROOT" || { printf '%s\n' 'Prepare the installation target and backup directory first.' >&2; exit 1; }
+IMAGE_FILE="$ROOT/control-plane/ops-image"
+test -f "$IMAGE_FILE" || { printf '%s\n' 'Missing control-plane/ops-image; install the verified operations image first.' >&2; exit 1; }
+IMAGE=$(cat "$IMAGE_FILE")
+[[ "$IMAGE" =~ (^sha256:|@sha256:)[0-9a-f]{64}$ ]] || { printf '%s\n' 'Operations image must be pinned by content ID.' >&2; exit 1; }
+docker image inspect "$IMAGE" >/dev/null 2>&1 || { printf '%s\n' 'Pinned operations image is not available locally.' >&2; exit 1; }
+MOUNTS=(--mount "type=bind,src=$ROOT,dst=$ROOT" --mount "type=bind,src=$BACKUP_ROOT,dst=$BACKUP_ROOT")
+if test "$TARGET_ROOT" != "$ROOT"; then MOUNTS+=(--mount "type=bind,src=$TARGET_ROOT,dst=$TARGET_ROOT"); fi
+exec docker run --rm --read-only --network host --hostname "$(hostname)" --user 0:0 \
+  --security-opt no-new-privileges:true --tmpfs /tmp:mode=1777 \
+  --mount type=bind,src=/var/run/docker.sock,dst=/var/run/docker.sock \
+  "${MOUNTS[@]}" --workdir "$ROOT" "$IMAGE" python "$ROOT/tools/server-linux/ops.py" --root "$TARGET_ROOT" "$@"

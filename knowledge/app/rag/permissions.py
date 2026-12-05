@@ -22,6 +22,9 @@ def visible_doc_ids(store: VectorStore, user: ScopeUser) -> list[str] | None:
     """计算用户可见的 doc_id 列表；返回 None 表示不过滤（未登录/admin）。"""
     if user is None:
         return None
+    if user.get("authority") == "ruoyi":
+        metadata = {r["doc_id"]: r.get("metadata") or {} for r in store.snapshot_records()}
+        return [doc_id for doc_id, document in metadata.items() if can_view_document(document, user)]
     if user.get("role") == "admin":
         return None
     username = user.get("username")
@@ -66,6 +69,18 @@ def can_view_document(manifest: dict, user: ScopeUser) -> bool:
     就能读别人文档；阅读页把这条路径变成常规能力，必须在入口处补齐判据。
     """
     authority = manifest.get("owner_authority")
+    owner = manifest.get("owner")
+    enterprise_user = (user or {}).get("authority") == "ruoyi"
+    if authority == "ruoyi" and owner is not None:
+        # 旧用户名归属不能被复用账号（含管理员）自动认领；须重新入库或经审计迁移。
+        subject, issuer = manifest.get("owner_subject"), manifest.get("owner_issuer")
+        if not subject or not issuer or not enterprise_user:
+            return False
+        if str(subject) != str(user.get("subject_id")) or issuer != user.get("issuer"):
+            return False
+        return True
+    if enterprise_user and owner is not None:
+        return False  # 本地/未知归属的私有旧数据不在企业身份域内。
     if authority == "ruoyi" and (user or {}).get("authority") != "ruoyi":
         return False
     if authority == "local" and (user or {}).get("authority") == "ruoyi" and manifest.get("owner"):

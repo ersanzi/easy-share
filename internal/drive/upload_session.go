@@ -93,14 +93,17 @@ type PartETag struct {
 
 // sessionState 一个进行中/待完成上传会话的本地快照。
 type sessionState struct {
-	SessionID int64      `json:"sessionId"`
-	UploadID  string     `json:"uploadId"`
-	PartSize  int64      `json:"partSize"`
-	Path      string     `json:"path"`
-	Space     string     `json:"space"`
-	Size      int64      `json:"size"`
-	ModTime   int64      `json:"modTime"`
-	Done      []PartETag `json:"done"`
+	SessionID       int64      `json:"sessionId"`
+	UploadID        string     `json:"uploadId"`
+	PartSize        int64      `json:"partSize"`
+	Path            string     `json:"path"`
+	Space           string     `json:"space"`
+	Size            int64      `json:"size"`
+	ModTime         int64      `json:"modTime"`
+	Done            []PartETag `json:"done"`
+	ContentMD5      string     `json:"contentMd5,omitempty"`
+	ExpectedVersion *int64     `json:"expectedVersion,omitempty"`
+	CommitProtocol  int        `json:"commitProtocol,omitempty"`
 }
 
 // doneNumbers 已完成分片号集合。
@@ -183,9 +186,10 @@ func (s *SessionStore) Clear(state *sessionState) {
 // 单测里 sessionId 是自己编的小数字，永远撞不到。2026-10-16 由
 // live_multipart_cas_test.go 在真机上一次撞出（见 known-issues KI-20）。
 type sessionCreateData struct {
-	SessionID FlexInt64 `json:"sessionId"`
-	UploadID  string    `json:"uploadId"`
-	PartSize  int64     `json:"partSize"`
+	SessionID      FlexInt64 `json:"sessionId"`
+	UploadID       string    `json:"uploadId"`
+	PartSize       int64     `json:"partSize"`
+	CommitProtocol int       `json:"commitProtocol"`
 }
 type sessionPartData struct {
 	URL string `json:"url"`
@@ -201,7 +205,7 @@ type sessionCompleteData struct {
 // 「写入那一刻版本是否已过期 / 内容是否已存在（秒传）」。
 func (c *Client) createSession(ctx context.Context, token, space, path string,
 	size int64, expectedVersion *int64, contentMd5 string) (*sessionState, error) {
-	payload := map[string]any{"path": path, "space": normalizeSpace(space), "size": size}
+	payload := map[string]any{"path": path, "space": normalizeSpace(space), "size": size, "commitProtocol": 2}
 	if expectedVersion != nil {
 		payload["expectedVersion"] = *expectedVersion
 	}
@@ -219,13 +223,19 @@ func (c *Client) createSession(ctx context.Context, token, space, path string,
 	if data.SessionID.Int64() == 0 || data.PartSize <= 0 {
 		return nil, fmt.Errorf("创建上传会话失败：服务端返回不完整")
 	}
+	if data.CommitProtocol != 2 {
+		return nil, fmt.Errorf("服务端尚未支持安全上传发布，请联系管理员升级控制面")
+	}
 	return &sessionState{
-		SessionID: data.SessionID.Int64(),
-		UploadID:  data.UploadID,
-		PartSize:  data.PartSize,
-		Path:      path,
-		Space:     normalizeSpace(space),
-		Size:      size,
+		SessionID:       data.SessionID.Int64(),
+		UploadID:        data.UploadID,
+		PartSize:        data.PartSize,
+		Path:            path,
+		Space:           normalizeSpace(space),
+		Size:            size,
+		ContentMD5:      contentMd5,
+		ExpectedVersion: expectedVersion,
+		CommitProtocol:  2,
 	}, nil
 }
 
@@ -247,16 +257,36 @@ func (c *Client) presignSessionPart(ctx context.Context, token string, sessionID
 
 // completeSession 提交分片清单；服务端幂等（重复 Complete 返回同一 fileId）。
 func (c *Client) completeSession(ctx context.Context, token string, state *sessionState) (int64, error) {
+	parts := state.Done
+	if parts == nil {
+		parts = []PartETag{}
+	}
 	body, err := json.Marshal(map[string]any{
 		"sessionId": state.SessionID,
-		"parts":     state.Done,
+		"parts":     parts,
 	})
 	if err != nil {
 		return 0, err
 	}
 	var data sessionCompleteData
-	if err := c.call(ctx, http.MethodPost, "/easyshare/drive/upload-session/complete", token, body, &data); err != nil {
+	for attempt := 0; attempt < 3; attempt++ {
+		err = c.call(ctx, http.MethodPost, "/easyshare/drive/upload-session/complete", token, body, &data)
+		if err == nil {
+			break
+		}
+		if attempt < 2 {
+			select {
+			case <-ctx.Done():
+				return 0, ctx.Err()
+			case <-time.After(time.Duration(attempt+1) * 250 * time.Millisecond):
+			}
+		}
+	}
+	if err != nil {
 		return 0, err
+	}
+	if data.FileID.Int64() <= 0 {
+		return 0, fmt.Errorf("服务端未确认已发布文件身份")
 	}
 	return data.FileID.Int64(), nil
 }
@@ -320,8 +350,14 @@ func (c *Client) putPartWithRetry(ctx context.Context, url string, bodyFn func()
 // contentMd5 寄存在服务端会话上，complete 时做秒传判定（命中则服务端复制、跳过聚合）。
 func (c *Client) uploadFileMultipart(ctx context.Context, token, space, objectPath, localPath string,
 	size int64, modTime time.Time, expectedVersion *int64, contentMd5 string, onProgress ProgressFunc) error {
-	modUnix := modTime.Unix()
+	modUnix := modTime.UnixNano()
 	state := c.Sessions.Load(space, objectPath, size, modUnix)
+	if state != nil && (state.CommitProtocol != 2 || state.ContentMD5 != contentMd5 ||
+		!sameExpectedVersion(state.ExpectedVersion, expectedVersion)) {
+		c.abortSession(ctx, token, state.SessionID)
+		c.Sessions.Clear(state)
+		state = nil
+	}
 	if state == nil {
 		var err error
 		state, err = c.createSession(ctx, token, space, objectPath, size, expectedVersion, contentMd5)
@@ -329,6 +365,9 @@ func (c *Client) uploadFileMultipart(ctx context.Context, token, space, objectPa
 			return err
 		}
 		state.ModTime = modUnix
+		if err := c.Sessions.Save(state); err != nil {
+			return fmt.Errorf("保存上传会话失败：%w", err)
+		}
 	}
 
 	totalParts := (size + state.PartSize - 1) / state.PartSize
@@ -372,7 +411,7 @@ func (c *Client) uploadFileMultipart(ctx context.Context, token, space, objectPa
 		}
 		state.Done = append(state.Done, PartETag{PartNumber: int(partNumber), ETag: etag})
 		completedBytes += length
-		report(length, int(partNumber))
+		report(0, int(partNumber))
 		if err := c.Sessions.Save(state); err != nil {
 			return fmt.Errorf("保存上传会话失败：%w", err)
 		}
@@ -385,6 +424,13 @@ func (c *Client) uploadFileMultipart(ctx context.Context, token, space, objectPa
 	c.Sessions.Clear(state)
 	_ = fileID // fileId 已由控制面登记进目录层；客户端列表刷新后自然带回
 	return nil
+}
+
+func sameExpectedVersion(a, b *int64) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return *a == *b
 }
 
 // partBytes 第 partNumber 片的实际字节数（最后一片可能不足整片）。

@@ -9,6 +9,7 @@ from urllib.parse import quote
 
 from botocore.exceptions import ClientError
 from fastapi import APIRouter, HTTPException, Request, Response, status
+from fastapi.responses import JSONResponse
 
 from app.api.schemas import (
     ArtifactManifestResponse,
@@ -18,11 +19,13 @@ from app.api.schemas import (
     ProcessDocumentRequest,
     ProcessDriveDocumentRequest,
     ProcessingJobResponse,
+    RetryJobRequest,
     QueryRequest,
     QueryResponse,
     RetrievedChunk,
 )
 from app.kb.chunker import chunk_text
+from app.auth.identity import personal_identity
 from app.parsing.extractor import extract_text
 from app.parsing.rules import load_rules
 from app.rag.access import KnowledgeAccess, managed_key
@@ -53,6 +56,8 @@ def _visible_manifest(request: Request, file_id: str, version_id: str) -> dict:
     历史行为不过滤。
     """
     services = _services(request)
+    if not services.job_store.version_published(file_id, version_id):
+        raise HTTPException(404, "该版本尚未成功发布或已撤下")
     try:
         manifest = services.pipeline.read_manifest(file_id, version_id)
     except FileNotFoundError as exc:
@@ -91,20 +96,55 @@ def stats(request: Request, days: int = 30) -> dict:
 @router.get("/health")
 def health(request: Request) -> dict:
     services = _services(request)
-    asr_capability = _asr_capability(services)
+    # liveness 不读远端索引/对象存储/SQLite；可选能力探测也不能使进程探针失败。
+    try:
+        asr_capability = _asr_capability(services)
+    except Exception:
+        asr_capability = {"available": False, "provider": "funasr", "reason": "能力暂不可确认"}
+    try:
+        ocr = services.ocr.capability().to_dict() if services.ocr else {"available": False, "provider": "unknown"}
+        if ocr.get("reason"):
+            ocr["reason"] = "能力暂不可用"
+    except Exception:
+        ocr = {"available": False, "provider": "unknown", "reason": "能力暂不可确认"}
+    records = getattr(services.vector_store, "records", None)
     return {
         "status": "ok",
         "embedder": type(services.embedder).__name__,
         "llm": "configured" if services.generator else "absent",
         "auth": bool(services.config.auth_enabled),
         "watch_dirs": len(services.watcher.directories) if services.watcher else 0,
-        "ocr": services.ocr.capability().to_dict() if services.ocr else {"available": False, "provider": "unknown", "reason": "OCR 服务未配置"},
+        "ocr": ocr,
         "asr": asr_capability,
-        "records": services.vector_store.count(),
+        "records": len(records) if records is not None else None,
         # 文档数与索引块数分开：面板上的“多少份文档”过去误用了 records（块数）
-        "documents": len(services.vector_store.doc_owners()),
-        "jobs": services.job_store.counts(),
+        "documents": len({r.get("doc_id") for r in records}) if records is not None else None,
+        "jobs": None,
     }
+
+
+@router.get("/ready")
+def readiness(request: Request):
+    """只读必需依赖探针，不生成向量、不调用 LLM、不返回异常/地址/桶/凭据。"""
+    services = _services(request)
+    checks = {}
+    def check(name, probe):
+        try:
+            probe()
+            checks[name] = "ok"
+        except Exception:
+            checks[name] = "unavailable"
+    check("jobs", services.job_store.counts)
+    check("index", services.vector_store.count)
+    probe_storage = getattr(services.storage, "check_ready", None)
+    if callable(probe_storage):
+        check("storage", probe_storage)
+    else:
+        checks["storage"] = "unsupported"
+    checks["runner"] = "unavailable" if services.job_runner.closed else "ok"
+    ready = all(value == "ok" for value in checks.values())
+    return JSONResponse({"status": "ready" if ready else "not_ready", "checks": checks},
+                        status_code=200 if ready else 503)
 
 
 def _asr_capability(services: AppServices) -> dict:
@@ -136,7 +176,7 @@ def list_documents(request: Request, limit: int = 200) -> dict:
         latest = jobs[0]
         if not readable[index]:
             continue
-        last_completed = next((job for job in jobs if job.status == "completed"), None)
+        last_completed = services.job_store.active_completed(latest.file_id)
         result = (last_completed.result if last_completed else None) or {}
         documents.append({
             "job_id": latest.id,
@@ -150,6 +190,10 @@ def list_documents(request: Request, limit: int = 200) -> dict:
             "error_message": latest.error_message,
             "owner": latest.owner,
             "can_download": downloadable[index],
+            "retry_count": latest.retry_count,
+            "can_retry": latest.status == "failed" and downloadable[index]
+                and _can_retry_watched(latest, user)
+                and latest.error_code not in {"SourceWithdrawn", "Superseded"},
             "updated_at": latest.updated_at,
             "ready": last_completed is not None,
             "read_version_id": last_completed.version_id if last_completed else None,
@@ -163,8 +207,13 @@ def list_documents(request: Request, limit: int = 200) -> dict:
 
 def _guard_legacy_write(services, request, file_id, object_key=None):
     """非网盘入口不得占用受管身份，也不得覆盖他人的知识文档。"""
+    from app.storage.source_policy import internal_object_key
+    if internal_object_key(object_key):
+        raise HTTPException(403, "内部存储对象不能直接入库，请按网盘文件身份提交")
     if file_id.startswith("drive-") or services.job_store.source_binding(file_id):
         raise HTTPException(403, "网盘文档只能经可信来源入口更新")
+    if file_id.startswith("watch-") or (object_key and object_key.startswith("watched/")):
+        raise HTTPException(403, "监听来源由目录监听器管理")
     if object_key:
         if (object_key != object_key.strip() or "\\" in object_key or object_key.startswith("/")
             or any(part in ("", ".", "..") for part in object_key.split("/"))):
@@ -177,12 +226,11 @@ def _guard_legacy_write(services, request, file_id, object_key=None):
         if metadata.get("source_binding") or managed_key(metadata.get("object_key")):
             raise HTTPException(403, "不能替换受管知识来源")
         access.require(metadata)
-    for jobs in services.job_store.list_documents(limit=2000):
-        if jobs[0].file_id == file_id:
-            if jobs[0].source_binding or managed_key(jobs[0].object_key):
-                raise HTTPException(403, "不能替换受管知识来源")
-            access.require(jobs[0].to_dict())
-            break
+    latest = services.job_store.latest_for_file(file_id)
+    if latest:
+        if latest.source_binding or managed_key(latest.object_key):
+            raise HTTPException(403, "不能替换受管知识来源")
+        access.require(latest.to_dict())
 
 
 @router.post(
@@ -219,8 +267,7 @@ def process_document(req: ProcessDocumentRequest, request: Request) -> Processin
         version_id=req.version_id,
         object_key=req.object_key,
         filename=filename,
-        owner=owner,
-        owner_authority="ruoyi" if (token_user or {}).get("authority") == "ruoyi" else "local",
+        **personal_identity(token_user, req.owner),
         # 声明者即归属者（owner 已被令牌锁定），部门串归一为逗号分隔
         visible_depts=",".join(req.visible_depts) if req.visible_depts else None,
         force=req.force,
@@ -257,16 +304,26 @@ def get_job(job_id: str, request: Request) -> ProcessingJobResponse:
     return _job_response(job)
 
 
+def _can_retry_watched(job, user) -> bool:
+    if not job.file_id.startswith("watch-"):
+        return True
+    user = user or {}
+    role = user.get("authorization_role") if user.get("authority") == "ruoyi" else user.get("role")
+    return role == "admin"
+
+
 @router.post("/jobs/{job_id}/retry", response_model=ProcessingJobResponse, status_code=202)
-def retry_job(job_id: str, request: Request) -> ProcessingJobResponse:
+def retry_job(job_id: str, request: Request, body: RetryJobRequest | None = None) -> ProcessingJobResponse:
     services = _services(request)
     try:
         existing = services.job_store.get(job_id)
+        if not _can_retry_watched(existing, getattr(request.state, "user", None)):
+            raise HTTPException(403, "监听任务重试需要管理员权限")
         KnowledgeAccess(services, request).require(existing.to_dict(), "download")
     except KeyError as exc:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "任务不存在") from exc
     try:
-        job = services.job_runner.retry(job_id)
+        job = services.job_runner.retry(job_id, expected_retry_count=body.expected_retry_count if body else None)
     except ValueError as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
     return _job_response(job)
@@ -366,6 +423,8 @@ def ingest(req: IngestRequest, request: Request) -> IngestResponse:
     services = _services(request)
     doc_id = req.doc_id or str(uuid.uuid4())
     _guard_legacy_write(services, request, doc_id, req.key)
+    if services.job_store.latest_for_file(doc_id):
+        raise HTTPException(409, "已有版本化任务，请通过 documents/process 更新")
     if managed_key(req.key):
         # 同步接口不接收受管来源正文；迁移到异步可信绑定入口，避免洗掉 ACL。
         raise HTTPException(403, "网盘来源请使用 documents/process-drive 入库")
@@ -386,22 +445,23 @@ def ingest(req: IngestRequest, request: Request) -> IngestResponse:
     if not chunks:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "文档解析后无可用文本")
 
-    embeddings = services.embedder.embed(chunks)
-    if len(embeddings) != len(chunks):
-        raise HTTPException(status.HTTP_502_BAD_GATEWAY, "Embedding 返回数量不正确")
-    items = [
-        {
-            "id": f"{doc_id}:{index}",
-            "doc_id": doc_id,
-            "text": chunk,
-            "metadata": {"filename": filename, "object_key": req.key,
-                "owner": (getattr(request.state, "user", None) or {}).get("username"),
-                "owner_authority": "ruoyi" if (getattr(request.state, "user", None) or {}).get("authority") == "ruoyi" else "local"},
-            "embedding": embedding,
-        }
-        for index, (chunk, embedding) in enumerate(zip(chunks, embeddings))
-    ]
-    services.vector_store.replace_doc(doc_id, items)
+    # 与首次模型配置互斥，避免旧模型在配置切换后写入新向量空间。
+    with services.ai_config_lock:
+        embeddings = services.embedder.embed(chunks)
+        if len(embeddings) != len(chunks):
+            raise HTTPException(status.HTTP_502_BAD_GATEWAY, "Embedding 返回数量不正确")
+        items = [
+            {
+                "id": f"{doc_id}:{index}",
+                "doc_id": doc_id,
+                "text": chunk,
+                "metadata": {"filename": filename, "object_key": req.key,
+                    **personal_identity(getattr(request.state, "user", None))},
+                "embedding": embedding,
+            }
+            for index, (chunk, embedding) in enumerate(zip(chunks, embeddings))
+        ]
+        services.vector_store.replace_doc(doc_id, items)
     logger.info("入库完成: doc_id=%s filename=%s chunks=%d", doc_id, filename, len(chunks))
     return IngestResponse(doc_id=doc_id, filename=filename, chunks=len(chunks), chars=len(text))
 
@@ -416,6 +476,8 @@ def query(req: QueryRequest, request: Request) -> QueryResponse:
     # 双索引后端共用元数据快照；绑定按文档/版本查，绝不只看 owner 快照。
     scope = {}
     for record in services.vector_store.snapshot_records():
+        if not services.job_store.version_published(record["doc_id"], record.get("version_id"), current=True):
+            continue
         scope[record["doc_id"]] = {**(record.get("metadata") or {}), "file_id": record.get("file_id") or record["doc_id"],
             "version_id": record.get("version_id")}
     allowed = [doc_id for doc_id, visible in zip(scope, access.decisions(list(scope.values()))) if visible]
@@ -427,7 +489,10 @@ def query(req: QueryRequest, request: Request) -> QueryResponse:
     )
     contexts = outcome.contexts if outcome else []
     # 快搜与未配置 LLM 的分支同样可能经历耗时检索，返回正文前统一复核。
-    checked = [scope.get(c.get("doc_id")) for c in contexts]
+    checked = [{**(c.get("metadata") or {}), "file_id": c.get("file_id") or c.get("doc_id"),
+                "version_id": c.get("version_id")} if c.get("doc_id") in scope else None for c in contexts]
+    if any(not services.job_store.version_published(c.get("doc_id"), c.get("version_id"), current=True) for c in contexts):
+        return QueryResponse(answer="知识内容已更新，请重新查询。")
     if any(document is None for document in checked) or not all(access.decisions(checked)):
         return QueryResponse(answer="知识来源权限已变化，请重新查询。")
     chunks = [
@@ -458,8 +523,8 @@ def query(req: QueryRequest, request: Request) -> QueryResponse:
         )
     result = services.generator.generate(req.question, contexts)
     # 生成可能耗时，响应前再实时复核；撤权后的正文不进入回答或引用。
-    checked = [scope.get(c.get("doc_id"), {}) for c in contexts]
-    if not all(access.decisions(checked)):
+    if (not all(access.decisions(checked)) or any(not services.job_store.version_published(
+            c.get("doc_id"), c.get("version_id"), current=True) for c in contexts)):
         return QueryResponse(answer="知识来源权限已变化，请重新查询。", strategy=strategy, degraded=degraded)
     # 生产生成日志：用量与命中可观测（逐句忠实度分析属驾驶舱职责，生产链路不重复调 LLM）
     try:

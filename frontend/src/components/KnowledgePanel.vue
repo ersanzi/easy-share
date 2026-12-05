@@ -13,6 +13,8 @@ import type {
   KnowledgeDocumentView,
   KnowledgeHealth,
   KnowledgeStatus,
+
+  RetryActionState,
 } from '../types/core'
 
 // 知识问答面板：Core 作网关，令牌不进前端。
@@ -24,6 +26,8 @@ let statusRequest = 0
 let healthRequest = 0
 let documentsRequest = 0
 let askRequest = 0
+let retryGeneration = 0
+
 const stopEvents: Array<() => void> = []
 
 interface ChatMessage {
@@ -68,6 +72,9 @@ const documents = ref<KnowledgeDocumentSummary[]>([])
 const documentsLoading = ref(false)
 const documentsError = ref('')
 const documentsQuery = ref('')
+const documentRetryStates = ref<Record<string, RetryActionState>>({})
+const documentRetryCounts = new Map<string, number>()
+
 let documentsTimer: ReturnType<typeof setTimeout> | null = null
 const filteredDocuments = computed(() => {
   const query = documentsQuery.value.trim().toLowerCase()
@@ -117,6 +124,7 @@ const probeHealth = async () => {
     health.value = null
     return
   }
+
   try {
     const result = await core.knowledgeHealth()
     if (!disposed && request === healthRequest) health.value = result
@@ -129,10 +137,13 @@ const probeHealth = async () => {
 // 无需员工再输密码，页面自己切到已登录态。
 const onSessionChanged = async () => {
   resetSessionContent()
+  const generation = retryGeneration
+  const wasLoggedIn = status.value.loggedIn
   await refreshStatus()
+  if (disposed || generation !== retryGeneration) return
   if (status.value.loggedIn) {
     loginError.value = ''
-    if (activeTab.value === 'documents') void loadDocuments()
+    if (wasLoggedIn && activeTab.value === 'documents') void loadDocuments()
   }
   await probeHealth()
 }
@@ -142,14 +153,15 @@ watch(() => status.value.serverUrl, value => {
   if (value && !serverUrl.value) serverUrl.value = value
 }, { immediate: true })
 
-// 登录态被 Core 清掉（令牌失效/主动退出）时清空会话消息
+// 同步失效旧代际，避免延后清理把换号后刚发起的状态请求一并作废。
+// 登录态被 Core 清掉（令牌失效/主动退出）时清空会话消息。
 watch(() => status.value.loggedIn, value => {
   if (!value) {
     resetSessionContent()
   } else if (activeTab.value === 'documents') {
     void loadDocuments()
   }
-})
+}, { flush: 'sync' })
 
 const submitLogin = async () => {
   if (loginBusy.value) return
@@ -307,11 +319,18 @@ async function loadDocuments(quiet = false) {
   try {
     const result = await core.knowledgeDocuments(200)
     if (disposed || request !== documentsRequest) return
+    documentsError.value = ''
     documents.value = result.documents
+    for (const [jobId, state] of Object.entries(documentRetryStates.value)) {
+      const doc = documents.value.find(item => item.job_id === jobId)
+      if (state.phase !== 'pending' && (!doc || doc.status !== 'failed' || (doc.retry_count ?? -1) > (documentRetryCounts.get(jobId) ?? -1))) {
+        delete documentRetryStates.value[jobId]; documentRetryCounts.delete(jobId)
+      }
+    }
     scheduleDocumentPoll()
   } catch (e) {
     if (disposed || request !== documentsRequest) return
-    if (!quiet) documentsError.value = e instanceof Error ? e.message : '读取文档清单失败，请稍后重试。'
+    documentsError.value = (quiet ? '状态更新失败，保留上次结果：' : '') + (e instanceof Error ? e.message : '读取文档清单失败，请稍后重试。')
     clearDocumentPoll()
     void refreshStatus()
   } finally {
@@ -341,7 +360,42 @@ const openDocument = (doc: KnowledgeDocumentSummary) => {
   void openReader(doc.file_id, doc.read_version_id)
 }
 
+const retryDocument = async (selected: KnowledgeDocumentSummary) => {
+  const doc = documents.value.find(item => item.job_id === selected.job_id && item.version_id === selected.version_id)
+  const state = documentRetryStates.value[selected.job_id]
+  if (disposed || !status.value.loggedIn || !doc || doc.status !== 'failed' || doc.can_retry !== true
+    || !Number.isInteger(doc.retry_count) || doc.retry_count! < 0
+    || state?.phase === 'pending' || state?.phase === 'accepted') return
+  const generation = retryGeneration, jobId = doc.job_id
+  documentRetryCounts.set(jobId, doc.retry_count!)
+  ++documentsRequest; clearDocumentPoll(); documentsLoading.value = false
+  documentRetryStates.value[jobId] = { phase: 'pending', message: '正在提交索引重试…' }
+  try {
+    const job = await core.knowledgeRetryJob(jobId, doc.retry_count!)
+    if (disposed || generation !== retryGeneration) return
+    if (!job || job.id !== jobId || job.file_id !== doc.file_id || job.version_id !== doc.version_id) throw new Error('重试响应与当前文档不匹配，请刷新后核对')
+    documentRetryStates.value[jobId] = job.status === 'failed'
+      ? { phase: 'error', message: '本次索引仍失败：' + (job.error_message || '请刷新任务状态后重试。') }
+      : { phase: 'accepted', message: job.status === 'completed' ? '索引已完成，正在刷新文档。' : '索引重试已受理，等待任务状态更新。' }
+    // 保留上一成功版本的阅读能力，只更新最新任务进度；重新读取服务端裁决。
+    documents.value = documents.value.map(item => item.job_id !== jobId ? item : { ...item,
+      status: job.status, stage: job.stage, progress: job.progress, retry_count: job.retry_count,
+      error_code: job.error_code, error_message: job.error_message, can_retry: false, updated_at: job.updated_at })
+    await loadDocuments(true)
+  } catch (e) {
+    if (!disposed && generation === retryGeneration) documentRetryStates.value[jobId] = { phase: 'error', message: '索引重试请求失败：' + (e instanceof Error ? e.message : String(e)) }
+  } finally { if (!disposed && generation === retryGeneration && !documentsError.value) scheduleDocumentPoll() }
+}
+
+watch([() => app.currentUser.value.userId, () => app.currentUser.value.loggedIn, () => app.currentUser.value.features?.knowledge], () => {
+  resetSessionContent()
+  status.value = { ...status.value, loggedIn: false }
+  if (app.currentUser.value.loggedIn && app.currentUser.value.features?.knowledge !== false) void onSessionChanged()
+}, { flush: 'sync' })
+
 function resetSessionContent() {
+  ++retryGeneration
+  documentRetryStates.value = {}; documentRetryCounts.clear()
   ++statusRequest
   loginBusy.value = false
   ++askRequest
@@ -470,7 +524,7 @@ onMounted(onMountedPrefill)
             class="knowledge-badge"
             title="当前连的是本机回环地址，公司部署下连不到知识服务：请联系管理员获取公司地址后重新登录"
           >本机地址</span>
-          <span v-if="health" class="knowledge-badge" :title="`${health.records} 个索引块`">{{ health.documents ?? '—' }} 份文档</span>
+          <span v-if="health" class="knowledge-badge" :title="health.records == null ? '索引数量暂未统计' : `${health.records} 个索引块`">{{ health.documents == null ? '文档数量待统计' : `${health.documents} 份文档` }}</span>
           <span v-if="llmLabel" class="knowledge-badge">{{ llmLabel }}</span>
           <button v-if="!ssoSession" class="text-button" type="button" @click="logout">退出登录</button>
         </div>
@@ -564,6 +618,8 @@ onMounted(onMountedPrefill)
         :query="documentsQuery"
         :loading="documentsLoading"
         :error="documentsError"
+        :retry-states="documentRetryStates"
+        @retry="retryDocument"
         @update:query="documentsQuery = $event"
         @refresh="loadDocuments()"
         @open="openDocument"

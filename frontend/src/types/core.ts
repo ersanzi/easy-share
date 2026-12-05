@@ -29,6 +29,7 @@ export type TaskStatus =
   | 'queued'
   | 'paused'
   | 'waiting_network'
+  | 'interrupted'
   | 'completed'
   | 'rejected'
   | 'failed'
@@ -41,6 +42,10 @@ export interface TransferTask {
   // 服务端判定账号归属；旧云任务没有归属时不向当前账号展示。
   ownerId?: string
   hidden?: boolean
+  attempt?: number
+  retryable?: boolean
+  retryMode?: 'restart' | 'resume_or_restart' | ''
+  retryReason?: string
   // 旧 history.json 中没有 kind，前端按 direction 兼容推断。
   kind?: TaskKind
   fileName: string
@@ -195,8 +200,8 @@ export interface ServiceEndpoints {
 }
 
 export interface KnowledgeHealth {
-  records: number
-  documents: number
+  records: number | null
+  documents: number | null
   llm: string
   watch_dirs: number
 }
@@ -283,6 +288,8 @@ export interface KnowledgeDocumentView {
 // 知识库清单：最新任务状态与“最近一次成功版本”分开表达
 export interface KnowledgeDocumentSummary {
   can_download?: boolean
+  can_retry?: boolean
+  retry_count?: number
   job_id: string
   file_id: string
   version_id: string
@@ -304,6 +311,26 @@ export interface KnowledgeDocumentSummary {
 
 export interface KnowledgeDocumentList {
   documents: KnowledgeDocumentSummary[]
+}
+
+// 请求受理与后台执行分开表达；多个任务各自持有状态，不锁住整张列表。
+export interface RetryActionState {
+  phase: 'pending' | 'accepted' | 'error'
+  message: string
+}
+
+export interface KnowledgeProcessingJob {
+  id: string
+  file_id: string
+  version_id: string
+  filename: string
+  status: KnowledgeDocumentSummary['status']
+  stage: string
+  progress: number
+  retry_count: number
+  error_code?: string | null
+  error_message?: string | null
+  updated_at: string
 }
 
 // ─── 会议听记（知识服务 /meetings；音频大文件走 /kapi 同源网关）───
@@ -490,11 +517,35 @@ export interface AiCapabilityConfig {
   llmModel: string
   apiKeySet: boolean
   apiKeyMasked: string
+  embeddingBaseUrl: string
+  embeddingModel: string
+  embeddingDim: number | null
+  embeddingApiKeySet: boolean
+  embeddingApiKeyMasked: string
+  rerankBaseUrl: string
+  rerankModel: string
+  rerankApiKeySet: boolean
+  rerankApiKeyMasked: string
   // null = 未设置（知识服务沿用部署 .env）
   asrEnabled: boolean | null
   asrSpeakerEnabled: boolean | null
   pushed: boolean
   pushError: string
+}
+
+export interface AiCapabilitySave {
+  llmBaseUrl: string
+  llmModel: string
+  llmApiKey: string
+  embeddingBaseUrl: string
+  embeddingModel: string
+  embeddingApiKey: string
+  embeddingDim: number | null
+  rerankBaseUrl: string
+  rerankModel: string
+  rerankApiKey: string
+  asrEnabled: boolean | null
+  asrSpeakerEnabled: boolean | null
 }
 
 
@@ -516,7 +567,64 @@ export interface FeatureFlags {
   plugin: boolean
 }
 
-// 管理页成员矩阵的一行：五项开关是**生效值**（角色并集 / 逐账号行 / 缺行全开）。
+// 治理契约：ID 全程按字符串透传，权限投影仅包含五项开关。
+export type PermissionFlags = Omit<FeatureFlags, 'userId'>
+export interface PermissionBaseline extends PermissionFlags { revision: number }
+export interface PermissionAuditQuery {
+  limit: number
+  beforeId?: string
+  targetUserId?: string
+  actorId?: string
+  action?: string
+  // 数据库本地时间，区间左闭右开；不得转换成 UTC。
+  fromTime?: string
+  toTime?: string
+}
+export interface PermissionAuditItem {
+  auditId: string
+  actorId: string | null
+  action: string
+  targetId: string | null
+  targetUserId: string | null
+  createTime: string
+  beforePermissions: { [K in keyof PermissionFlags]: boolean | null } | null
+  afterPermissions: { [K in keyof PermissionFlags]: boolean | null } | null
+}
+export interface PermissionAuditPage {
+  items: PermissionAuditItem[]
+  nextBeforeId: string | null
+  hasMore: boolean
+}
+// Go 将单页 CSV 及分页响应头一起透传，前端不取得云端令牌。
+export interface PermissionAuditExportPage {
+  csv: string
+  nextBeforeId: string | null
+  hasMore: boolean
+}
+export interface PermissionHandoverSummary {
+  userId: string
+  status: string
+  deptId: string | null
+  permission: {
+    permissions: FeatureFlags
+    permissionSource: string
+    baselineRevision: number | null
+  }
+  adminScope: AdminScopeLevel
+  assignedRoleCount: number
+  assets: {
+    personalActiveFiles: number
+    personalRecycledFiles: number
+    personalRegisteredBytes: number
+    sharedUploadedFiles: number
+    explicitSpaceGrants: number
+    explicitFileGrants: number
+  }
+  assetCoverage: 'registered_metadata_only'
+  transferSupported: false
+}
+
+// 管理页成员矩阵的一行：五项开关由服务端裁决（角色 / 单独授权 / 安全基线）。
 // roleIds 非空时开关只读——要改就改角色，与服务端「角色优先」的裁决一致。
 export interface AdminMember {
   userId: string

@@ -4,6 +4,9 @@ import json
 import time
 import hashlib
 import urllib.request
+from types import SimpleNamespace
+
+import pytest
 
 from fastapi.testclient import TestClient
 
@@ -22,10 +25,23 @@ def test_managed_source_never_falls_back_to_anonymous_shared(tmp_path):
 
 
 def _control_plane(monkeypatch, services, content=b"policy secret travel"):
-    state = {"role": "download", "version": "3", "key": "shared/policy.txt", "calls": [], "fail": False}
+    state = {"role": "download", "version": "3", "key": "shared/policy.txt", "calls": [], "fail": False,
+             "download": content, "signed_url": "http://object-store.test/shared/.content/immutable?signature=secret"}
     services.sso = ControlPlaneSSO("http://control-plane.test", client_id="knowledge-client", users=services.users)
+    services.config.control_plane_service_secret = "source-service-secret"
     def urlopen(request, **kwargs):
         state["calls"].append((request.full_url, request.headers, json.loads(request.data) if request.data else None))
+        if request.full_url == state["signed_url"]:
+            assert request.get_header("Authorization") is None
+            assert request.get_header("Clientid") is None
+            assert request.get_header("X-service-secret") is None
+            if state.get("download_error"):
+                raise OSError("signed URL failed: signature=secret")
+            if state.get("version_after_download"):
+                state["version"] = state["version_after_download"]
+            if state.get("revoke_after_download"):
+                state["role"] = None
+            return io.BytesIO(state["download"])
         if request.full_url.endswith("getInfo"):
             if request.get_header("Authorization") not in ("Bearer trusted-sso", "Bearer fixture-sso"):
                 return io.BytesIO(json.dumps({"code": 401}).encode())
@@ -35,9 +51,17 @@ def _control_plane(monkeypatch, services, content=b"policy secret travel"):
         elif state["fail"]:
             raise OSError("control plane unavailable")
         elif request.full_url.endswith("/bind"):
+            body = json.loads(request.data)
+            if state["role"] is None or (body.get("action", "download") == "download" and state["role"] == "read"):
+                return io.BytesIO(json.dumps({"code": 403}).encode())
             data = {"authority": "ruoyi", "fileId": "42", "versionId": state["version"], "objectKey": state["key"],
                     "bucket": services.config.rustfs_bucket, "sourceSha256": hashlib.sha256(content).hexdigest(),
                     "sourceBytes": len(content), "filename": "policy.txt"}
+        elif request.full_url.endswith("/presign-source"):
+            assert request.get_header("X-service-secret") == "source-service-secret"
+            data = {"url": state["signed_url"], "fileId": "42", "versionId": state["version"],
+                    "sourceSha256": hashlib.sha256(content).hexdigest(), "sourceBytes": len(content)}
+            data.update(state.get("signed_overrides", {}))
         else:
             body = json.loads(request.data)
             data = [{"fileId": fid, "read": state["role"] is not None,
@@ -45,7 +69,112 @@ def _control_plane(monkeypatch, services, content=b"policy secret travel"):
                      "objectKey": state["key"]} for fid in body["fileIds"]]
         return io.BytesIO(json.dumps({"code": 200, "data": data}).encode())
     monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(urllib.request, "build_opener", lambda *args: SimpleNamespace(open=urlopen))
     return state
+
+
+@pytest.mark.parametrize("legacy_content", [None, b"obsolete logical object"])
+@pytest.mark.parametrize("logical_key", ["shared/policy.txt", "users/2/policy.txt", "personal/2/policy.txt"])
+def test_published_drive_source_uses_signed_content_pointer(tmp_path, monkeypatch, legacy_content, logical_key):
+    content = b"published immutable content"
+    storage = FakeStorage({logical_key: legacy_content} if legacy_content else {})
+    services = make_services(tmp_path, storage)
+    state = _control_plane(monkeypatch, services, content)
+    state["key"] = logical_key
+    headers = {"Authorization": "Bearer trusted-sso"}
+    with TestClient(create_app(services), raise_server_exceptions=False) as client:
+        response = client.post("/documents/process-drive", json={"file_id": "42", "version_id": "3"}, headers=headers)
+        assert response.status_code == 202, response.text
+        job = _wait(client, response.json(), headers)
+        source = client.get(f"/documents/{job['file_id']}/versions/{job['version_id']}/source", headers=headers)
+        assert source.content == content
+        assert any(url.endswith("/presign-source") and body == {"fileId": "42", "expectedVersionId": "3"}
+                   for url, _, body in state["calls"])
+        assert not any("/drive/presign-get" in url for url, _, _ in state["calls"])
+        assert all(headers.get("X-service-secret") == "source-service-secret" if url.endswith("/presign-source")
+                   else "X-service-secret" not in headers for url, headers, _ in state["calls"])
+        assert all(b"signature=secret" not in value for value in storage.objects.values())
+
+
+@pytest.mark.parametrize("key", [".content/private.txt", "nested/.CONTENT/private.txt",
+    "shared/.uploads/staging.txt", "users/2/.versions/old.txt", "personal/2/policy.txt"])
+def test_internal_or_personal_source_cannot_enter_unbound(tmp_path, key):
+    services = make_services(tmp_path, FakeStorage({key: b"private internal object"}))
+    with TestClient(create_app(services)) as client:
+        response = client.post("/documents/process", json={"file_id": "untrusted", "version_id": "v1", "object_key": key})
+        assert response.status_code == 403, response.text
+        assert services.job_store.list_recent() == []
+
+
+@pytest.mark.parametrize("fault, status", [("digest", 409), ("unreachable", 503),
+    ("version", 403), ("revocation", 403), ("scheme", 503), ("too_large", 413)])
+def test_signed_source_failure_never_uses_logical_object_fallback(tmp_path, monkeypatch, fault, status):
+    content = b"correct original content"
+    storage = FakeStorage({"shared/policy.txt": content})
+    services = make_services(tmp_path, storage)
+    state = _control_plane(monkeypatch, services, content)
+    if fault == "digest":
+        state["download"] = b"x" * len(content)
+    elif fault == "unreachable":
+        state["download_error"] = True
+    elif fault == "version":
+        state["version_after_download"] = "4"
+    elif fault == "revocation":
+        state["revoke_after_download"] = True
+    elif fault == "scheme":
+        state["signed_url"] = "file:///private-secret"
+    else:
+        services.config.max_source_bytes = 64
+        state["download"] = b"x" * 65
+    with TestClient(create_app(services)) as client:
+        response = client.post("/documents/process-drive", json={"file_id": "42", "version_id": "3"},
+            headers={"Authorization": "Bearer trusted-sso"})
+        assert response.status_code == status, response.text
+        assert "signature=secret" not in response.text
+        assert services.job_store.list_recent() == []
+        assert not any(key.startswith("derived/") for key in storage.objects)
+
+
+@pytest.mark.parametrize("overrides", [{"fileId": "43"}, {"fileId": 42}, {"versionId": "4"},
+    {"sourceSha256": "0" * 64}, {"sourceBytes": 0}, {"sourceBytes": True}])
+def test_internal_signed_source_binding_must_match_before_download(tmp_path, monkeypatch, overrides):
+    services = make_services(tmp_path, FakeStorage({"shared/policy.txt": b"policy secret travel"}))
+    state = _control_plane(monkeypatch, services)
+    state["signed_overrides"] = overrides
+    with TestClient(create_app(services)) as client:
+        response = client.post("/documents/process-drive", json={"file_id": "42", "version_id": "3"},
+            headers={"Authorization": "Bearer trusted-sso"})
+        assert response.status_code == 409, response.text
+        assert all(url != state["signed_url"] for url, _, _ in state["calls"])
+        assert services.job_store.list_recent() == []
+        assert not any(key.startswith("derived/") for key in services.storage.objects)
+
+
+@pytest.mark.parametrize("address", ["file:///private-secret", "http://user:password@store.test/source",
+    "http://@store.test/source", "http://store.test/source#fragment", " http://store.test/source",
+    "http://store.test/sour\nce", "https:///missing-host", "http://store.test:bad/source", None, 42])
+def test_invalid_source_url_cannot_receive_control_plane_credentials(tmp_path, monkeypatch, address):
+    services = make_services(tmp_path)
+    state = _control_plane(monkeypatch, services)
+    state["signed_overrides"] = {"url": address}
+    with TestClient(create_app(services)) as client:
+        response = client.post("/documents/process-drive", json={"file_id": "42", "version_id": "3"},
+            headers={"Authorization": "Bearer trusted-sso"})
+        assert response.status_code == 503, response.text
+        assert all(url.startswith("http://control-plane.test/") for url, _, _ in state["calls"])
+        assert services.job_store.list_recent() == []
+
+
+def test_internal_source_requires_service_secret_before_request(tmp_path, monkeypatch):
+    services = make_services(tmp_path)
+    state = _control_plane(monkeypatch, services)
+    services.config.control_plane_service_secret = ""
+    with TestClient(create_app(services)) as client:
+        response = client.post("/documents/process-drive", json={"file_id": "42", "version_id": "3"},
+            headers={"Authorization": "Bearer trusted-sso"})
+        assert response.status_code == 403, response.text
+        assert not any(url.endswith("/presign-source") for url, _, _ in state["calls"])
+        assert services.job_store.list_recent() == []
 
 
 def _wait(client, job, headers):

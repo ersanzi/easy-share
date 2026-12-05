@@ -275,6 +275,18 @@ public class SpaceService {
         return prefix;
     }
 
+    /** 已签发会话的实时写权限检查，不把正在上传的字节再次计入新增额度。 */
+    public void requireUploadPermission(Long userId, boolean shared) {
+        if (!featurePermission.enabled(userId, FeaturePermissionService.DRIVE))
+            throw new ServiceException("你的账号未开通网盘功能");
+        EsSpace space = shared ? findShared() : findPersonal(userId);
+        if (space == null || !"0".equals(space.getStatus()) || space.getQuotaBytes() == null
+            || space.getQuotaBytes() == EsSpace.QUOTA_UNSET)
+            throw new ServiceException("空间未开通或已停用");
+        if (shared && !EsSpaceMember.PERM_WRITE.equals(sharedPermissionOf(userId)))
+            throw new ServiceException("没有共享空间的写入权限");
+    }
+
     /**
      * 校验共享空间可否再写入 size 字节，通过则返回共享前缀。
      *

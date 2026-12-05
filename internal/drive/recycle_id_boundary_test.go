@@ -13,8 +13,11 @@ package drive_test
 
 import (
 	"context"
+	"fmt"
 	"strconv"
+	"strings"
 	"testing"
+	"time"
 
 	"easyshare/internal/drive"
 )
@@ -27,22 +30,67 @@ func TestLiveRecycleFileIDSurvivesJSBoundary(t *testing.T) {
 	client := drive.New(baseURL)
 	ctx := context.Background()
 
+	// 每次创建独立路径，回收站为空时也能验证控制面刚签发的真实 ID。
+	path := fmt.Sprintf("live-recycle-id-%d.txt", time.Now().UnixNano())
+	const content = "live-recycle-id-boundary"
+	var originalFileID int64
+	recycled := false
+	t.Cleanup(func() {
+		// 即使上传或断言失败，也只清理本次路径；不碰预存回收站条目。
+		cleanCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		if !recycled {
+			if err := client.Delete(cleanCtx, token, drive.SpacePersonal, path); err != nil {
+				t.Logf("清理软删 %s 未成功（文件可能尚未发布），继续检查回收站: %v", path, err)
+			}
+		}
+		entries, err := client.RecycleList(cleanCtx, token, drive.SpacePersonal)
+		if err != nil {
+			t.Errorf("清理时读回收站失败: %v", err)
+			return
+		}
+		for _, entry := range entries {
+			if entry.Path != path && entry.OriginPath != path {
+				continue
+			}
+			if originalFileID != 0 && entry.FileId.Int64() != originalFileID {
+				t.Errorf("清理时本次路径的 ID 不一致，保留异常行: %d vs %d", entry.FileId.Int64(), originalFileID)
+				continue
+			}
+			if err := client.RecyclePurge(cleanCtx, token, drive.SpacePersonal, entry.FileId.Int64()); err != nil {
+				t.Errorf("彻底删除本次测试文件 %s 失败: %v", path, err)
+			}
+		}
+	})
+	if err := client.Upload(ctx, token, drive.SpacePersonal, path, strings.NewReader(content), int64(len(content))); err != nil {
+		t.Fatalf("准备文件失败: %v", err)
+	}
+	before := findObject(t, ctx, client, token, path)
+	if before == nil {
+		t.Fatalf("上传后列表里应有 %s", path)
+	}
+	originalFileID = before.FileId.Int64()
+	if err := client.Delete(ctx, token, drive.SpacePersonal, path); err != nil {
+		t.Fatalf("软删本次测试文件失败: %v", err)
+	}
+	recycled = true
+
 	entries, err := client.RecycleList(ctx, token, drive.SpacePersonal)
 	if err != nil {
 		t.Fatalf("读回收站失败: %v", err)
 	}
-	if len(entries) == 0 {
-		t.Skip("回收站为空，无法验证雪花 ID 往返（先跑一次删除类用例）")
-	}
-
 	const jsSafeInteger = int64(1)<<53 - 1
-	checked := 0
 	for _, entry := range entries {
-		raw := entry.FileId.Int64()
-		if raw <= jsSafeInteger {
-			continue // 只有超范围的才能暴露精度问题
+		if entry.Path != path && entry.OriginPath != path {
+			continue
 		}
-		checked++
+		raw := entry.FileId.Int64()
+		if raw != originalFileID {
+			t.Fatalf("回收站 ID 与本次上传不一致: %d vs %d", raw, originalFileID)
+		}
+		if raw <= jsSafeInteger {
+			t.Fatalf("控制面签发的真实 ID %d 未超出 JS 安全整数，无法覆盖精度边界", raw)
+		}
 
 		view := entry.View()
 		// ① 交给前端的必须是字符串形态，且逐字符一致
@@ -58,11 +106,9 @@ func TestLiveRecycleFileIDSurvivesJSBoundary(t *testing.T) {
 			t.Fatalf("往返后 ID 变了：%d -> %d（前端会因此操作到错误的行或查不到）", raw, parsed)
 		}
 		t.Logf("✅ 雪花 ID 无损往返：%d", raw)
-		break
+		return
 	}
-	if checked == 0 {
-		t.Skip("回收站里没有超出 JS 安全整数的 ID，无法验证")
-	}
+	t.Fatalf("软删后回收站里应有本次文件 %s", path)
 }
 
 // TestParseFileIDRejectsGarbage 守边界：前端传来非法值时要报错，而不是静默当成 0。

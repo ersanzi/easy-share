@@ -145,14 +145,14 @@ const formatBytes = (n: number) => {
     </header>
 
     <Transition v-bind="presenceMotion" name="es-fade">
-    <p v-if="loadError" class="update-error market-error">{{ loadError }}</p>
+    <p v-if="loadError" class="update-error market-error" role="alert">{{ loadError }} <button class="text-button" type="button" :disabled="loading || !!busyId" @click="load">重新加载</button></p>
     </Transition>
 
     <!-- 商城 -->
     <div v-if="tab === 'market'" class="market-grid">
       <p v-if="loading" class="market-hint">正在加载商城…</p>
       <p v-else-if="!market.length && !loadError" class="market-hint">
-        商城暂无插件。官方插件将通过控制面上架，用 scripts/publish-plugin.ps1 发布。
+        暂无可安装的插件，稍后再来看看。
       </p>
       <div v-for="item in market" :key="item.id" class="card market-card">
         <div class="market-card-head">

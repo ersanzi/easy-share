@@ -6,9 +6,7 @@ import (
 	"path/filepath"
 )
 
-// EnablePersistence configures the store to load history from and save all
-// tasks to the given file path. All tasks (including non-terminal) are
-// persisted so that queued/running/paused tasks survive restarts.
+// EnablePersistence 恢复完整任务意图；仅还活着的执行进程能够保留领取权。
 func (s *Store) EnablePersistence(path string) {
 	s.persistMutex.Lock()
 	defer s.persistMutex.Unlock()
@@ -18,7 +16,6 @@ func (s *Store) EnablePersistence(path string) {
 	s.loadHistory()
 }
 
-// ClearHistory removes all terminal tasks from the store and persists the result.
 func (s *Store) ClearHistory() {
 	s.mutex.Lock()
 	for id, value := range s.tasks {
@@ -32,12 +29,12 @@ func (s *Store) ClearHistory() {
 
 func (s *Store) loadHistory() {
 	s.mutex.RLock()
-	path := s.persistPath
+	name := s.persistPath
 	s.mutex.RUnlock()
-	if path == "" {
+	if name == "" {
 		return
 	}
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(name)
 	if err != nil {
 		return
 	}
@@ -46,57 +43,78 @@ func (s *Store) loadHistory() {
 		return
 	}
 	s.mutex.Lock()
+	defer s.mutex.Unlock()
 	for _, value := range history {
-		if value.ID != "" {
-			if _, exists := s.tasks[value.ID]; !exists {
-				// 非终态任务重启后标记为 waiting_network（网络状态未知）
-				if !terminal(value.Status) && value.Status != StatusPending {
-					value.Status = StatusWaitingNetwork
+		if value.ID == "" {
+			continue
+		}
+		if _, exists := s.tasks[value.ID]; exists {
+			continue
+		}
+		// 不迁移猜测旧任务的账号或目标；缺失恢复信息的旧记录只供历史展示。
+		if !terminal(value.Status) && value.Status != StatusPending {
+			if value.Kind == KindCloudUpload || value.Kind == KindCloudDownload {
+				if !executionAlive(value) {
+					value.Status = StatusInterrupted
+					value.Execution = nil
+					value.Speed = 0
+					value.ErrorCode = "TASK_INTERRUPTED"
+					value.Error = "传输已中断"
 				}
-				s.tasks[value.ID] = value
+			} else {
+				value.Status = StatusWaitingNetwork
 			}
 		}
+		if value.Resume != nil && value.Resume.Validate(value.Kind, value.TotalBytes) != nil {
+			value.Resume = nil
+			value.Execution = nil
+		}
+		s.tasks[value.ID] = value
 	}
-	s.mutex.Unlock()
 }
 
 func (s *Store) persist() {
-	// 串行取得快照并落盘，旧快照不能晚于清历史的归属记录覆盖磁盘。
 	s.persistMutex.Lock()
 	defer s.persistMutex.Unlock()
 	s.mutex.RLock()
-	path := s.persistPath
-	if path == "" {
-		s.mutex.RUnlock()
-		return
-	}
+	name := s.persistPath
 	all := make([]Task, 0, len(s.tasks))
 	for _, value := range s.tasks {
 		all = append(all, value)
 	}
 	s.mutex.RUnlock()
+	_ = writeHistory(name, all)
+}
 
+// writeHistory 先刷盘再原子替换；恢复任务调用方必须处理错误，不能丢失意图后仍传输。
+func writeHistory(name string, all []Task) error {
+	if name == "" {
+		return nil
+	}
 	data, err := json.MarshalIndent(all, "", "  ")
 	if err != nil {
-		return
+		return err
 	}
 	data = append(data, '\n')
-
-	directory := filepath.Dir(path)
-	_ = os.MkdirAll(directory, 0o700)
-	tmp, err := os.CreateTemp(directory, "activities-*.tmp")
+	dir := filepath.Dir(name)
+	if err = os.MkdirAll(dir, 0700); err != nil {
+		return err
+	}
+	temp, err := os.CreateTemp(dir, "activities-*.tmp")
 	if err != nil {
-		return
+		return err
 	}
-	tmpPath := tmp.Name()
-	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close()
-		_ = os.Remove(tmpPath)
-		return
+	defer os.Remove(temp.Name())
+	if _, err = temp.Write(data); err != nil {
+		temp.Close()
+		return err
 	}
-	if err := tmp.Close(); err != nil {
-		_ = os.Remove(tmpPath)
-		return
+	if err = temp.Sync(); err != nil {
+		temp.Close()
+		return err
 	}
-	_ = os.Rename(tmpPath, path)
+	if err = temp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(temp.Name(), name)
 }

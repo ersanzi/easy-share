@@ -6,18 +6,26 @@ import json
 import logging
 import re
 import urllib.request
+from urllib.parse import urlsplit
 
 from fastapi import HTTPException
 
 from app.rag.permissions import can_view_document
+from app.storage.source_policy import internal_object_key
 
 _log = logging.getLogger(__name__)
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        # 服务密钥与正文签名只能送到控制面指定的原始端点。
+        return None
 
 
 def managed_key(key: str | None) -> bool:
     # 可疑别名也算受管，绝不因为斜杠/大小写异常降级成共享文档。
     normalized = (key or "").strip().replace("\\", "/").lstrip("/").lower()
-    return normalized in ("shared", "users") or normalized.startswith(("shared/", "users/"))
+    return normalized in ("shared", "users", "personal") or normalized.startswith(("shared/", "users/", "personal/"))
 
 
 class KnowledgeAccess:
@@ -26,15 +34,22 @@ class KnowledgeAccess:
         self.user = getattr(request.state, "user", None)
         self.token = getattr(request.state, "control_plane_token", None)
 
-    def _call(self, operation, body):
+    def _call(self, operation, body, *, service=False):
         sso = self.services.sso
         if not sso or not self.token or (self.user or {}).get("authority") != "ruoyi":
             raise HTTPException(403, "网盘来源需要控制面登录和可信绑定")
+        headers = {"Authorization": f"Bearer {self.token}",
+            "clientid": sso.client_id, "Content-Type": "application/json"}
+        if service:
+            secret = self.services.config.control_plane_service_secret
+            if not secret:
+                raise HTTPException(403, "网盘来源服务密钥未配置")
+            headers["X-Service-Secret"] = secret
         request = urllib.request.Request(f"{sso.base_url}/easyshare/knowledge/acl/{operation}",
-            data=json.dumps(body).encode(), headers={"Authorization": f"Bearer {self.token}",
-            "clientid": sso.client_id, "Content-Type": "application/json"}, method="POST")
+            data=json.dumps(body).encode(), headers=headers, method="POST")
         try:
-            with urllib.request.urlopen(request, timeout=sso.timeout_seconds) as response:
+            opener = urllib.request.build_opener(_NoRedirect()).open if service else urllib.request.urlopen
+            with opener(request, timeout=sso.timeout_seconds) as response:
                 payload = json.loads(response.read())
             if not isinstance(payload, dict) or payload.get("code") != 200:
                 raise ValueError("authorization rejected")
@@ -57,6 +72,7 @@ class KnowledgeAccess:
                 or not isinstance(binding["source_bytes"], int) or binding["source_bytes"] < 0
                 or binding["bucket"] != self.services.config.rustfs_bucket
                 or not managed_key(binding["object_key"])
+                or internal_object_key(binding["object_key"])
                 or (file_id is not None and (binding["file_id"] != file_id or binding["version_id"] != version_id))
                 or (object_key is not None and binding["object_key"] != object_key)):
                 raise ValueError("invalid binding")
@@ -66,9 +82,44 @@ class KnowledgeAccess:
 
     def freeze(self, binding, file_id, version_id):
         key = f"derived/{file_id}/{version_id}/source"
-        content = self.services.storage.read(binding["object_key"], max_bytes=self.services.config.max_source_bytes)
+        limit = self.services.config.max_source_bytes
+        if binding["source_bytes"] > limit:
+            raise HTTPException(413, "原件超过知识入库大小限制")
+        # 控制面凭用户权限和登记版本签内网正文地址，不依赖公网映射或逻辑路径。
+        signed = self._call("presign-source", {"fileId": binding["file_id"],
+            "expectedVersionId": binding["version_id"]}, service=True)
+        if (not isinstance(signed, dict)
+            or signed.get("fileId") != binding["file_id"]
+            or signed.get("versionId") != binding["version_id"]
+            or signed.get("sourceSha256") != binding["source_sha256"]
+            or type(signed.get("sourceBytes")) is not int
+            or signed["sourceBytes"] != binding["source_bytes"]):
+            raise HTTPException(409, "网盘来源已变化，请重新入库")
+        try:
+            address = signed["url"]
+            if not isinstance(address, str):
+                raise ValueError("invalid download URL")
+            target = urlsplit(address)
+            if (address != address.strip()
+                or any(ord(char) < 32 or ord(char) == 127 for char in address)
+                or target.scheme not in ("http", "https") or not target.hostname
+                or (target.port is not None and not 1 <= target.port <= 65535)
+                or target.username is not None or target.password is not None or target.fragment):
+                raise ValueError("invalid download URL")
+            # 不转发控制面 Bearer/clientid/服务密钥，不记录签名地址或落盘到 manifest。
+            request = urllib.request.Request(address, method="GET")
+            with urllib.request.build_opener(_NoRedirect()).open(request, timeout=30) as response:
+                content = response.read(limit + 1)
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            raise HTTPException(503, "网盘原件暂不可读取，请稍后重试") from exc
+        if len(content) > limit:
+            raise HTTPException(413, "原件超过知识入库大小限制")
         if len(content) != binding["source_bytes"] or hashlib.sha256(content).hexdigest() != binding["source_sha256"]:
             raise HTTPException(409, "网盘正文已变化，请重新入库")
+        # 下载期间的换版/改名/撤权必须拒绝；相同字节也不能认作另一登记版本。
+        current, _ = self.bind(file_id=binding["file_id"], version_id=binding["version_id"])
+        if current != binding:
+            raise HTTPException(409, "网盘来源已变化，请重新入库")
         self.services.storage.write(key, content, content_type="application/octet-stream")
         return key
 
@@ -103,6 +154,10 @@ class KnowledgeAccess:
         results = [False] * len(documents)
         bound = {}
         for index, document in enumerate(documents):
+            if internal_object_key(document.get("object_key")):
+                continue
+            if self.services.job_store.is_withdrawn(document.get("file_id") or document.get("doc_id")):
+                continue
             binding = self.binding_of(document)
             if binding:
                 if binding.get("authority") == "ruoyi":

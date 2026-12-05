@@ -1422,7 +1422,7 @@ onBeforeUnmount(() => {
               实时字幕
               <span v-if="liveState === 'live'" class="meeting-live-state">{{ liveLines.length }} 行 · 边说边出字</span>
               <span v-else-if="liveState === 'warming'" class="meeting-live-state">模型准备中</span>
-              <span v-else-if="liveState === 'degraded'" class="meeting-live-state">轮询兜底</span>
+              <span v-else-if="liveState === 'degraded'" class="meeting-live-state">识别恢复中</span>
               <span v-else-if="liveState === 'unavailable'" class="meeting-live-state">不可用</span>
             </div>
             <button
@@ -1438,7 +1438,7 @@ onBeforeUnmount(() => {
           <p v-if="liveHint" class="meeting-live-hint">{{ liveHint }}</p>
           <Transition v-bind="presenceMotion" name="es-fade">
           <p v-if="liveState === 'unavailable' || liveState === 'degraded'" class="meeting-live-error">
-            {{ liveError || (liveState === 'degraded' ? '推流中断，已改用轮询' : '实时上屏不可用') }}。录音不会中断，结束后照常生成完整转写。
+            {{ liveError || (liveState === 'degraded' ? '实时识别连接暂时中断' : '实时字幕暂不可用') }}。录音仍在继续，结束后将生成完整转写。
           </p>
           </Transition>
           <div ref="liveBox" class="meeting-live-lines">

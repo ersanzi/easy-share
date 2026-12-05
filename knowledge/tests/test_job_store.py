@@ -24,6 +24,11 @@ def test_idempotency_and_force(tmp_path) -> None:
         assert first_created is True
         assert second_created is False
         assert second.id == first.id
+        assert forced_created is False  # force 也不能复制正在排队/执行的工作。
+        assert forced.id == first.id
+        store.claim(first.id)
+        store.fail(first.id, error_code="offline", error_message="retry")
+        forced, forced_created = _create(store, force=True)
         assert forced_created is True
         assert forced.id != first.id
     finally:

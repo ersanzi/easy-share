@@ -147,11 +147,14 @@ func TestUploadPresignsThenPuts(t *testing.T) {
 
 	presigned := 0
 	client, closeFn := newTestClient(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if publicationReply(w, r) {
+			return
+		}
 		presigned++
 		if r.URL.Path != "/easyshare/drive/presign-put" {
 			t.Errorf("应调预签名上传接口，实际 %s", r.URL.Path)
 		}
-		w.Write([]byte(`{"code":200,"data":{"url":"` + store.URL + `/easyshare/users/1/a.txt","path":"a.txt"}}`))
+		w.Write([]byte(`{"code":200,"data":{"commitProtocol":2,"sessionId":9,"url":"` + store.URL + `/easyshare/users/1/a.txt","path":"a.txt"}}`))
 	}))
 	defer closeFn()
 
@@ -181,7 +184,10 @@ func TestUploadOmitsContentType(t *testing.T) {
 	defer store.Close()
 
 	client, closeFn := newTestClient(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte(`{"code":200,"data":{"url":"` + store.URL + `/k","path":"a.txt"}}`))
+		if publicationReply(w, r) {
+			return
+		}
+		w.Write([]byte(`{"code":200,"data":{"commitProtocol":2,"sessionId":9,"url":"` + store.URL + `/k","path":"a.txt"}}`))
 	}))
 	defer closeFn()
 
@@ -198,7 +204,10 @@ func TestUploadFailsOnStoreError(t *testing.T) {
 	defer store.Close()
 
 	client, closeFn := newTestClient(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte(`{"code":200,"data":{"url":"` + store.URL + `/k","path":"a.txt"}}`))
+		if publicationReply(w, r) {
+			return
+		}
+		w.Write([]byte(`{"code":200,"data":{"commitProtocol":2,"sessionId":9,"url":"` + store.URL + `/k","path":"a.txt"}}`))
 	}))
 	defer closeFn()
 
@@ -221,7 +230,10 @@ func TestOpenReadsContent(t *testing.T) {
 		if r.URL.Path != "/easyshare/drive/presign-get" {
 			t.Errorf("应调预签名下载接口，实际 %s", r.URL.Path)
 		}
-		w.Write([]byte(`{"code":200,"data":{"url":"` + store.URL + `/k","path":"a.txt"}}`))
+		if publicationReply(w, r) {
+			return
+		}
+		w.Write([]byte(`{"code":200,"data":{"commitProtocol":2,"sessionId":9,"url":"` + store.URL + `/k","path":"a.txt"}}`))
 	}))
 	defer closeFn()
 

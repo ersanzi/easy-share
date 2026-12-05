@@ -814,7 +814,7 @@ func (a *App) AdminAiConfigGet() (*account.AiConfig, error) {
 // AdminAiConfigSave 保存 AI 能力配置；控制面负责校验并推送知识服务热生效，
 // 推送结果在返回的 Pushed/PushError 里（配置已入控制面，不受推送失败影响）。
 // llmApiKey 传空串表示保持已有密钥不变。
-func (a *App) AdminAiConfigSave(llmBaseUrl, llmModel, llmApiKey string, asrEnabled, asrSpeakerEnabled *bool) (*account.AiConfig, error) {
+func (a *App) AdminAiConfigSave(body account.AiConfigSave) (*account.AiConfig, error) {
 	base := strings.TrimSpace(a.config.PlatformBaseURL)
 	if base == "" {
 		return nil, fmt.Errorf("未配置账号服务地址")
@@ -824,13 +824,6 @@ func (a *App) AdminAiConfigSave(llmBaseUrl, llmModel, llmApiKey string, asrEnabl
 	a.accountMu.Unlock()
 	if session == nil {
 		return nil, fmt.Errorf("请先登录")
-	}
-	body := map[string]any{
-		"llmBaseUrl":        strings.TrimSpace(llmBaseUrl),
-		"llmModel":          strings.TrimSpace(llmModel),
-		"llmApiKey":         strings.TrimSpace(llmApiKey),
-		"asrEnabled":        asrEnabled,
-		"asrSpeakerEnabled": asrSpeakerEnabled,
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
@@ -1775,7 +1768,7 @@ func (a *App) driveClient() (*drive.Client, string, error) {
 	client.VerifyUploadCommit = capabilities.UploadCommitVerification
 	// 大文件会话持久化目录：与 config.json 同级（数据根），进程重启后同指纹
 	// 文件自动续传（断点续传的"断点"落在本机，服务端会话状态由控制面记账）
-	client.Sessions = drive.NewSessionStore(filepath.Join(filepath.Dir(a.configPath), "upload-sessions"))
+	client.Sessions = drive.NewScopedSessionStore(filepath.Join(filepath.Dir(a.configPath), "upload-sessions"), base, session.User.UserID)
 	return client, session.Token, nil
 }
 
@@ -2208,83 +2201,7 @@ func (a *App) uploadClients() (*desktop.Client, *drive.Client, string, error) {
 // uploadSingleFile 上传单个文件：字节经控制面预签名直传 RustFS，
 // 进度仍写入 Core 的统一任务存储（Core 保留传输任务职责，ADR-0007 不变量 3）。
 func (a *App) uploadSingleFile(core *desktop.Client, driveClient *drive.Client, token, space, filePath, objectKey string) error {
-	fileName := filepath.Base(filePath)
-	info, err := os.Stat(filePath)
-	if err != nil {
-		return err
-	}
-	fileSize := info.Size()
-	created, createErr := core.CreateTask(a.ctx, map[string]any{
-		"kind": "cloud_upload", "fileName": fileName, "direction": "send",
-		"peer": "网盘", "totalBytes": fileSize, "status": "running",
-	})
-	if createErr != nil {
-		a.reportError("create cloud upload task", createErr)
-		return createErr
-	}
-	// 上传前先看一眼当前版本：这是 CAS 的“我看到的世界”。
-	objects, listErr := driveClient.Objects(a.ctx, token, space)
-	if listErr != nil {
-		a.reportError("cloud upload list", listErr)
-		a.failTask(core, created.ID, listErr)
-		return listErr
-	}
-	versions := objectVersionMap(objects)
-
-	start := time.Now()
-	var lastPatch time.Time
-	progress := func(sent, total int64) {
-		now := time.Now()
-		if now.Sub(lastPatch) < 200*time.Millisecond && sent < total {
-			return
-		}
-		lastPatch = now
-		elapsed := now.Sub(start).Seconds()
-		speed := 0.0
-		if elapsed > 0 {
-			speed = float64(sent) / elapsed
-		}
-		_ = core.PatchTask(a.ctx, created.ID, map[string]any{
-			"transferredBytes": sent, "speed": speed, "status": "running",
-		})
-	}
-	uploadErr := driveClient.UploadFileIfVersion(a.ctx, token, space, objectKey, filePath,
-		expectedVersionFor(versions, objectKey), progress)
-
-	// 版本冲突：不覆盖对方内容，自动落到冲突副本（切片 3 的固定规则）。
-	if isVersionConflict(uploadErr) {
-		fresh, freshErr := driveClient.Objects(a.ctx, token, space)
-		if freshErr != nil {
-			a.reportError("cloud upload refresh", freshErr)
-			a.failTask(core, created.ID, uploadErr)
-			return uploadErr
-		}
-		// 情形 1（哈希去重）：远端那份与我这次要写的内容逐字节相同 →
-		// 认作同一文件，直接算成功，不再留一份多余副本。
-		if sameContentOnRemote(fresh, objectKey, filePath) {
-			a.logger.Printf("cloud upload conflict resolved by content hash: %s（内容相同，视为同一文件）", objectKey)
-			_ = core.PatchTask(a.ctx, created.ID, map[string]any{
-				"transferredBytes": fileSize, "speed": 0, "status": "completed",
-			})
-			return nil
-		}
-		// 情形 2（内容不同）：保双方，本地落到冲突副本
-		versions = objectVersionMap(fresh)
-		conflictKey := conflictObjectKey(versions, objectKey)
-		zero := int64(0) // 冲突副本是新建，不允许覆盖任何人
-		a.logger.Printf("cloud upload conflict: %s -> %s", objectKey, conflictKey)
-		uploadErr = driveClient.UploadFileIfVersion(a.ctx, token, space, conflictKey, filePath, &zero, progress)
-	}
-
-	if uploadErr != nil {
-		a.reportError("cloud upload", uploadErr)
-		a.failTask(core, created.ID, uploadErr)
-		return uploadErr
-	}
-	_ = core.PatchTask(a.ctx, created.ID, map[string]any{
-		"transferredBytes": fileSize, "speed": 0, "status": "completed",
-	})
-	return nil
+	return a.uploadResumableFile(core, driveClient, token, space, filePath, objectKey, "")
 }
 
 // uploadDir 遍历目录逐文件上传，保留目录结构（baseDir 为网盘内目标目录前缀）。
@@ -2308,72 +2225,7 @@ func (a *App) uploadDir(core *desktop.Client, driveClient *drive.Client, token, 
 		_, err := driveClient.CreateDirectory(a.ctx, token, space, joinObjectKey(baseDir, folderName))
 		return err
 	}
-	// 文件夹级任务：totalBytes 为文件数，transferredBytes 为已完成文件数
-	created, createErr := core.CreateTask(a.ctx, map[string]any{
-		"kind": "cloud_upload", "fileName": folderName + "/", "direction": "send",
-		"peer": "网盘", "totalBytes": int64(len(files)), "status": "running",
-	})
-	if createErr != nil {
-		a.reportError("create cloud folder upload task", createErr)
-		return createErr
-	}
-	// 批量上传只列一次版本，避免每个文件都打一遍控制面。
-	objects, listErr := driveClient.Objects(a.ctx, token, space)
-	if listErr != nil {
-		a.reportError("cloud folder upload list", listErr)
-		a.failTask(core, created.ID, listErr)
-		return listErr
-	}
-	versions := objectVersionMap(objects)
-
-	for i, filePath := range files {
-		rel, relErr := filepath.Rel(dir, filePath)
-		if relErr != nil {
-			continue
-		}
-		objectKey := joinObjectKey(baseDir, folderName+"/"+filepath.ToSlash(rel))
-		uploadErr := driveClient.UploadFileIfVersion(a.ctx, token, space, objectKey, filePath,
-			expectedVersionFor(versions, objectKey), nil)
-
-		// 版本冲突：生成副本，不覆盖远端；副本名仍避开所有现有文件。
-		if isVersionConflict(uploadErr) {
-			fresh, freshErr := driveClient.Objects(a.ctx, token, space)
-			if freshErr != nil {
-				a.reportError("cloud folder upload refresh", freshErr)
-				a.failTask(core, created.ID, uploadErr)
-				return uploadErr
-			}
-			// 情形 1（哈希去重）：内容相同 → 视为同一文件，跳过
-			if sameContentOnRemote(fresh, objectKey, filePath) {
-				a.logger.Printf("cloud folder upload conflict resolved by content hash: %s", objectKey)
-				versions = objectVersionMap(fresh)
-				_ = core.PatchTask(a.ctx, created.ID, map[string]any{
-					"transferredBytes": int64(i + 1), "status": "running",
-				})
-				continue
-			}
-			// 情形 2（内容不同）：保双方
-			versions = objectVersionMap(fresh)
-			conflictKey := conflictObjectKey(versions, objectKey)
-			zero := int64(0)
-			a.logger.Printf("cloud folder upload conflict: %s -> %s", objectKey, conflictKey)
-			uploadErr = driveClient.UploadFileIfVersion(a.ctx, token, space, conflictKey, filePath, &zero, nil)
-		}
-
-		if uploadErr != nil {
-			a.reportError("cloud folder upload", uploadErr)
-			a.failTask(core, created.ID, uploadErr)
-			return uploadErr
-		}
-		_ = core.PatchTask(a.ctx, created.ID, map[string]any{
-			"transferredBytes": int64(i + 1), "status": "running",
-		})
-	}
-	a.logger.Printf("cloud folder upload done: %s (%d files)", folderName, len(files))
-	_ = core.PatchTask(a.ctx, created.ID, map[string]any{
-		"transferredBytes": int64(len(files)), "speed": 0, "status": "completed",
-	})
-	return nil
+	return a.uploadResumableFolder(core, driveClient, token, space, dir, baseDir, files)
 }
 
 // CloudUploadFolder 选择文件夹并逐文件上传到网盘，保留目录结构。
@@ -2495,83 +2347,7 @@ func (a *App) startCloudDownload(key, dir, name string) error {
 
 // startCloudDownloadInSpace 个人与共享使用同一传输任务执行器。
 func (a *App) startCloudDownloadInSpace(space, key, dir, name string) error {
-	core, err := a.coreClient()
-	if err != nil {
-		return err
-	}
-	a.accountMu.RLock()
-	session := a.accountSession
-	a.accountMu.RUnlock()
-	client, token, err := a.driveClient()
-	if err != nil {
-		return err
-	}
-	if session == nil || session.Token != token || !a.taskSessionCurrent(session) {
-		return staleProfileError()
-	}
-	core = core.WithAccountToken(token)
-	body, size, err := client.Open(a.ctx, token, space, key)
-	if err != nil {
-		a.reportError("cloud download", err)
-		return err
-	}
-	started := false
-	defer func() {
-		if !started {
-			_ = body.Close()
-		}
-	}()
-
-	if !a.taskSessionCurrent(session) {
-		return staleProfileError()
-	}
-	explicitTarget := name != ""
-	if dir == "" {
-		dir, err = a.downloadDirectory()
-		if err != nil {
-			return err
-		}
-	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		wrapped := driveerr.Wrap(fmt.Errorf("创建下载目录失败：%w", err), driveerr.CodeLocal)
-		a.reportError("cloud download mkdir", wrapped)
-		return wrapped
-	}
-	if name == "" {
-		name, err = safeCloudDownloadName(key)
-		if err != nil {
-			return err
-		}
-	}
-	target := filepath.Join(dir, name)
-	if !explicitTarget {
-		// 默认下载与同目录重名时不让用户覆盖（WPS / 钉钉同款
-		// 「文件 (1).ext」规则）；另存为的落点由保存框确认。
-		target = uniqueDownloadPath(target)
-	}
-	if size < 0 {
-		size = 0
-	}
-	// 先写临时文件再改名：失败时不会留下一个「看起来下载完了」的半截文件。
-	temp, err := os.CreateTemp(dir, ".easyshare-download-*.part")
-	if err != nil {
-		wrapped := driveerr.Wrap(fmt.Errorf("创建本地文件失败：%w", err), driveerr.CodeLocal)
-		a.reportError("cloud download create temp", wrapped)
-		return wrapped
-	}
-	created, createErr := core.CreateTask(a.ctx, map[string]any{
-		"kind": "cloud_download", "fileName": filepath.Base(target), "direction": "receive",
-		"peer": "网盘", "totalBytes": size, "status": "running", "localPath": target,
-	})
-	if createErr != nil {
-		_ = temp.Close()
-		_ = os.Remove(temp.Name())
-		a.reportError("create cloud download task", createErr)
-		return createErr
-	}
-	started = true
-	go a.copyCloudDownload(core, created.ID, body, temp, target, size, session)
-	return nil
+	return a.startResumableDownload(space, key, dir, name)
 }
 
 // copyCloudDownload 把远端流写进临时文件，200ms 节流上报进度，完成后原子落位。

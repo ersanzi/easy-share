@@ -23,8 +23,28 @@ public class KnowledgeAclService {
 
     public record BindingVo(String authority, String fileId, String versionId, String objectKey,
                             String bucket, String sourceSha256, long sourceBytes, String filename) {}
+    public record SourceVo(String url, String fileId, String versionId, String sourceSha256, long sourceBytes) {}
+    private record BoundSource(BindingVo binding, EsFile row, String prefix) {}
+
+    /** 同一锁定版本完成授权、真实摘要核验与签名，签名只能引用已封存正文。 */
+    @org.springframework.transaction.annotation.Transactional(rollbackFor = Exception.class)
+    public SourceVo presignSource(KnowledgeAclController.SourceBo body, Long userId) {
+        if (body == null || body.fileId() == null) throw new ServiceException("来源定位参数非法");
+        BoundSource source = bindSource(new KnowledgeAclController.BindBo(body.fileId(), body.expectedVersionId(), null, "download"), userId);
+        String contentPath = source.row().getContentPath();
+        if (contentPath == null || !contentPath.startsWith(".content/"))
+            throw new ServiceException("知识来源正文尚未封存，请重新上传后入库");
+        BindingVo binding = source.binding();
+        String url = storage.presignInternalGetAt(source.prefix(), contentPath);
+        return new SourceVo(url, binding.fileId(), binding.versionId(), binding.sourceSha256(), binding.sourceBytes());
+    }
+
     @org.springframework.transaction.annotation.Transactional(rollbackFor = Exception.class)
     public BindingVo bind(KnowledgeAclController.BindBo body, Long userId) {
+        return bindSource(body, userId).binding();
+    }
+
+    private BoundSource bindSource(KnowledgeAclController.BindBo body, Long userId) {
         if (body == null || (body.fileId() == null) == (body.objectKey() == null))
             throw new ServiceException("来源定位参数非法");
         var query = com.baomidou.mybatisplus.core.toolkit.Wrappers.<EsFile>query();
@@ -64,8 +84,8 @@ public class KnowledgeAclService {
         if (metadata == null) throw new ServiceException("网盘原件不存在");
         String hash = storage.sha256At(prefix, row.getFilePath());
         if (hash == null || !hash.matches("[a-f0-9]{64}")) throw new ServiceException("来源摘要不可确认");
-        return new BindingVo("ruoyi", row.getFileId().toString(), String.valueOf(row.getVersionId()), key,
-            properties.getBucket(), hash, metadata.size(), row.getFileName());
+        return new BoundSource(new BindingVo("ruoyi", row.getFileId().toString(), String.valueOf(row.getVersionId()), key,
+            properties.getBucket(), hash, metadata.size(), row.getFileName()), row, prefix);
     }
 
     public List<AccessVo> access(List<String> ids, Long userId) {
@@ -93,7 +113,7 @@ public class KnowledgeAclService {
         if (!EsFile.TYPE_SHARED.equals(row.getSpaceType()) || !Objects.equals(row.getOwnerId(), 0L)
             || !features.sharedFeatureEnabled(userId) || spaces.sharedPermissionOf(userId) == null) return null;
         EsSpace shared = spaces.findShared();
-        if (!"0".equals(shared.getStatus()) || shared.getQuotaBytes() == null || shared.getQuotaBytes() == 0) return null;
+        if (shared == null || !"0".equals(shared.getStatus()) || shared.getQuotaBytes() == null || shared.getQuotaBytes() == 0) return null;
         return roles.effective(row, userId);
     }
 

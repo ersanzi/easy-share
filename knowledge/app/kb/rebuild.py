@@ -103,6 +103,8 @@ def rebuild_doc_items(
                 "object_key": manifest.get("object_key"),
                 "owner": manifest.get("owner"),
                 "owner_authority": manifest.get("owner_authority"),
+                "owner_subject": manifest.get("owner_subject"),
+                "owner_issuer": manifest.get("owner_issuer"),
                 "source_binding": manifest.get("source_binding"),
                 "source_snapshot_key": manifest.get("source_snapshot_key"),
                 "visible_depts": manifest.get("visible_depts"),
@@ -129,7 +131,7 @@ def collect_rebuild_targets(vector_store: VectorStore, job_store: JobStore) -> l
         targets[file_id] = version_id
     for record in vector_store.snapshot_records():
         doc_id = record.get("doc_id")
-        if not doc_id or doc_id in targets:
+        if not doc_id or doc_id in targets or job_store.is_withdrawn(doc_id):
             continue
         version_id = record.get("version_id") or (record.get("metadata") or {}).get("version_id")
         if version_id:

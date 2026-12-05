@@ -117,7 +117,7 @@ public class AppReleaseService {
         } else {
             assetMapper.updateById(asset);
         }
-        return new UploadVo(String.valueOf(asset.getId()), storage.presignPutAt(prefix, filename));
+        return new UploadVo(String.valueOf(asset.getId()), storage.presignPutAt(prefix, filename, asset.getSizeBytes()));
     }
 
     /**

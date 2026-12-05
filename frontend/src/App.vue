@@ -14,6 +14,7 @@ import PluginHost from './components/PluginHost.vue'
 import PluginMarket from './components/PluginMarket.vue'
 import SettingsPanel from './components/SettingsPanel.vue'
 import TransferList from './components/TransferList.vue'
+import TaskRetryControl from './components/TaskRetryControl.vue'
 import { RECYCLE_RETENTION_DAYS, type Peer, type TransferTask } from './types/core'
 import { useEasyShare } from './composables/useEasyShare'
 import { useConfirm } from './composables/useConfirm'
@@ -120,7 +121,7 @@ const meetingClock = computed(() => {
 // 出字行数跟着走才算在识别，只有计时在走说明在录但没出字（静音或降级）
 const meetingLiveLabel = computed(() => {
   if (meetingLiveState.value === 'live') return `${meetingLiveLines.value.length} 行`
-  if (meetingLiveState.value === 'degraded') return '轮询兜底'
+  if (meetingLiveState.value === 'degraded') return '识别恢复中'
   if (meetingLiveState.value === 'warming') return '识别准备中'
   if (meetingLiveState.value === 'unavailable') return '仅录音'
   return ''
@@ -151,9 +152,10 @@ const activeTaskCount = computed(() => app.snapshot.value.tasks
   .filter(task => taskSection(task) === 'active').length)
 const failedTaskCount = computed(() => app.snapshot.value.tasks
   .filter(task => task.status === 'failed').length)
+const interruptedTaskCount = computed(() => app.snapshot.value.tasks.filter(task => task.status === 'interrupted').length)
 const activityLabel = computed(() => {
-  if (!activeTaskCount.value && !failedTaskCount.value) return '活动：暂无进行中或失败任务'
-  return `活动：${activeTaskCount.value} 个进行中，${failedTaskCount.value} 个失败`
+  if (!activeTaskCount.value && !failedTaskCount.value && !interruptedTaskCount.value) return '活动：暂无进行中、失败或中断任务'
+  return `活动：${activeTaskCount.value} 个进行中，${failedTaskCount.value} 个失败，${interruptedTaskCount.value} 个中断`
 })
 const completedCloudUploads = computed(() => app.snapshot.value.tasks
   .filter(task => taskKind(task) === 'cloud_upload' && task.status === 'completed')
@@ -335,6 +337,7 @@ const avatarText = computed(() => {
         <span>活动</span>
         <b v-if="activeTaskCount" v-content-motion="activeTaskCount" class="activity-badge">{{ activeTaskCount }}</b>
         <b v-if="failedTaskCount" v-content-motion="failedTaskCount" class="activity-badge failed">! {{ failedTaskCount }}</b>
+        <b v-if="interruptedTaskCount" v-content-motion="interruptedTaskCount" class="activity-badge interrupted">中断 {{ interruptedTaskCount }}</b>
       </button>
 
       <!-- 当前账号：头像（点击进设置）+ 昵称 + 登出 -->
@@ -400,6 +403,8 @@ const avatarText = computed(() => {
       v-show="activityOpen"
       :open="activityOpen"
       :tasks="app.snapshot.value.tasks"
+      :retry-states="app.taskRetryStates.value"
+      @retry="app.retryTask"
       :inert="!activityOpen"
       @close="closeActivityDrawer"
       @view-all="showAllTasks"
@@ -526,7 +531,7 @@ const avatarText = computed(() => {
           <div class="connection-status">
             <span :class="['connection-dot', app.snapshot.value.status.core && !app.stopped.value ? 'online' : '']" />
             <div>
-              <strong>{{ app.stopped.value ? '服务已退出' : app.snapshot.value.status.core ? '本机连接正常' : '正在连接 Core' }}</strong>
+              <strong>{{ app.stopped.value ? '服务已退出' : app.snapshot.value.status.core ? '本机连接正常' : '正在连接后台服务' }}</strong>
               <span>仅在本地网络中可见</span>
             </div>
           </div>
@@ -666,6 +671,7 @@ const avatarText = computed(() => {
                   <div v-else-if="task.status === 'failed'" class="relay-task-actions">
                     <button class="relay-mini" type="button" @click="view = 'transfers'">查看任务</button>
                   </div>
+                  <TaskRetryControl :task="task" :state="app.taskRetryStates.value[task.id]" @retry="app.retryTask" />
                 </article>
               </section>
             </div>
@@ -743,7 +749,7 @@ const avatarText = computed(() => {
               <p>统一查看局域网传输、云端上传下载和后续同步处理任务。</p>
             </div>
           </header>
-          <TransferList :tasks="app.snapshot.value.tasks" @accept="app.accept" @accept-as="app.acceptAs" @reject="app.reject" @clear="app.clearHistory" @delete="app.deleteTask" />
+          <TransferList :tasks="app.snapshot.value.tasks" :retry-states="app.taskRetryStates.value" @retry="app.retryTask" @accept="app.accept" @accept-as="app.acceptAs" @reject="app.reject" @clear="app.clearHistory" @delete="app.deleteTask" />
         </template>
 
         <!-- ═══ 知识问答页 ═══ -->

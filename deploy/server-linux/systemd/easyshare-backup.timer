@@ -1,0 +1,13 @@
+[Unit]
+Description=EasyShare backup every day at 03:00 in host local timezone
+
+[Timer]
+# systemd 219 支持的日历语法；安装前核验主机时区与下一次触发时间。
+# Persistent 会在主机关机错过 03:00 后补跑，补跑也会产生停写窗口。
+OnCalendar=*-*-* 03:00:00
+Persistent=true
+AccuracySec=1min
+Unit=easyshare-backup.service
+
+[Install]
+WantedBy=timers.target

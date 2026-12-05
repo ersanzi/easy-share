@@ -22,15 +22,15 @@ func TestUploadFileCommitVerification(t *testing.T) {
 		reply                               string
 		wantErr                             bool
 	}{
-		{name: "legacy-default-off"},
-		{name: "legacy-multipart-off", multipart: true},
+		{name: "extra-verification-off"},
+		{name: "multipart-extra-verification-off", multipart: true},
 		{name: "small-verified", enabled: true},
 		{name: "small-business-rejection", enabled: true, reply: `{"code":500,"msg":"object missing"}`, wantErr: true},
 		{name: "small-false-success", enabled: true, reply: `{"code":200,"data":{"fileId":"71","version":"2","size":3,"verified":false}}`, wantErr: true},
 		{name: "small-missing-proof", enabled: true, reply: `{"code":200}`, wantErr: true},
 		{name: "small-size-mismatch", enabled: true, reply: `{"code":200,"data":{"fileId":71,"version":2,"size":4,"verified":true}}`, wantErr: true},
 		{name: "small-presign-rejected", enabled: true, rejected: true, wantErr: true},
-		{name: "dedup-still-verified", enabled: true, dedup: true},
+		{name: "untrusted-dedup-rejected", enabled: true, dedup: true, wantErr: true},
 		{name: "dedup-false-success", enabled: true, dedup: true, reply: `{"code":200,"data":{}}`, wantErr: true},
 		{name: "multipart-verified", enabled: true, multipart: true},
 		{name: "multipart-false-success", enabled: true, multipart: true, reply: `{"code":200,"data":{}}`, wantErr: true},
@@ -55,12 +55,12 @@ func TestUploadFileCommitVerification(t *testing.T) {
 					} else if tc.dedup {
 						io.WriteString(w, `{"code":200,"data":{"deduped":true}}`)
 					} else {
-						fmt.Fprintf(w, `{"code":200,"data":{"url":"http://%s/object"}}`, r.Host)
+						fmt.Fprintf(w, `{"code":200,"data":{"commitProtocol":2,"sessionId":9,"url":"http://%s/object"}}`, r.Host)
 					}
 				case "/easyshare/drive/upload-session/create":
-					fmt.Fprintf(w, `{"code":200,"data":{"sessionId":"9","uploadId":"upload-1","partSize":%d}}`, size)
+					fmt.Fprintf(w, `{"code":200,"data":{"sessionId":"9","uploadId":"upload-1","partSize":%d,"commitProtocol":2}}`, size)
 				case "/easyshare/drive/upload-session/part":
-					fmt.Fprintf(w, `{"code":200,"data":{"url":"http://%s/object"}}`, r.Host)
+					fmt.Fprintf(w, `{"code":200,"data":{"commitProtocol":2,"sessionId":9,"url":"http://%s/object"}}`, r.Host)
 				case "/object":
 					n, err := io.Copy(io.Discard, r.Body)
 					if err != nil || n != size || r.Method != http.MethodPut {
@@ -114,7 +114,7 @@ func TestUploadFileCommitVerification(t *testing.T) {
 				t.Fatalf("error=%v wantErr=%t", err, tc.wantErr)
 			}
 			var wantCommits int32
-			if tc.enabled && !tc.rejected {
+			if tc.enabled && !tc.rejected && !tc.dedup {
 				wantCommits = 1
 			}
 			if commits.Load() != wantCommits {

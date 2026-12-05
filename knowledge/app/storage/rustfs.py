@@ -77,3 +77,15 @@ class RustFSStorage:
             for item in page.get("Contents", []):
                 keys.append(item["Key"])
         return keys
+
+    def check_ready(self) -> None:
+        """有界 HEAD 请求，无写入、无对象枚举，不复用默认长超时/自动重试。"""
+        config = Config(signature_version="s3v4", connect_timeout=2, read_timeout=2,
+                        retries={"total_max_attempts": 1})
+        client = boto3.client("s3", endpoint_url=self.endpoint,
+            aws_access_key_id=self.access_key or None, aws_secret_access_key=self.secret_key or None,
+            config=config, region_name="us-east-1")
+        try:
+            client.head_bucket(Bucket=self.bucket)
+        finally:
+            client.close()

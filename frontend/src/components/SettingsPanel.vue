@@ -317,7 +317,7 @@ const formatSpeed = (bytesPerSecond?: number) => {
   return `${formatBytes(bytesPerSecond)}/s`
 }
 
-// ─── AI 工具连接（听记 MCP，只读） ───
+// ─── AI 工具连接（知识与听记 MCP，只读） ───
 const mcpInfo = ref<McpConnection | null>(null)
 const mcpCopied = ref('')
 const confirmingMcpRegen = ref(false)
@@ -554,9 +554,12 @@ onBeforeUnmount(() => {
             <Transition v-bind="presenceMotion" name="es-disclosure">
             <button v-if="!passwordOpen" class="secondary-button compact" type="button" @click="openPassword">修改密码</button>
             <div v-else class="password-form">
-              <input v-model="passwordForm.oldPassword" class="setting-input" type="password" placeholder="当前密码" autocomplete="current-password" />
-              <input v-model="passwordForm.newPassword" class="setting-input" type="password" placeholder="新密码（5–20 位）" autocomplete="new-password" />
-              <input v-model="passwordForm.confirmPassword" class="setting-input" type="password" placeholder="再次输入新密码" autocomplete="new-password" @keyup.enter="submitPassword" />
+              <label class="visually-hidden" for="profileOldPassword">当前密码</label>
+              <input id="profileOldPassword" v-model="passwordForm.oldPassword" class="setting-input" type="password" placeholder="当前密码" autocomplete="current-password" />
+              <label class="visually-hidden" for="profileNewPassword">新密码</label>
+              <input id="profileNewPassword" v-model="passwordForm.newPassword" class="setting-input" type="password" placeholder="新密码（5–20 位）" autocomplete="new-password" />
+              <label class="visually-hidden" for="profileConfirmPassword">再次输入新密码</label>
+              <input id="profileConfirmPassword" v-model="passwordForm.confirmPassword" class="setting-input" type="password" placeholder="再次输入新密码" autocomplete="new-password" @keyup.enter="submitPassword" />
               <div class="profile-actions">
                 <button class="primary-button compact" type="button" :disabled="profileBusy === 'password'" @click="submitPassword">
                   {{ profileBusy === 'password' ? '提交中…' : '确认修改' }}
@@ -586,7 +589,7 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
-      <!-- AI 工具连接（听记 MCP，只读） -->
+      <!-- AI 工具连接（知识与听记 MCP，只读） -->
       <div class="card settings-card">
         <div class="card-header">
           <h2>AI 工具连接</h2>
@@ -594,7 +597,7 @@ onBeforeUnmount(() => {
         <div class="settings-body">
           <p class="setting-hint">
             把地址与令牌填进支持 MCP 的 AI 客户端（Cherry Studio、Claude Desktop 等），AI
-            就能读取你的会议听记：列表、纪要、待办、逐字稿，还能替你向听记提问。仅只读，数据可见范围 = 你登录的知识服务账号。
+            就能检索企业知识、读取会议纪要与待办，并向知识库或听记提问。数据范围与当前登录账号一致，操作均为只读。
           </p>
           <template v-if="mcpInfo">
             <div class="setting-row mcp-row">
@@ -615,7 +618,7 @@ onBeforeUnmount(() => {
               {{ confirmingMcpRegen ? '再点一次确认重新生成' : '重新生成令牌' }}
             </button>
           </template>
-          <p v-else class="setting-hint">暂时取不到连接信息（本机 Core 服务未运行？）</p>
+          <p v-else class="setting-hint">暂时无法获取连接信息，请确认后台服务已启动后重试。</p>
         </div>
       </div>
 

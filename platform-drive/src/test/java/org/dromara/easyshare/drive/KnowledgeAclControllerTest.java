@@ -17,6 +17,7 @@ class KnowledgeAclControllerTest {
     EsSpaceMemberMapper spaceMembers;
     EsUserPermissionMapper permissions;
     DriveStorage storage;
+    SysConfigRowMapper configs;
     KnowledgeAclController controller;
     MockedStatic<LoginHelper> login;
     EsFile row;
@@ -32,7 +33,7 @@ class KnowledgeAclControllerTest {
         when(roles.selectRolesOfUser(anyLong())).thenReturn(List.of());
         var subjects = PermissionTestFixtures.directory(users, depts);
         var writes = mock(PermissionWriteService.class);
-        var features = new FeaturePermissionService(permissions, roles, subjects, writes);
+        var features = new FeaturePermissionService(permissions, roles, subjects, writes, PermissionTestFixtures.legacyBaseline());
         var spacesMapper = mock(EsSpaceMapper.class);
         var shared = new EsSpace(); shared.setStatus("0"); shared.setQuotaBytes(-1L);
         when(spacesMapper.selectById(1L)).thenReturn(shared);
@@ -41,7 +42,10 @@ class KnowledgeAclControllerTest {
         var fileRoles = new FileRoleService(members, files, spaces, users, depts, writes);
         storage = mock(DriveStorage.class);
         var properties = new DriveProperties(); properties.setBucket("easyshare");
-        controller = new KnowledgeAclController(new KnowledgeAclService(files, spaces, fileRoles, features, storage, properties));
+        configs = mock(SysConfigRowMapper.class);
+        var secret = new SysConfigRow(); secret.setConfigValue("fixture-service-secret");
+        when(configs.selectOne(any())).thenReturn(secret);
+        controller = new KnowledgeAclController(new KnowledgeAclService(files, spaces, fileRoles, features, storage, properties), configs);
         login = mockStatic(LoginHelper.class); login.when(LoginHelper::getUserId).thenReturn(2L);
         row = new EsFile(); row.setFileId(42L); row.setVersionId(3L); row.setSpaceType("shared");
         row.setOwnerId(0L); row.setUploadBy(1L); row.setState("active"); row.setFilePath("policy.txt"); row.setFileName("policy.txt");
@@ -86,5 +90,58 @@ class KnowledgeAclControllerTest {
     @Test void readMemberCanReadButCannotDownload() {
         var access = controller.access(new KnowledgeAclController.AccessBo(List.of("42"))).getData().getFirst();
         assertTrue(access.read()); assertFalse(access.download()); assertEquals("42", access.fileId());
+    }
+
+    @Test void internalSourceSignsLockedImmutableBodyWithMatchingVerifiedBinding() {
+        row.setContentPath(".content/immutable-version-3");
+        when(files.selectOne(any())).thenReturn(row);
+        when(members.selectRole(42L, "user", 2L)).thenReturn("download");
+        when(storage.metadataAt("shared/", "policy.txt")).thenReturn(new DriveStorage.ObjectMetadata(6, "etag"));
+        when(storage.sha256At("shared/", "policy.txt")).thenReturn("b".repeat(64));
+        when(storage.presignInternalGetAt("shared/", ".content/immutable-version-3")).thenReturn("http://rustfs:9000/signed");
+        var source = controller.presignSource(new KnowledgeAclController.SourceBo("42", "3"), "fixture-service-secret").getData();
+        assertEquals("http://rustfs:9000/signed", source.url());
+        assertEquals("42", source.fileId()); assertEquals("3", source.versionId());
+        assertEquals("b".repeat(64), source.sourceSha256()); assertEquals(6, source.sourceBytes());
+        verify(storage).presignInternalGetAt("shared/", ".content/immutable-version-3");
+        verify(storage, never()).presignGetAt(anyString(), anyString());
+        var transaction = KnowledgeAclService.class.getDeclaredMethods();
+        assertTrue(java.util.Arrays.stream(transaction).filter(method -> method.getName().equals("presignSource"))
+            .allMatch(method -> method.getAnnotation(org.springframework.transaction.annotation.Transactional.class) != null));
+    }
+
+    @Test void revokedInactiveExpiredOrDisabledSourceNeverSigns() {
+        when(files.selectOne(any())).thenReturn(row);
+        row.setContentPath(".content/immutable-version-3");
+        var body = new KnowledgeAclController.SourceBo("42", "3");
+        // read 角色没有下载正文的权限。
+        assertThrows(org.dromara.common.core.exception.ServiceException.class,
+            () -> controller.presignSource(body, "fixture-service-secret"));
+        when(members.selectRole(42L, "user", 2L)).thenReturn("download");
+        assertThrows(org.dromara.common.core.exception.ServiceException.class,
+            () -> controller.presignSource(new KnowledgeAclController.SourceBo("42", "2"), "fixture-service-secret"));
+        row.setState("recycled");
+        assertThrows(org.dromara.common.core.exception.ServiceException.class,
+            () -> controller.presignSource(body, "fixture-service-secret"));
+        row.setState("active");
+        var denied = new EsUserPermission(); denied.setKnowledge(false); denied.setDrive(true); denied.setPermissionSource("explicit");
+        when(permissions.selectById(2L)).thenReturn(denied);
+        assertThrows(org.dromara.common.core.exception.ServiceException.class,
+            () -> controller.presignSource(body, "fixture-service-secret"));
+        verifyNoInteractions(storage);
+    }
+
+    @Test void sourceWithoutSealedBodyOrVerifiedDigestNeverSigns() {
+        when(files.selectOne(any())).thenReturn(row);
+        when(members.selectRole(42L, "user", 2L)).thenReturn("download");
+        when(storage.metadataAt("shared/", "policy.txt")).thenReturn(new DriveStorage.ObjectMetadata(6, "etag"));
+        when(storage.sha256At("shared/", "policy.txt")).thenReturn("a".repeat(64));
+        assertThrows(org.dromara.common.core.exception.ServiceException.class,
+            () -> controller.presignSource(new KnowledgeAclController.SourceBo("42", "3"), "fixture-service-secret"));
+        row.setContentPath(".content/immutable-version-3");
+        when(storage.sha256At("shared/", "policy.txt")).thenReturn("not-a-sha256");
+        assertThrows(org.dromara.common.core.exception.ServiceException.class,
+            () -> controller.presignSource(new KnowledgeAclController.SourceBo("42", "3"), "fixture-service-secret"));
+        verify(storage, never()).presignInternalGetAt(anyString(), anyString());
     }
 }

@@ -4,15 +4,39 @@ import cn.dev33.satoken.annotation.SaCheckLogin;
 import org.dromara.common.core.exception.ServiceException;
 import org.dromara.common.satoken.utils.LoginHelper;
 import org.dromara.easyshare.drive.domain.EsFile;
+import org.dromara.easyshare.drive.domain.EsFileMember;
+import org.dromara.easyshare.drive.domain.EsSpace;
+import org.dromara.easyshare.drive.domain.SysUserDept;
+import org.dromara.easyshare.drive.mapper.EsFileMapper;
+import org.dromara.easyshare.drive.mapper.EsFileMemberMapper;
+import org.dromara.easyshare.drive.mapper.EsPermissionWriteMapper;
+import org.dromara.easyshare.drive.mapper.SysDeptRowMapper;
+import org.dromara.easyshare.drive.mapper.SysUserDeptMapper;
 import org.dromara.easyshare.drive.service.DriveFileService;
+import org.dromara.easyshare.drive.service.FileRoleService;
+import org.dromara.easyshare.drive.service.PermissionSubjectService;
+import org.dromara.easyshare.drive.service.PermissionWriteService;
 import org.dromara.easyshare.drive.service.SpaceService;
 import org.dromara.easyshare.drive.service.SpaceUsageService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.MockedStatic;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.annotation.AnnotationTransactionAttributeSource;
+import org.springframework.transaction.interceptor.TransactionInterceptor;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.aop.framework.ProxyFactory;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import tools.jackson.databind.json.JsonMapper;
 import org.springframework.web.bind.annotation.PostMapping;
+
+import javax.sql.DataSource;
+import java.sql.Connection;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
@@ -25,6 +49,8 @@ class DriveUploadCommitControllerTest {
     private DriveFileService files;
     private SpaceService spaces;
     private SpaceUsageService usage;
+    private FileRoleService roles;
+    private PermissionWriteService writes;
     private DriveUploadCommitController controller;
     private MockedStatic<LoginHelper> login;
     private EsFile row;
@@ -35,10 +61,11 @@ class DriveUploadCommitControllerTest {
         files = mock(DriveFileService.class);
         spaces = mock(SpaceService.class);
         usage = mock(SpaceUsageService.class);
-        controller = new DriveUploadCommitController(storage, spaces, usage, files);
+        roles = mock(FileRoleService.class);
+        writes = mock(PermissionWriteService.class);
+        controller = new DriveUploadCommitController(storage, spaces, usage, files, roles, writes);
         login = mockStatic(LoginHelper.class);
         login.when(LoginHelper::getUserId).thenReturn(1L);
-        when(spaces.checkPersonalWritable(1L, 0L)).thenReturn(PREFIX);
         row = new EsFile();
         row.setFileId(2110952103974817794L);
         row.setVersionId(2L);
@@ -66,12 +93,14 @@ class DriveUploadCommitControllerTest {
         assertEquals("2110952103974817794", result.fileId());
         assertEquals(2L, result.version());
         assertEquals(3L, result.size());
-        var order = inOrder(spaces, files, storage, usage);
-        order.verify(spaces).checkPersonalWritable(1L, 0L);
+        var order = inOrder(writes, spaces, files, storage, usage);
+        order.verify(writes).begin(1L);
+        order.verify(spaces).requireUploadPermission(1L, false);
         order.verify(files).lockActiveForPresign("personal", 1L, "a.txt");
         order.verify(storage).metadataAt(PREFIX, "a.txt");
         order.verify(usage).invalidate(PREFIX);
-        verifyNoMoreInteractions(spaces, files, storage, usage);
+        verifyNoMoreInteractions(writes, spaces, files, storage, usage);
+        verifyNoInteractions(roles);
     }
 
     @Test
@@ -116,23 +145,29 @@ class DriveUploadCommitControllerTest {
     void permissionAndMetadataFailuresPropagateBeforeInvalidation() {
         when(storage.metadataAt(PREFIX, "a.txt")).thenThrow(new ServiceException("HEAD denied"));
         assertThrows(ServiceException.class, () -> controller.commit(request()));
-        doThrow(new ServiceException("not writable")).when(spaces).checkPersonalWritable(1L, 0L);
+        doThrow(new ServiceException("not writable")).when(spaces).requireUploadPermission(1L, false);
         assertThrows(ServiceException.class, () -> controller.commit(request()));
         verifyNoInteractions(usage);
         verify(files, times(1)).lockActiveForPresign("personal", 1L, "a.txt");
     }
 
     @Test
-    void sharedUsesLoggedInWriterAndServerOwnedPrefixWithZeroDeclaredSize() {
+    void sharedEditorCanVerifyAnotherUploadersCurrentFileWithoutRecountingQuota() {
         row.setSpaceType("shared");
         row.setOwnerId(0L);
-        when(spaces.checkSharedWritable(1L, 0L)).thenReturn("shared/");
+        row.setUploadBy(2L);
         when(files.lockActiveForPresign("shared", 0L, "a.txt")).thenReturn(row);
         when(storage.metadataAt("shared/", "a.txt")).thenReturn(new DriveStorage.ObjectMetadata(3, MD5));
         assertTrue(controller.commit(new DriveUploadCommitController.CommitBo("a.txt", "shared", 3L,
             MD5, null, null)).getData().verified());
-        verify(spaces).checkSharedWritable(1L, 0L);
-        verify(usage).invalidate("shared/");
+        var order = inOrder(writes, spaces, files, roles, storage, usage);
+        order.verify(writes).begin(1L);
+        order.verify(spaces).requireUploadPermission(1L, true);
+        order.verify(files).lockActiveForPresign("shared", 0L, "a.txt");
+        order.verify(roles).assertEditable(row, 1L);
+        order.verify(storage).metadataAt("shared/", "a.txt");
+        order.verify(usage).invalidate("shared/");
+        verifyNoMoreInteractions(writes, spaces, files, roles, storage, usage);
     }
 
     @Test
@@ -144,7 +179,7 @@ class DriveUploadCommitControllerTest {
             new DriveUploadCommitController.CommitBo("a.txt", "personal", 3L, "", null, null)}) {
             assertThrows(ServiceException.class, () -> controller.commit(body));
         }
-        verifyNoInteractions(storage, files, usage);
+        verifyNoInteractions(writes, spaces, roles, storage, files, usage);
     }
 
     @Test
@@ -167,5 +202,192 @@ class DriveUploadCommitControllerTest {
         var method = DriveUploadCommitController.class.getMethod("commit", DriveUploadCommitController.CommitBo.class);
         assertArrayEquals(new String[]{"/upload-commit"}, method.getAnnotation(PostMapping.class).value());
         assertArrayEquals(new Class<?>[]{Exception.class}, method.getAnnotation(Transactional.class).rollbackFor());
+    }
+
+    @ParameterizedTest
+    @NullSource
+    @ValueSource(longs = {0, -1})
+    void missingOrInvalidLoginCannotAcquireLocksOrReadMetadata(Long userId) {
+        login.when(LoginHelper::getUserId).thenReturn(userId);
+        assertThrows(ServiceException.class, () -> controller.commit(request()));
+        verifyNoInteractions(writes, spaces, files, roles, storage, usage);
+    }
+
+    @Test
+    void personalOwnerAndUploaderAreIndependentIdentityChecks() {
+        var body = request();
+        row.setOwnerId(2L);
+        assertThrows(ServiceException.class, () -> controller.commit(body));
+        row.setOwnerId(1L); row.setUploadBy(2L);
+        assertThrows(ServiceException.class, () -> controller.commit(body));
+        row.setUploadBy(null);
+        assertThrows(ServiceException.class, () -> controller.commit(body));
+        verifyNoInteractions(roles, storage, usage);
+    }
+
+    @ParameterizedTest
+    @NullSource
+    @ValueSource(strings = {"read", "download", "unknown", ""})
+    void realFileRoleRejectsNonEditorsEvenWithSharedWriteAccess(String role) {
+        var body = sharedRequest();
+        var members = realFileRoles(role, "write");
+        assertThrows(ServiceException.class, () -> controller.commit(body));
+        verify(members).selectRole(row.getFileId(), EsFileMember.TYPE_USER, 1L);
+        verifyNoInteractions(storage, usage);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"edit", "manage"})
+    void realFileRoleAllowsNonUploaderWithExplicitEditingRole(String role) {
+        var body = sharedRequest();
+        realFileRoles(role, "write");
+        assertTrue(controller.commit(body).getData().verified());
+        verify(usage).invalidate("shared/");
+    }
+
+    @Test
+    void revokedSharedMembershipDefeatsExplicitEditingRoleAndUploaderPrivilege() {
+        var body = sharedRequest();
+        var members = realFileRoles("edit", null);
+        assertThrows(ServiceException.class, () -> controller.commit(body));
+        row.setUploadBy(1L);
+        assertThrows(ServiceException.class, () -> controller.commit(body));
+        verify(spaces, times(2)).sharedPermissionOf(1L);
+        verify(members, times(2)).selectRole(row.getFileId(), EsFileMember.TYPE_USER, 1L);
+        verifyNoInteractions(storage, usage);
+    }
+
+    @Test
+    void sharedIdentityMismatchDoesNotAskAclOrHeadForForeignRow() {
+        var body = sharedRequest();
+        row.setFilePath("other.txt");
+        assertThrows(ServiceException.class, () -> controller.commit(body));
+        row.setFilePath("a.txt"); row.setSpaceType("personal");
+        assertThrows(ServiceException.class, () -> controller.commit(body));
+        verifyNoInteractions(roles, storage, usage);
+    }
+
+    @Test
+    void permissionGuardConflictRollsBackBeforeAnyFileLock() throws Exception {
+        var locks = mock(EsPermissionWriteMapper.class);
+        when(locks.lockGuard()).thenThrow(new org.springframework.dao.CannotAcquireLockException("busy"));
+        var users = mock(SysUserDeptMapper.class);
+        var realWrites = new PermissionWriteService(locks,
+            new PermissionSubjectService(users, mock(SysDeptRowMapper.class)), JsonMapper.builder().build());
+        var connection = mock(Connection.class);
+        var proxy = transactionProxy(realWrites, connection);
+        assertThrows(ServiceException.class, () -> proxy.commit(request()));
+        verify(connection).rollback(); verify(connection, never()).commit();
+        verify(locks).lockGuard(); verifyNoMoreInteractions(locks);
+        verifyNoInteractions(users, spaces, files, roles, storage, usage);
+    }
+
+    @Test
+    void disabledSubjectIsRejectedByRealGuardBeforeSpaceAndFileLocks() throws Exception {
+        var locks = mock(EsPermissionWriteMapper.class);
+        when(locks.lockGuard()).thenReturn(1);
+        var users = mock(SysUserDeptMapper.class);
+        var inactive = new SysUserDept(); inactive.setUserId(1L); inactive.setStatus("1"); inactive.setDelFlag("0");
+        when(users.selectById(1L)).thenReturn(inactive);
+        var realWrites = new PermissionWriteService(locks,
+            new PermissionSubjectService(users, mock(SysDeptRowMapper.class)), JsonMapper.builder().build());
+        var connection = mock(Connection.class);
+        var proxy = transactionProxy(realWrites, connection);
+        assertThrows(ServiceException.class, () -> proxy.commit(request()));
+        verify(connection).rollback(); verify(connection, never()).commit();
+        var order = inOrder(locks, users);
+        order.verify(locks).lockGuard();
+        order.verify(locks).lockDepartments();
+        order.verify(locks).lockUsers(List.of(1L));
+        order.verify(users).selectById(1L);
+        verifyNoInteractions(spaces, files, roles, storage, usage);
+    }
+
+    @Test
+    void realTransactionTakesGuardBeforeFileLockAndHoldsItThroughHead() throws Exception {
+        var locks = mock(EsPermissionWriteMapper.class);
+        var users = mock(SysUserDeptMapper.class);
+        var realWrites = activeGuard(locks, users);
+        var connection = mock(Connection.class);
+        var proxy = transactionProxy(realWrites, connection);
+        when(files.lockActiveForPresign("personal", 1L, "a.txt")).thenAnswer(call -> {
+            assertTrue(TransactionSynchronizationManager.isActualTransactionActive());
+            verify(locks).lockGuard(); verify(locks).lockUsers(List.of(1L));
+            return row;
+        });
+        when(storage.metadataAt(PREFIX, "a.txt")).thenAnswer(call -> {
+            assertTrue(TransactionSynchronizationManager.isActualTransactionActive());
+            verify(connection, never()).commit(); verify(connection, never()).rollback();
+            return new DriveStorage.ObjectMetadata(3, MD5);
+        });
+        assertTrue(proxy.commit(request()).getData().verified());
+        var order = inOrder(locks, users, spaces, files, storage, usage, connection);
+        order.verify(locks).lockGuard();
+        order.verify(locks).lockDepartments();
+        order.verify(locks).lockUsers(List.of(1L));
+        order.verify(users).selectById(1L);
+        order.verify(spaces).requireUploadPermission(1L, false);
+        order.verify(files).lockActiveForPresign("personal", 1L, "a.txt");
+        order.verify(storage).metadataAt(PREFIX, "a.txt");
+        order.verify(usage).invalidate(PREFIX);
+        order.verify(connection).commit();
+        verify(locks, never()).insertAudit(anyLong(), anyString(), anyString(), anyString(), anyString());
+        assertFalse(TransactionSynchronizationManager.isActualTransactionActive());
+    }
+
+    @Test
+    void metadataFailureRollsBackRealTransactionAndNeverInvalidatesUsage() throws Exception {
+        var locks = mock(EsPermissionWriteMapper.class);
+        var realWrites = activeGuard(locks, mock(SysUserDeptMapper.class));
+        var connection = mock(Connection.class);
+        var proxy = transactionProxy(realWrites, connection);
+        when(storage.metadataAt(PREFIX, "a.txt")).thenThrow(new ServiceException("HEAD failed"));
+        assertThrows(ServiceException.class, () -> proxy.commit(request()));
+        verify(files).lockActiveForPresign("personal", 1L, "a.txt");
+        verify(storage).metadataAt(PREFIX, "a.txt");
+        verify(connection).rollback(); verify(connection, never()).commit();
+        verifyNoInteractions(usage);
+        assertFalse(TransactionSynchronizationManager.isActualTransactionActive());
+    }
+
+    private DriveUploadCommitController.CommitBo sharedRequest() {
+        row.setSpaceType(EsSpace.TYPE_SHARED); row.setOwnerId(EsFile.SHARED_OWNER); row.setUploadBy(2L);
+        // 限制到另一个部门：没有显式编辑角色时不能退回共享写成员的默认 manage。
+        row.setVisibleDepts("200");
+        when(files.lockActiveForPresign("shared", 0L, "a.txt")).thenReturn(row);
+        when(storage.metadataAt("shared/", "a.txt")).thenReturn(new DriveStorage.ObjectMetadata(3, MD5));
+        return new DriveUploadCommitController.CommitBo("a.txt", "shared", 3L, MD5, row.getFileId(), 2L);
+    }
+
+    /** 使用真实档位裁决，只有目录/空间的数据边界使用替身。 */
+    private EsFileMemberMapper realFileRoles(String role, String spacePermission) {
+        var members = mock(EsFileMemberMapper.class);
+        when(members.selectRole(row.getFileId(), EsFileMember.TYPE_USER, 1L)).thenReturn(role);
+        when(spaces.deptIdOf(1L)).thenReturn(100L);
+        when(spaces.sharedPermissionOf(1L)).thenReturn(spacePermission);
+        var realRoles = new FileRoleService(members, mock(EsFileMapper.class), spaces,
+            mock(SysUserDeptMapper.class), mock(SysDeptRowMapper.class), writes);
+        controller = new DriveUploadCommitController(storage, spaces, usage, files, realRoles, writes);
+        return members;
+    }
+
+    private PermissionWriteService activeGuard(EsPermissionWriteMapper locks, SysUserDeptMapper users) {
+        when(locks.lockGuard()).thenReturn(1);
+        var active = new SysUserDept(); active.setUserId(1L); active.setStatus("0"); active.setDelFlag("0");
+        when(users.selectById(1L)).thenReturn(active);
+        return new PermissionWriteService(locks,
+            new PermissionSubjectService(users, mock(SysDeptRowMapper.class)), JsonMapper.builder().build());
+    }
+
+    /** 真实 Spring 事务代理 + JDBC 替身，验证事务传播/提交回滚，不声称数据库锁并发已验证。 */
+    private DriveUploadCommitController transactionProxy(PermissionWriteService realWrites, Connection connection) throws Exception {
+        var dataSource = mock(DataSource.class);
+        when(dataSource.getConnection()).thenReturn(connection);
+        when(connection.getAutoCommit()).thenReturn(true);
+        var target = new DriveUploadCommitController(storage, spaces, usage, files, roles, realWrites);
+        var factory = new ProxyFactory(target); factory.setProxyTargetClass(true);
+        factory.addAdvice(new TransactionInterceptor(new DataSourceTransactionManager(dataSource),
+            new AnnotationTransactionAttributeSource()));
+        return (DriveUploadCommitController) factory.getProxy();
     }
 }

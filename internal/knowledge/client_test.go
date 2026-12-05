@@ -265,7 +265,7 @@ func TestClientHealth(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if health.Records != 12 || health.LLM != "configured" || health.WatchDirs != 1 {
+	if health.Records == nil || *health.Records != 12 || health.LLM != "configured" || health.WatchDirs != 1 {
 		t.Fatalf("health = %+v", health)
 	}
 }

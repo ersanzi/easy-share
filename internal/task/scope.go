@@ -15,7 +15,7 @@ func (s *Store) ListFor(owner string) []Task {
 	result := make([]Task, 0)
 	for _, value := range s.List() {
 		if value.VisibleTo(owner) {
-			result = append(result, value)
+			result = append(result, value.Public())
 		}
 	}
 	return result
@@ -27,6 +27,10 @@ func (s *Store) DeleteFor(id, owner string) error {
 	if !ok || !value.VisibleTo(owner) {
 		s.mutex.Unlock()
 		return ErrTaskNotFound
+	}
+	if executionAlive(value) {
+		s.mutex.Unlock()
+		return ErrTaskBusy
 	}
 	if value.Kind == KindCloudDownload && value.LocalPath != "" {
 		value.Hidden = true

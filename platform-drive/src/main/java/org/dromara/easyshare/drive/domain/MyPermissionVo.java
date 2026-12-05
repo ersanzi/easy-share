@@ -27,10 +27,17 @@ public record MyPermissionVo(
     boolean shared,
     boolean plugin,
     String adminScope,
-    List<String> roles
+    List<String> roles,
+    String permissionSource,
+    Long baselineRevision
 ) {
 
     public static MyPermissionVo of(Long userId, PermissionVo flags, String adminScope, List<String> roles) {
+        return of(userId, flags, adminScope, roles, null, null);
+    }
+
+    public static MyPermissionVo of(Long userId, PermissionVo flags, String adminScope, List<String> roles,
+                                    String source, Long baselineRevision) {
         return new MyPermissionVo(
             userId,
             flags.knowledge(),
@@ -39,6 +46,6 @@ public record MyPermissionVo(
             flags.shared(),
             flags.plugin(),
             adminScope,
-            roles == null ? List.of() : List.copyOf(roles));
+            roles == null ? List.of() : List.copyOf(roles), source, baselineRevision);
     }
 }

@@ -1,8 +1,6 @@
 package org.dromara.easyshare.drive.service;
 
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
 import org.dromara.common.core.exception.ServiceException;
 import org.dromara.easyshare.drive.DriveKeys;
 import org.dromara.easyshare.drive.DriveProperties;
@@ -11,249 +9,222 @@ import org.dromara.easyshare.drive.domain.EsFile;
 import org.dromara.easyshare.drive.domain.EsUploadSession;
 import org.dromara.easyshare.drive.mapper.EsUploadSessionMapper;
 import org.springframework.stereotype.Service;
-
+import org.springframework.transaction.annotation.Transactional;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.util.HexFormat;
 import java.util.List;
+import java.util.Objects;
+import java.util.UUID;
 
-/**
- * Multipart 上传会话服务（Cloudreve 对标 P0：Upload Session 与目录记录联动）。
- * <p>
- * 职责边界：S3 端 uploadId 的创建/分片签名/提交/放弃是机械转发（{@link DriveStorage}），
- * 本服务管三件有业务含义的事——
- * <ul>
- *   <li>**配额与防泄漏**：create 走与单请求上传同口径的配额校验；同路径遗留的
- *       uploading 会话先 Abort 再新建，不让 S3 端孤儿分片吃容量；</li>
- *   <li>**幂等 Complete**：已完成会话重复 Complete 直接返回成功（S3 端 uploadId
- *       已消费，二次提交必然 NoSuchUpload）；分片清单变化则视为客户端错误；</li>
- *   <li>**与目录层联动**：Complete 成功后 upsert es_file（申报大小即真实大小，
- *       S3 已按分片聚合完毕）并作废用量缓存。</li>
- * </ul>
- * 分片清单的 ETag 真值在客户端本地会话文件里，服务端不存——断点续传的续传决策
- * 由客户端按本地指纹做，服务端只保证"会话可续、完成幂等、归属可校"。
- *
- * @author EasyShare
- */
-@Slf4j
+/** 单文件与分片共用提交协议：隔离上传、封存核验、原子发布。 */
 @Service
 @RequiredArgsConstructor
 public class DriveUploadService {
-
     private final EsUploadSessionMapper sessionMapper;
     private final DriveStorage storage;
     private final DriveFileService fileService;
     private final SpaceService spaceService;
     private final SpaceUsageService usageService;
     private final DriveProperties properties;
+    private final DrivePublicationService publication;
 
-    /**
-     * 创建会话：配额校验 → Abort 同路径遗留会话 → 建 S3 Multipart → 落行。
-     *
-     * @return 新会话（含 sessionId / uploadId / partSize）
-     */
-    public EsUploadSession create(String spaceType, Long ownerId, Long uploadBy,
-                                  String relativePath, long declaredSize) {
-        return create(spaceType, ownerId, uploadBy, relativePath, declaredSize, null, null);
+    public EsUploadSession create(String space, Long owner, Long user, String path, long size) {
+        return create(space, owner, user, path, size, null, null);
     }
 
-    /**
-     * 创建会话（带 CAS 版本寄存）。
-     *
-     * @param expectedVersion 调用方看到的版本；null = 不校验。此处**只寄存不判定**——
-     *                        真正的校验在 complete，因为那才是字节落地、es_file 被登记的时刻。
-     *                        在 create 就拒绝会给出虚假的安全感（上游见 assertVersion 的说明）。
-     */
-    public EsUploadSession create(String spaceType, Long ownerId, Long uploadBy,
-                                  String relativePath, long declaredSize, Long expectedVersion,
-                                  String contentMd5) {
-        String path = DriveKeys.requireUserPath(relativePath);
-        String prefix = EsUploadSession.TYPE_SHARED.equals(spaceType)
-            ? spaceService.checkSharedWritable(uploadBy, declaredSize)
-            : spaceService.checkPersonalWritable(uploadBy, declaredSize);
+    @Transactional(rollbackFor = Exception.class)
+    public EsUploadSession create(String space, Long owner, Long user, String path, long size,
+                                  Long version, String md5) {
+        return prepare(space, owner, user, path, size, version, md5, "multipart", null);
+    }
 
-        abandonStaleSessions(spaceType, ownerId, uploadBy, path);
+    @Transactional(rollbackFor = Exception.class)
+    public EsUploadSession createSingle(String space, Long owner, Long user, String path, long size,
+                                        Long version, String md5, List<Long> visibleDepts) {
+        return prepare(space, owner, user, path, size, version, md5, "single", visibleDepts);
+    }
 
-        String uploadId = storage.createUpload(prefix, path);
+    private EsUploadSession prepare(String space, Long owner, Long user, String rawPath, long size,
+                                     Long version, String md5, String mode, List<Long> depts) {
+        String path = DriveKeys.requireUserPath(rawPath);
+        if (!EsUploadSession.TYPE_PERSONAL.equals(space) && !EsUploadSession.TYPE_SHARED.equals(space))
+            throw new ServiceException("未知空间类型");
+        if (size < 0 || (version != null && version < 0)) throw new ServiceException("文件大小或版本无效");
+        if (("multipart".equals(mode) && md5 == null) || md5 != null && !md5.matches("(?i)[0-9a-f]{32}"))
+            throw new ServiceException("请提供完整文件摘要，分片确认需要校验原始内容");
+        if (depts != null && (depts.size() > 256 || depts.stream().anyMatch(id -> id == null || id <= 0)))
+            throw new ServiceException("可见部门无效");
+        String prefix = EsUploadSession.TYPE_SHARED.equals(space)
+            ? spaceService.checkSharedWritable(user, size) : spaceService.checkPersonalWritable(user, size);
+        fileService.assertVersion(space, owner, path, version);
+        EsFile current = fileService.selectActiveByPath(space, owner, path);
+        if (current == null && storage.metadataAt(prefix, path) != null)
+            throw new ServiceException("现有文件尚未登记，请刷新文件列表后重试");
         EsUploadSession session = new EsUploadSession();
-        session.setSpaceType(spaceType);
-        session.setOwnerId(ownerId);
-        session.setUploadBy(uploadBy);
-        session.setFilePath(path);
-        session.setUploadId(uploadId);
+        session.setSpaceType(space); session.setOwnerId(owner); session.setUploadBy(user);
+        session.setFilePath(path); session.setDeclaredSize(size); session.setContentMd5(md5);
+        session.setExpectedFileId(current == null ? null : current.getFileId());
+        session.setExpectedVersion(current == null || current.getVersionId() == null ? 0L : current.getVersionId());
+        session.setUploadMode(mode); session.setStatus(EsUploadSession.STATUS_UPLOADING);
         session.setPartSize(properties.getPartSize().toBytes());
-        session.setDeclaredSize(Math.max(0L, declaredSize));
-        session.setStatus(EsUploadSession.STATUS_UPLOADING);
-        session.setExpectedVersion(expectedVersion);
-        session.setContentMd5(contentMd5);
-        sessionMapper.insert(session);
-        usageService.invalidate(prefix);
-        return session;
-    }
-
-    /**
-     * 签发单分片上传 URL。会话必须属于该用户且进行中。
-     */
-    public String presignPart(Long uploadBy, long sessionId, int partNumber) {
-        EsUploadSession session = ownedUploading(uploadBy, sessionId);
-        String prefix = prefixOf(session);
-        return storage.presignPartAt(prefix, session.getFilePath(),
-            session.getUploadId(), partNumber);
-    }
-
-    /**
-     * 完成上传（幂等）：已完成会话直接返回；进行中会话按分片清单提交 S3，
-     * 成功后落 es_file 目录行并作废用量缓存。
-     *
-     * @return fileId（es_file 目录行）
-     */
-    public Long complete(Long uploadBy, long sessionId, List<DriveStorage.UploadPart> parts) {
-        EsUploadSession session = owned(uploadBy, sessionId);
-        if (EsUploadSession.STATUS_COMPLETED.equals(session.getStatus())) {
-            // 幂等：S3 端 uploadId 已消费，重复 Complete 直接返回既有 fileId
-            return fileService.fileIdOfPath(session.getSpaceType(),
-                session.getOwnerId(), session.getFilePath());
-        }
-        if (!EsUploadSession.STATUS_UPLOADING.equals(session.getStatus())) {
-            throw new ServiceException("上传会话已放弃，请重新创建会话");
-        }
-        String prefix = prefixOf(session);
-
-        // ⚠️ **顺序是这段代码的正确性所在**：CAS 必须在 S3 写入**之前**。
-        //
-        // `storage.completeUpload` 会把分片聚合到目标键上——目标键就是那份文件，
-        // 聚合即**覆盖**。若先聚合再校验，对方的改动已经被物理覆盖掉了，
-        // 此时再报「版本冲突」只是补一张事后通知：数据没了。
-        // 所以顺序必须是「先占版本（条件更新），再让字节落地」，
-        // 与单请求上传（presign-put 先登记再直传）保持同一形状。
-        //
-        // 两道：
-        //   ① assertVersion 给出**可读的错误归属**（区分「已被删除」与「版本被推进」）；
-        //   ② registerOnPresign 的条件 UPDATE 才是真正的原子闸门（防 TOCTOU）——
-        //      影响行数为 0 即表示「在我读完之后、写之前，有人先改了」。
-        // ⚠️ **两道校验都必须包在 try 里**。
-        //
-        // `assertVersion` 与 `registerOnPresign` 都会在版本过期时抛异常。
-        // 若只包后者（曾如此），前者抛出就不会走到 abortQuietly——
-        // 会话于是**永久停在 uploading**：S3 端分片白占容量、库里留一条
-        // 永不结束的会话，后续同路径的 create 还得先把它 Abort 掉才走得下去。
-        // 实测：跑一次「过期版本被拒」的分片上传，库里就多一条 uploading（KI-26）。
+        session.setStagingPath(".uploads/" + UUID.randomUUID());
+        session.setSealedPath(".content/" + UUID.randomUUID());
+        if (depts != null) session.setVisibleDepts(depts.stream().distinct().sorted()
+            .map(String::valueOf).collect(java.util.stream.Collectors.joining(",")));
+        publication.requireAccess(session);
+        // 分片完成后 uploadId 已消费，不再存在能够改写正文的 PUT 地址。
+        session.setUploadId("multipart".equals(mode)
+            ? storage.createUpload(prefix, session.getSealedPath()) : "single");
         try {
-            fileService.assertVersion(session.getSpaceType(), session.getOwnerId(),
-                session.getFilePath(), session.getExpectedVersion());
-            fileService.registerOnPresign(session.getSpaceType(), session.getOwnerId(),
-                session.getUploadBy(), session.getFilePath(), session.getDeclaredSize(),
-                session.getExpectedVersion(), session.getContentMd5());
+            if (sessionMapper.insert(session) != 1) throw new ServiceException("创建上传会话失败");
         } catch (RuntimeException ex) {
-            // 校验没过：S3 端的分片已经没有价值了，顺手清掉，别让它白占容量。
-            // 注意这里**还没有聚合**，目标键上仍是对方的内容，一个字节都没动。
-            abortQuietly(prefix, session);
+            if ("multipart".equals(mode)) storage.abortUpload(prefix, session.getSealedPath(), session.getUploadId());
             throw ex;
         }
-
-        // ── 秒传（切片 6）：CAS 已占住版本，此处哈希命中的话字节不必落地 ──
-        //
-        // 判据：会话带了可靠哈希 + 同空间已有同哈希的 active 行。
-        // 此时对象存储里**已经有这份内容**（源行的对象），服务端 CopyObject
-        // 把既有对象复制到目标键即可——分片白传了（客户端算哈希在传之前，
-        // 命中与否传完才知道；这是分片路径秒传的固有代价），
-        // 但聚合不再发生，目标键不会被本次分片覆盖。
-        // CopyObject 失败则退回常规聚合——秒传是加速器，不是正确性闸门。
-        String hash = session.getContentMd5();
-        if (hash != null && !hash.isBlank()) {
-            EsFile source = fileService.findByContentHash(
-                session.getSpaceType(), session.getOwnerId(), hash);
-            if (source != null
-                && !source.getFilePath().equals(session.getFilePath())) {
-                storage.copyAt(prefix, source.getFilePath(), session.getFilePath());
-                abortQuietly(prefix, session); // 清掉已传分片，不再聚合
-                markStatus(session, EsUploadSession.STATUS_COMPLETED);
-                usageService.invalidate(prefix);
-                return fileService.fileIdOfPath(session.getSpaceType(),
-                    session.getOwnerId(), session.getFilePath());
-            }
-        }
-
-        // 版本已占住，此处才允许字节落地。
-        // 若这一步失败，es_file 上会留一行「登记了版本但没有对应内容」的幽灵行——
-        // 这与单请求上传路径的既有取舍一致（见 DriveFileService 类注：
-        // 幽灵行不影响列表正确性，由后续对账清理），且远好于覆盖对方内容。
-        storage.completeUpload(prefix, session.getFilePath(),
-            session.getUploadId(), parts);
-        markStatus(session, EsUploadSession.STATUS_COMPLETED);
-        usageService.invalidate(prefix);
-        return fileService.fileIdOfPath(session.getSpaceType(),
-            session.getOwnerId(), session.getFilePath());
+        return session;
     }
 
-    /**
-     * 放弃会话：S3 Abort（清理已传分片）+ 状态推进。已完成会话不可放弃。
-     */
-    public void abort(Long uploadBy, long sessionId) {
-        EsUploadSession session = owned(uploadBy, sessionId);
+    public String presignSingle(EsUploadSession session) {
+        requireUploading(session);
+        if (!"single".equals(session.getUploadMode())) throw new ServiceException("上传模式不匹配");
+        publication.requireAccess(session);
+        if (session.getDeclaredSize() == null || session.getDeclaredSize() < 0)
+            throw new ServiceException("文件大小无效");
+        return storage.presignPutAt(prefixOf(session), session.getStagingPath(), session.getDeclaredSize());
+    }
+
+    public String presignPart(Long user, long id, int partNumber) {
+        EsUploadSession session = owned(user, id);
+        requireUploading(session);
+        if (!"multipart".equals(session.getUploadMode()))
+            throw new ServiceException("上传分片无效");
+        publication.requireAccess(session);
+        Long size = session.getDeclaredSize();
+        Long partSize = session.getPartSize();
+        if (size == null || size <= 0 || partSize == null || partSize <= 0)
+            throw new ServiceException("上传分片无效");
+        // 用商与余数求向上取整，避免声明大小接近 Long.MAX_VALUE 时加法溢出。
+        long count = size / partSize + (size % partSize == 0 ? 0 : 1);
+        if (partNumber < 1 || partNumber > 10000 || partNumber > count)
+            throw new ServiceException("上传分片无效");
+        // 分片范围已验证，偏移不超过 size；末尾分片只签尚未上传的字节数。
+        long length = Math.min(partSize, size - (partNumber - 1L) * partSize);
+        return storage.presignPartAt(prefixOf(session), session.getSealedPath(), session.getUploadId(), partNumber, length);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public Long complete(Long user, long id, List<DriveStorage.UploadPart> parts) {
+        EsUploadSession session = requireOwned(user, sessionMapper.lockById(id));
+        requireProtocol(session);
+        String digest = completionDigest(session, parts);
+        publication.requireAccess(session);
         if (EsUploadSession.STATUS_COMPLETED.equals(session.getStatus())) {
-            throw new ServiceException("会话已完成，不能放弃");
+            if (!Objects.equals(digest, session.getCompletionDigest()) || session.getCommittedFileId() == null)
+                throw new ServiceException("提交内容与已完成会话不一致");
+            return session.getCommittedFileId();
         }
-        if (EsUploadSession.STATUS_UPLOADING.equals(session.getStatus())) {
-            storage.abortUpload(prefixOf(session), session.getFilePath(), session.getUploadId());
-        }
-        markStatus(session, EsUploadSession.STATUS_ABORTED);
-    }
-
-    /**
-     * 会话详情（客户端续传前核对指纹用：路径/分片大小/申报大小）。
-     */
-    public EsUploadSession owned(Long uploadBy, long sessionId) {
-        EsUploadSession session = sessionMapper.selectById(sessionId);
-        if (session == null || !uploadBy.equals(session.getUploadBy())) {
-            throw new ServiceException("上传会话不存在或不属于当前用户");
-        }
-        return session;
-    }
-
-    private EsUploadSession ownedUploading(Long uploadBy, long sessionId) {
-        EsUploadSession session = owned(uploadBy, sessionId);
-        if (!EsUploadSession.STATUS_UPLOADING.equals(session.getStatus())) {
-            throw new ServiceException("上传会话已结束");
-        }
-        return session;
-    }
-
-    /**
-     * 同路径遗留的进行中会话先放弃（S3 Abort + 状态推进），防孤儿分片。
-     */
-    private void abandonStaleSessions(String spaceType, Long ownerId, Long uploadBy, String path) {
-        List<EsUploadSession> stale = sessionMapper.selectList(new LambdaQueryWrapper<EsUploadSession>()
-            .eq(EsUploadSession::getSpaceType, spaceType)
-            .eq(EsUploadSession::getOwnerId, ownerId)
-            .eq(EsUploadSession::getUploadBy, uploadBy)
-            .eq(EsUploadSession::getFilePath, path)
-            .eq(EsUploadSession::getStatus, EsUploadSession.STATUS_UPLOADING));
-        for (EsUploadSession stale_session : stale) {
-            try {
-                storage.abortUpload(prefixOf(stale_session), path, stale_session.getUploadId());
-            } catch (ServiceException ex) {
-                log.warn("放弃遗留上传会话失败（继续新建）: session={} {}", stale_session.getSessionId(), ex.getMessage());
+        requireUploading(session);
+        String prefix = prefixOf(session);
+        // 已封存对象在数据库回滚后仍可重用；绝不重新复制覆盖同一封存键。
+        if (storage.metadataAt(prefix, session.getSealedPath()) == null) {
+            if ("single".equals(session.getUploadMode())) {
+                storage.copyAt(prefix, session.getStagingPath(), session.getSealedPath());
+            } else {
+                storage.completeUpload(prefix, session.getSealedPath(), session.getUploadId(), parts);
             }
-            markStatus(stale_session, EsUploadSession.STATUS_ABORTED);
         }
-    }
-
-    /** 尽力中止会话（失败只记日志：它的作用是清理，不该掩盖原始异常）。 */
-    private void abortQuietly(String prefix, EsUploadSession session) {
-        try {
-            storage.abortUpload(prefix, session.getFilePath(), session.getUploadId());
-        } catch (RuntimeException ex) {
-            log.warn("清理上传会话失败（忽略）: session={} {}", session.getSessionId(), ex.getMessage());
+        DriveStorage.ObjectMetadata sealed = storage.metadataAt(prefix, session.getSealedPath());
+        if (sealed == null || sealed.size() != session.getDeclaredSize())
+            throw new ServiceException("上传内容大小与声明不一致，尚未发布；请重新上传");
+        String actualMd5 = storage.md5At(prefix, session.getSealedPath());
+        if (session.getContentMd5() != null && !session.getContentMd5().equalsIgnoreCase(actualMd5))
+            throw new ServiceException("上传内容校验失败，旧内容已保留；请重新上传");
+        usageService.invalidate(prefix);
+        Long fileId = publication.publish(session, prefix, sealed.size(), actualMd5);
+        if (EsUploadSession.TYPE_SHARED.equals(session.getSpaceType()) && session.getVisibleDepts() != null) {
+            List<Long> departments = session.getVisibleDepts().isBlank() ? List.of()
+                : java.util.Arrays.stream(session.getVisibleDepts().split(",")).map(Long::valueOf).toList();
+            fileService.setRegisteredVisibleDepts(session.getSpaceType(), session.getOwnerId(), user,
+                session.getFilePath(), departments);
         }
-        markStatus(session, EsUploadSession.STATUS_ABORTED);
+        session.setCommittedFileId(fileId); session.setCompletionDigest(digest);
+        session.setStatus(EsUploadSession.STATUS_COMPLETED);
+        if (sessionMapper.updateById(session) != 1) throw new ServiceException("上传确认未保存，请重试确认");
+        return fileId;
     }
 
-    private void markStatus(EsUploadSession session, String status) {
-        session.setStatus(status);
-        sessionMapper.updateById(session);
+    @Transactional(rollbackFor = Exception.class)
+    public void abort(Long user, long id) {
+        EsUploadSession session = requireOwned(user, sessionMapper.lockById(id));
+        if (EsUploadSession.STATUS_COMPLETED.equals(session.getStatus())) throw new ServiceException("会话已完成，不能放弃");
+        if (EsUploadSession.STATUS_ABORTED.equals(session.getStatus())) return;
+        // 旧协议只允许清理；完成旧会话会覆盖可见对象，因此显式拒绝。
+        if (!"single".equals(session.getUploadMode())) storage.abortUpload(prefixOf(session),
+            session.getSealedPath() == null ? session.getFilePath() : session.getSealedPath(), session.getUploadId());
+        session.setStatus(EsUploadSession.STATUS_ABORTED);
+        if (sessionMapper.updateById(session) != 1) throw new ServiceException("放弃上传失败，请重试");
+        usageService.invalidate(prefixOf(session));
     }
 
-    private String prefixOf(EsUploadSession session) {
+    public EsUploadSession owned(Long user, long id) {
+        return requireOwned(user, sessionMapper.selectById(id));
+    }
+
+    /** 后台只清理过期暂存；正文引用一律保留，避免历史版本/恢复依赖被误删。 */
+    @Transactional(rollbackFor = Exception.class)
+    public boolean reapExpired(long id, java.time.LocalDateTime cutoff) {
+        EsUploadSession session = sessionMapper.lockById(id);
+        if (session == null || session.getCreateTime() == null || !session.getCreateTime().isBefore(cutoff)) return false;
+        requireProtocol(session);
+        if (EsUploadSession.STATUS_UPLOADING.equals(session.getStatus())) {
+            if ("multipart".equals(session.getUploadMode()))
+                storage.abortUpload(prefixOf(session), session.getSealedPath(), session.getUploadId());
+            session.setStatus(EsUploadSession.STATUS_ABORTED);
+            if (sessionMapper.updateById(session) != 1) throw new ServiceException("上传过期状态保存失败");
+        }
+        if (session.getStagingPath() != null && session.getStagingPath().startsWith(".uploads/"))
+            storage.deleteAt(prefixOf(session), session.getStagingPath());
+        // 保留会话回执支持幂等，清理标识保证批次不会始终停在最早的一百项。
+        if (sessionMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<EsUploadSession>()
+            .eq(EsUploadSession::getSessionId, id).set(EsUploadSession::getStagingPath, null)) != 1)
+            throw new ServiceException("上传清理标记未保存，请稍后重试");
+        usageService.invalidate(prefixOf(session));
+        return true;
+    }
+
+    private static EsUploadSession requireOwned(Long user, EsUploadSession session) {
+        if (session == null || user == null || !user.equals(session.getUploadBy()))
+            throw new ServiceException("上传会话不存在或不属于当前账号");
+        return session;
+    }
+    private static void requireProtocol(EsUploadSession session) {
+        if ((!"single".equals(session.getUploadMode()) && !"multipart".equals(session.getUploadMode()))
+            || session.getSealedPath() == null || !session.getSealedPath().startsWith(".content/"))
+            throw new ServiceException("上传协议已升级，请使用新版客户端重新上传");
+    }
+    private static void requireUploading(EsUploadSession session) {
+        requireProtocol(session);
+        if (!EsUploadSession.STATUS_UPLOADING.equals(session.getStatus())) throw new ServiceException("上传会话已结束");
+    }
+    private static String prefixOf(EsUploadSession session) {
         return EsUploadSession.TYPE_SHARED.equals(session.getSpaceType())
-            ? DriveKeys.sharedPrefix()
-            : DriveKeys.userPrefix(session.getUploadBy());
+            ? DriveKeys.sharedPrefix() : DriveKeys.userPrefix(session.getOwnerId());
+    }
+    static String completionDigest(EsUploadSession session, List<DriveStorage.UploadPart> parts) {
+        if (parts == null) parts = List.of();
+        StringBuilder input = new StringBuilder(session.getUploadMode());
+        if ("single".equals(session.getUploadMode()) && !parts.isEmpty()) throw new ServiceException("单文件提交不能包含分片");
+        if ("multipart".equals(session.getUploadMode()) && (parts.isEmpty() || parts.size() > 10000))
+            throw new ServiceException("请提交完整的分片清单");
+        int expected = 1;
+        for (DriveStorage.UploadPart part : parts) {
+            if (part == null || part.partNumber() != expected++ || part.etag() == null
+                || !part.etag().matches("[\"a-zA-Z0-9-]{1,160}")) throw new ServiceException("分片清单无效或顺序不完整");
+            input.append(':').append(part.partNumber()).append(':').append(part.etag());
+        }
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(input.toString().getBytes(StandardCharsets.UTF_8)));
+        } catch (java.security.NoSuchAlgorithmException ex) { throw new IllegalStateException(ex); }
     }
 }

@@ -1,6 +1,8 @@
 """FastAPI 入口。运行：uvicorn app.main:app --reload（在 knowledge/ 目录下）。"""
 from __future__ import annotations
 
+from app.jobs.store import JobConflict
+
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -61,6 +63,9 @@ def create_app(services: AppServices | None = None) -> FastAPI:
         lifespan=lifespan,
     )
     application.state.services = resolved_services
+    @application.exception_handler(JobConflict)
+    async def job_conflict_handler(request, exc):
+        return JSONResponse({"detail": str(exc)}, status_code=409)
     application.include_router(router)
     application.include_router(auth_router)
     application.include_router(lab_router)
