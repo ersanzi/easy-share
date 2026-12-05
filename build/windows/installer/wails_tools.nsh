@@ -14,7 +14,7 @@
     !define INFO_PRODUCTNAME "EasyShare"
 !endif
 !ifndef INFO_PRODUCTVERSION
-    !define INFO_PRODUCTVERSION "0.5.3"
+    !define INFO_PRODUCTVERSION "0.5.5"
 !endif
 !ifndef INFO_COPYRIGHT
     !define INFO_COPYRIGHT "Copyright 2026 laifeng"
