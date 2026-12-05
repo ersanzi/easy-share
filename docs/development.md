@@ -19,6 +19,8 @@ npm ci --prefix frontend
 
 项目 `go.mod` 当前声明 Go 1.25。升级 Go、Wails、Vue 或 Vite 时，应单独作为一次依赖迭代并执行完整验收。
 
+Windows 本地完整构建与 CI 共用 `scripts/check-windows-product-version.ps1`，实际读取桌面 EXE 和 NSIS 安装包的产品/文件版本及固定数值产品版本。修改 `build/windows/info.json` 后必须重建再执行该脚本，配置版本一致不能替代真实 PE 资源校验。
+
 ## 2. 日常开发
 
 ### 启动桌面开发模式

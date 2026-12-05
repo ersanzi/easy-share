@@ -77,7 +77,7 @@ jobs:
 
       - name: 安装 Wails CLI
         run: |
-          go install github.com/wailsapp/wails/v2/cmd/wails@v2.13.0
+          go install github.com/wailsapp/wails/v2/cmd/wails@v2.14.0
           echo "$(go env GOPATH)/bin" >> $env:GITHUB_PATH
 
       - name: 构建 Core
@@ -129,10 +129,7 @@ jobs:
         shell: pwsh
         run: |
           $expected = $env:GITHUB_REF_NAME.Substring(1)
-          foreach ($file in @('build/bin/easyshare.exe', 'build/bin/EasyShare-amd64-installer.exe')) {
-            $actual = [System.Diagnostics.FileVersionInfo]::GetVersionInfo((Resolve-Path $file).Path).ProductVersion
-            if ($actual -ne $expected) { throw "安装资产产品版本与 tag 不一致：$file" }
-          }
+          & ./scripts/check-windows-product-version.ps1 -ExpectedVersion $expected
 
       - name: 记录在线更新资产证据
         run: node scripts/check-release-artifact.mjs --write windows
