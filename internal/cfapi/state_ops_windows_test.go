@@ -24,9 +24,7 @@ import (
 //   - 取消钉住后 dehydrate 成功、分配量回到 0，再读仍然逐字节一致
 //     （证明退回的是空壳而不是把文件弄坏）。
 func TestPinAndDehydrateRoundTrip(t *testing.T) {
-	if !Available() {
-		t.Skip("本机无 CfApi")
-	}
+	requireCFAPI(t)
 	root := t.TempDir()
 
 	// 32 KiB：NTFS 簇 4 KiB，太小会让分配量测量看不出差别
@@ -130,9 +128,7 @@ func TestPinAndDehydrateRoundTrip(t *testing.T) {
 // 递归位只对目录有意义（SDK 明文），而「钉住整个文件夹」是用户的真实动作。
 // 这里只断言 API 层面不报错——子项的实际状态由 ①/③ 那条用例覆盖。
 func TestSetPinStateOnDirectoryRecurses(t *testing.T) {
-	if !Available() {
-		t.Skip("本机无 CfApi")
-	}
+	requireCFAPI(t)
 	root := t.TempDir()
 
 	list := func(ctx context.Context) ([]CloudEntry, error) {

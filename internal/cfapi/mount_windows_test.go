@@ -23,9 +23,7 @@ import (
 // 这是「生产级形态」的最小可运行证明：用户看到的是完整的树，
 // 但磁盘上不占地方，只有真正打开的文件才会下载。
 func TestMountSpaceEndToEnd(t *testing.T) {
-	if !Available() {
-		t.Skip("本机无 CfApi")
-	}
+	requireCFAPI(t)
 	root := t.TempDir()
 
 	// ── 模拟云端 ────────────────────────────────────────────────

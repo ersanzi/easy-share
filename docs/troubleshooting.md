@@ -494,3 +494,6 @@ knowledge/.venv/Scripts/python.exe -m pytest knowledge/tests/integration -q -m i
 7. **升级后旧云任务历史不见了，但 LAN 还在**：旧记录没有可验证账号归属，不能按当前登录人认领。新云任务由 Core 根据控制面稳定账号生成 ownerId；清历史对云下载只是隐藏，仍保留应用打开路径的保护记录。该机制不替代 Windows 文件系统权限。
 8. **WPS 企业登录仍报验证码/加密挑战**：新入口代理控制面密码认证，不再接受本地密码备用登录；当前未实现额外验证码或加密挑战，不能关闭控制面安全策略来掩盖兼容问题。部署前验证真实认证配置。企业 lab/debug 诊断路由已关闭，404 是边界，不是服务进程未启动。
 9. **Wails 构建下载依赖超时**：本轮默认 Go 代理连接超时导致完整构建中断；在当前构建进程临时使用可访问代理补齐既定版本的模块，未改产品依赖版本或机器全局配置。不要据此把普通 Go 测试成功当作桌面/NSIS 已构建成功。
+## Hosted CI 原生能力与 Linux 构建
+
+Windows hosted runner 可能缺少 Cloud Files 查询能力，或返回 Shell 属性服务禁用 `0x80070422`。`internal/cfapi/availability_windows.go` · `CheckAvailable` 只读探测并缓存实际支持性，测试只跳过明确不支持；`internal/shellstatus/property_windows.go` · `IsUnavailable` 只接受包内 typed 服务禁用错误。权限、未知错误及伪错误文字必须失败，不应整包跳过。Linux Core 需要 `internal/desktop/process_linux.go` · `configureProcess`，不能只验证 Windows 构建。实际失败及 0.5.4 修复见[发布记录](iterations/2026-12-05-v0.5.3发布.md)。

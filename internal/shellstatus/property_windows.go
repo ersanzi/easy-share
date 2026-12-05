@@ -3,6 +3,7 @@
 package shellstatus
 
 import (
+	"errors"
 	"fmt"
 	"runtime"
 	"syscall"
@@ -42,9 +43,24 @@ type propertyVariant struct {
 	Data     uintptr
 }
 
+type nativeError struct {
+	code      uint32
+	operation string
+}
+
+func (e *nativeError) Error() string {
+	return fmt.Sprintf("%s HRESULT=0x%08X", e.operation, e.code)
+}
+
+// IsUnavailable 仅识别系统服务被明确禁用；权限和未知错误仍需处理。
+func IsUnavailable(err error) bool {
+	var native *nativeError
+	return errors.As(err, &native) && native.code == 0x80070422
+}
+
 func hresult(hr uintptr, operation string) error {
 	if int32(uint32(hr)) < 0 {
-		return fmt.Errorf("%s HRESULT=0x%08X", operation, uint32(hr))
+		return &nativeError{code: uint32(hr), operation: operation}
 	}
 	return nil
 }

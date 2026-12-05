@@ -132,9 +132,7 @@ func TestReadProgressivelyWithoutReportIsPlainRead(t *testing.T) {
 // 断言的是「我们的分段回报在发生、且量是单调的」，
 // 至于内核把进度画成什么样子，那是系统的显示逻辑，不在本包的可验证范围。
 func TestFetchReportsProgressForLargeRange(t *testing.T) {
-	if !Available() {
-		t.Skip("本机无 CfApi")
-	}
+	requireCFAPI(t)
 	root := t.TempDir()
 
 	// 单文件 12 MiB：跨过 progressMinBytes（8 MiB）

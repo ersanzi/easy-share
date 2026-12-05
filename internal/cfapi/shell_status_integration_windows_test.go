@@ -19,9 +19,7 @@ import (
 
 // 同时使用Shell登记和CFAPI占位文件，不以普通文件的默认0状态冒称回读成功。
 func TestRegisteredShellCloudTransferFlags(t *testing.T) {
-	if !Available() {
-		t.Skip("CFAPI unavailable")
-	}
+	requireCFAPI(t)
 	root := directoryRestoreTempRoot(t)
 	sid, err := windows.GetCurrentProcessToken().GetTokenUser()
 	if err != nil {
@@ -60,6 +58,9 @@ func TestRegisteredShellCloudTransferFlags(t *testing.T) {
 	path := filepath.Join(root, "state.bin")
 	for _, phase := range []shellstatus.Phase{shellstatus.PhaseUploading, shellstatus.PhaseVerifying, shellstatus.PhaseFailed, shellstatus.PhaseSynced} {
 		if err := shellstatus.Apply(shellstatus.Update{Path: path, Phase: phase, Total: 9, Completed: 9}); err != nil {
+			if shellstatus.IsUnavailable(err) {
+				t.Skipf("系统同步属性服务已禁用: %v", err)
+			}
 			t.Fatal(err)
 		}
 		time.Sleep(200 * time.Millisecond)

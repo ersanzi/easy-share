@@ -22,9 +22,7 @@ import (
 // 这是「代价不对称取保守一侧」的可执行版本：少删一个幽灵只是碍眼，
 // 误删一个水合文件是真丢数据。
 func TestGhostCleanupSparesHydratedFile(t *testing.T) {
-	if !Available() {
-		t.Skip("本机无 CfApi")
-	}
+	requireCFAPI(t)
 	root := t.TempDir()
 	files := map[string][]byte{
 		"hydrated.txt":   []byte("local only copy after cloud delete"),

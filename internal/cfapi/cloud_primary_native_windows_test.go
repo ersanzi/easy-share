@@ -61,6 +61,7 @@ func TestCloudPrimaryNativeRead(t *testing.T) {
 }
 
 func TestCloudPrimaryRawCallbackSnapshot(t *testing.T) {
+	requireCFAPI(t)
 	root := t.TempDir()
 	sr, err := NewSyncRoot(testProvider, []byte("raw-callback-rd"), nil, &SyncPolicies{Hydration: HydrationPolicy{Primary: 1}, Population: PopulationPolicy{Primary: 3}})
 	if err != nil {

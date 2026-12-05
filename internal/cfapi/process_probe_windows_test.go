@@ -26,9 +26,7 @@ import (
 // 本用例读自己的占位符，断言回调里拿到的是**本测试进程**的名字——
 // 若偏移错了，拿到的会是野字符串或空串。
 func TestFetchReportsRequestingProcess(t *testing.T) {
-	if !Available() {
-		t.Skip("本机无 CfApi")
-	}
+	requireCFAPI(t)
 	root := t.TempDir()
 	content := []byte("process probe payload")
 
@@ -112,9 +110,7 @@ func TestFetchReportsRequestingProcess(t *testing.T) {
 // 这既与机器负载无关，也更精确——它问的是「限流器决定放行吗」，
 // 而不是「这次碰巧跑得快吗」。
 func TestLimiterDoesNotBlockUserRead(t *testing.T) {
-	if !Available() {
-		t.Skip("本机无 CfApi")
-	}
+	requireCFAPI(t)
 	root := t.TempDir()
 	content := []byte("no-delay payload")
 

@@ -17,9 +17,7 @@ import (
 // mountReadOnlyProbe 挂一个单文件同步根，文件带 FILE_ATTRIBUTE_READONLY。
 func mountReadOnlyProbe(t *testing.T) (string, func()) {
 	t.Helper()
-	if !Available() {
-		t.Skip("本机无 CfApi")
-	}
+	requireCFAPI(t)
 	root := t.TempDir()
 	content := []byte("original cloud content")
 

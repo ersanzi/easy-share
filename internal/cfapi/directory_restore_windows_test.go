@@ -74,9 +74,7 @@ func TestDirectoryRestoreValidation(t *testing.T) {
 }
 
 func TestDirectoryRestoreRejectIdentityAndReparse(t *testing.T) {
-	if !Available() {
-		t.Skip("CFAPI unavailable")
-	}
+	requireCFAPI(t)
 	root, state := directoryRestoreTempRoot(t), directoryRestoreTempRoot(t)
 	dir := filepath.Join(root, "known")
 	if err := os.Mkdir(dir, 0700); err != nil {
@@ -114,9 +112,7 @@ func TestDirectoryRestoreRejectIdentityAndReparse(t *testing.T) {
 }
 
 func TestDirectoryRestoreRealCFAPIMetadataOnly(t *testing.T) {
-	if !Available() {
-		t.Skip("CFAPI unavailable")
-	}
+	requireCFAPI(t)
 	root, state := directoryRestoreTempRoot(t), directoryRestoreTempRoot(t)
 	sr, err := NewSyncRoot(testProvider, []byte("directory-restore-isolated-test"), []byte("esf:"), nil)
 	if err != nil {

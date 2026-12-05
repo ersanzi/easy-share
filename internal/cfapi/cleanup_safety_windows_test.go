@@ -52,9 +52,7 @@ func TestGhostCleanupPreservesNestedLocalFiles(t *testing.T) {
 
 // 同一幽灵目录中水合/本地子项要保留，但安全占位符仍应清理。
 func TestGhostCleanupMixedNestedDirectory(t *testing.T) {
-	if !Available() {
-		t.Skip("本机无 CfApi")
-	}
+	requireCFAPI(t)
 	root := t.TempDir()
 	entries := []CloudEntry{
 		{Path: "gone", IsDir: true, Identity: EncodeIdentity(9100)},
@@ -100,9 +98,7 @@ func TestGhostCleanupMixedNestedDirectory(t *testing.T) {
 
 // 首次拉清单或建树失败，都应允许立即在同一路径重新挂载。
 func TestMountSpaceInitialSyncFailureCleansResources(t *testing.T) {
-	if !Available() {
-		t.Skip("本机无 CfApi")
-	}
+	requireCFAPI(t)
 	for _, stage := range []string{"list", "tree"} {
 		t.Run(stage, func(t *testing.T) {
 			root := t.TempDir()

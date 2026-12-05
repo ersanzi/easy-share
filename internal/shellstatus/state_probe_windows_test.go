@@ -35,6 +35,9 @@ func TestProviderStateOverlayProbe(t *testing.T) {
 			t.Fatal(err)
 		}
 		if err := hresult(comCall(store, 7), "提供方状态提交"); err != nil {
+			if IsUnavailable(err) {
+				t.Skipf("系统同步属性服务已禁用: %v", err)
+			}
 			t.Fatal(err)
 		}
 		var read propertyVariant

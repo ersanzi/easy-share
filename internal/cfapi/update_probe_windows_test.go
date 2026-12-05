@@ -17,9 +17,7 @@ import (
 // 内容与大小放在指针后面，方便测试中途「云端变了」。
 func mountForUpdateProbe(t *testing.T, content *[]byte) (string, func()) {
 	t.Helper()
-	if !Available() {
-		t.Skip("本机无 CfApi")
-	}
+	requireCFAPI(t)
 	root := t.TempDir()
 	list := func(context.Context) ([]CloudEntry, error) {
 		return []CloudEntry{{

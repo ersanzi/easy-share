@@ -342,8 +342,8 @@ func isAlreadyExistsErr(err error) bool {
 // 所以要先把绝对路径打开。句柄用 FILE_READ_ATTRIBUTES 打开：
 // 用 GENERIC_READ 会触发水合（实测），那会让「元数据同步」变成「下载整个文件」。
 func updateExisting(parentAbs, name string, e CloudEntry) error {
-	if !Available() {
-		return fmt.Errorf("cfapi: cldapi.dll 不可用")
+	if err := CheckAvailable(); err != nil {
+		return err
 	}
 	abs := joinPath(parentAbs, name)
 	h, err := OpenPlaceholderHandle(abs)

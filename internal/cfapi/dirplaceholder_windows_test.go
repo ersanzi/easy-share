@@ -18,9 +18,7 @@ import (
 // DISABLE_ON_DEMAND_POPULATION（取证 §3.3b）。但那是它对**已存在目录**改属性，
 // 还是凭空建目录占位符，其证据不足以区分。所以这里实测。
 func TestCreateDirectoryPlaceholder(t *testing.T) {
-	if !Available() {
-		t.Skip("本机无 CfApi")
-	}
+	requireCFAPI(t)
 	root := t.TempDir()
 
 	sr, err := NewSyncRoot(testProvider, []byte("easyshare-syncroot-dirph"), []byte("esf:"), nil)

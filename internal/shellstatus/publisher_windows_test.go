@@ -4,6 +4,7 @@ package shellstatus
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -64,6 +65,9 @@ func TestShellStatusVolatileRealRoundTrip(t *testing.T) {
 	path := registeredStatusFixture(t)
 	for _, phase := range []Phase{PhaseUploading, PhaseVerifying, PhaseFailed, PhaseSynced} {
 		if err := Apply(Update{Path: path, Phase: phase, Total: 9, Completed: 9}); err != nil {
+			if IsUnavailable(err) {
+				t.Skipf("系统同步属性服务已禁用: %v", err)
+			}
 			t.Fatal(err)
 		}
 		deadline := time.Now().Add(5 * time.Second)
@@ -105,6 +109,10 @@ func TestShellStatusPublisherThreadAndScope(t *testing.T) {
 	publisher.Publish(Update{Path: path, Phase: PhaseUploading, Total: 9, Completed: 9})
 	deadline := time.Now().Add(3 * time.Second)
 	for {
+		if _, err := publisher.Failures(); IsUnavailable(err) {
+			publisher.Close()
+			t.Skipf("系统同步属性服务已禁用: %v", err)
+		}
 		publisher.mu.Lock()
 		_, published := publisher.last[path]
 		publisher.mu.Unlock()
@@ -127,6 +135,12 @@ func TestShellStatusPublisherThreadAndScope(t *testing.T) {
 // 微型真实CFAPI提供方，普通临时文件不具有云文件活动属性的回读契约。
 func registeredStatusFixture(t *testing.T) string {
 	t.Helper()
+	if err := cfapi.CheckAvailable(); err != nil {
+		if errors.Is(err, cfapi.ErrUnavailable) {
+			t.Skipf("Cloud Files 运行时不可用: %v", err)
+		}
+		t.Fatal(err)
+	}
 	root := t.TempDir()
 	sid, err := windows.GetCurrentProcessToken().GetTokenUser()
 	if err != nil {

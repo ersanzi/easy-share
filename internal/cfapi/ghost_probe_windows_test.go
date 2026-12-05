@@ -15,9 +15,7 @@ import (
 // mountForGhostProbe 挂一个单文件同步根，云端内容可变、可删。
 func mountForGhostProbe(t *testing.T, files map[string][]byte) (string, *Mount, func()) {
 	t.Helper()
-	if !Available() {
-		t.Skip("本机无 CfApi")
-	}
+	requireCFAPI(t)
 	root := t.TempDir()
 	list := func(context.Context) ([]CloudEntry, error) {
 		out := make([]CloudEntry, 0, len(files))

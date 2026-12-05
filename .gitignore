@@ -86,6 +86,7 @@ evidence/
 # 本机审批设置、诊断产物与测试残留不纳入公开源码。
 .claude/settings.local.json
 build/diag/
+build/.go-cache-linux-release/
 scripts/diag/.deployment-test-*/
 
 # 技能发布压缩包（由 skills/ 源目录生成）

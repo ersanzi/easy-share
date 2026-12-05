@@ -23,6 +23,7 @@ func mountSpaceForTest(t *testing.T, opt MountOptions) (*Mount, error) {
 
 func mountSpaceWithForTest(t *testing.T, opt MountOptions, connect func(MountOptions) (*Mount, error)) (*Mount, error) {
 	t.Helper()
+	requireCFAPIAt(t, opt.RootPath)
 	m, err := connect(opt)
 	t.Cleanup(func() {
 		if m != nil {
@@ -68,9 +69,7 @@ func TestStandardInfoBoundsAndLayout(t *testing.T) {
 }
 
 func TestPersistentDisconnectReconnect(t *testing.T) {
-	if !Available() {
-		t.Skip("CfApi unavailable")
-	}
+	requireCFAPI(t)
 	root := t.TempDir()
 	if err := os.Mkdir(filepath.Join(root, "unknown"), 0700); err != nil {
 		t.Fatal(err)

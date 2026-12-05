@@ -86,10 +86,14 @@ func TestMountSpaceRejectsStreamingBeforeRegistration(t *testing.T) {
 	if err == nil || m != nil || called || !strings.Contains(err.Error(), "STREAMING") {
 		t.Fatalf("unsupported streaming admitted: mount=%v called=%t error=%v", m != nil, called, err)
 	}
-	if _, registered, err := QuerySyncRootStandardInfo(root); err != nil || registered {
-		t.Fatalf("unsupported policy registered root: %t %v", registered, err)
-	}
 	if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, content) {
 		t.Fatalf("unsupported policy touched user bytes: %v", err)
 	}
+	// 策略拒绝与用户字节断言始终运行；只有真实注册状态查询需要系统能力。
+	t.Run("unregistered", func(t *testing.T) {
+		requireCFAPIAt(t, root)
+		if _, registered, err := QuerySyncRootStandardInfo(root); err != nil || registered {
+			t.Fatalf("unsupported policy registered root: %t %v", registered, err)
+		}
+	})
 }

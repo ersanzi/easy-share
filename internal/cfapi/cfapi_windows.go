@@ -50,10 +50,10 @@ func cldapi() (*windows.LazyDLL, error) {
 	return dll, loadErr
 }
 
-// Available 报告本机是否可用 CfApi。上层据此决定走占位符还是退回 WebDAV。
+// Available 报告本机是否实际可用 CfApi；只有 DLL 存在不足以证明系统支持。
+// 需要区分能力缺失与权限/未知错误的调用方使用 CheckAvailable。
 func Available() bool {
-	_, err := cldapi()
-	return err == nil
+	return CheckAvailable() == nil
 }
 
 // proc 取一个 CfApi 导出函数。
@@ -698,5 +698,5 @@ func checkHResult(r1 uintptr, api string) error {
 	if r1 == 0 {
 		return nil
 	}
-	return fmt.Errorf("cfapi: %s 失败: 0x%08x", api, uint32(r1))
+	return &hresultError{api: api, code: uint32(r1)}
 }

@@ -14,9 +14,7 @@ import (
 // 这份清单模仿真实控制面返回的形态：目录不带尾斜杠，文件带大小，
 // 混排且未按深度排序（编排层必须自己排序）。
 func TestBuildTree(t *testing.T) {
-	if !Available() {
-		t.Skip("本机无 CfApi")
-	}
+	requireCFAPI(t)
 	root := t.TempDir()
 
 	sr, err := NewSyncRoot(testProvider, []byte("easyshare-syncroot-tree"), []byte("esf:"), nil)
@@ -109,9 +107,7 @@ func TestBuildTreePathDepthAndSplit(t *testing.T) {
 //
 // 手法：给一个不存在的 rootPath（未注册为同步根），让所有创建都失败。
 func TestBuildTreePartialFailure(t *testing.T) {
-	if !Available() {
-		t.Skip("本机无 CfApi")
-	}
+	requireCFAPI(t)
 	// 未注册为同步根的普通目录：CfCreatePlaceholders 应拒绝
 	root := t.TempDir()
 

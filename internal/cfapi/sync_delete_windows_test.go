@@ -25,9 +25,7 @@ import (
 //
 // 本用例把观测结果如实记下来，不预设结论。
 func TestSyncRemovesLocallyDeletedCloudFile(t *testing.T) {
-	if !Available() {
-		t.Skip("本机无 CfApi")
-	}
+	requireCFAPI(t)
 	root := t.TempDir()
 
 	files := map[string][]byte{

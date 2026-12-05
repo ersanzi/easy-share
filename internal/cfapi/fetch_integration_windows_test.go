@@ -22,9 +22,7 @@ import (
 //
 // 注意：本用例会真的触发系统 I/O 与回调线程，故设了超时保护。
 func TestFetchOnRead(t *testing.T) {
-	if !Available() {
-		t.Skip("本机无 CfApi")
-	}
+	requireCFAPI(t)
 	root := t.TempDir()
 
 	// 回调里要回填的内容：故意用一个可识别的模式，

@@ -32,9 +32,7 @@ import (
 // 这条用例的价值不在于断言某个结论，而在于**把可证伪的主张变成可执行的探测**：
 // 将来若有人怀疑同步模型，跑 `CFAPI_SLOW_SEC=60 go test -run TestSyncFetchSlow` 即可。
 func TestSyncFetchSlow(t *testing.T) {
-	if !Available() {
-		t.Skip("本机无 CfApi")
-	}
+	requireCFAPI(t)
 	// 延迟可配：默认 5s，用 CFAPI_SLOW_SEC 跑更大的档位
 	delay := 5 * time.Second
 	if v := os.Getenv("CFAPI_SLOW_SEC"); v != "" {

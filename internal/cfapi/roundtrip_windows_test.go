@@ -23,13 +23,14 @@ var testProvider = ProviderInfo{
 	},
 }
 
-// TestAvailable 确认本机 cldapi.dll 可用且能解析出我们要的函数。
+// TestAvailable 确认实际能力可用且能解析出我们要的函数。
 //
 // 这是「动态加载」这条设计的直接验证：若将来 Windows 改了导出名，
 // 本用例会先于真机失败。
 func TestAvailable(t *testing.T) {
+	requireCFAPI(t)
 	if !Available() {
-		t.Fatal("Available() = false，本机应支持 CfApi（Win10 1709+）")
+		t.Fatal("成功探测后 Available() = false")
 	}
 	for _, name := range []string{
 		"CfRegisterSyncRoot", "CfUnregisterSyncRoot", "CfCreatePlaceholders",
@@ -45,9 +46,7 @@ func TestAvailable(t *testing.T) {
 // 它验证的不只是「函数能调到」，而是**结构体布局真的被内核接受**——
 // 布局错位通常在这里返回非 0 状态码，而不是等到创建占位符才炸。
 func TestRegisterUnregisterSyncRoot(t *testing.T) {
-	if !Available() {
-		t.Skip("本机无 CfApi")
-	}
+	requireCFAPI(t)
 	root := t.TempDir()
 
 	sr, err := NewSyncRoot(testProvider,
@@ -73,9 +72,7 @@ func TestRegisterUnregisterSyncRoot(t *testing.T) {
 // 这条用例证明了「列表零下载、点开才拉」的前半段——占位符真的建出来了，
 // 且资源管理器读到的元数据与云端一致。
 func TestCreatePlaceholder(t *testing.T) {
-	if !Available() {
-		t.Skip("本机无 CfApi")
-	}
+	requireCFAPI(t)
 	root := t.TempDir()
 
 	sr, err := NewSyncRoot(testProvider,

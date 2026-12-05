@@ -16,9 +16,7 @@ import (
 // mountForWriteProbe 挂一个只有单文件的最小同步根，返回根目录与清理函数。
 func mountForWriteProbe(t *testing.T) (string, func()) {
 	t.Helper()
-	if !Available() {
-		t.Skip("本机无 CfApi")
-	}
+	requireCFAPI(t)
 	root := t.TempDir()
 	content := []byte("original cloud content")
 
@@ -140,9 +138,7 @@ func TestLocalEditOnPlaceholderIsNotPropagated(t *testing.T) {
 //  2. 已水合内容**不变**；
 //  3. 元数据（大小）**跟着云端走**。
 func TestSyncIsRepeatableWithoutLosingContent(t *testing.T) {
-	if !Available() {
-		t.Skip("本机无 CfApi")
-	}
+	requireCFAPI(t)
 	root := t.TempDir()
 	content := []byte("original cloud content")
 	var cloudSize int64 = int64(len(content))

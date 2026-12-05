@@ -55,6 +55,7 @@ func TestPopulationSDKValues(t *testing.T) {
 // 子进程是硬超时边界：即便内核枚举或 Close 卡住，也不会拖死 go test。
 // 仅使用新建临时 CFAPI 根，绝不访问用户挂载根或 Shell namespace。
 func TestPopulationStandardEnumeration(t *testing.T) {
+	requireCFAPI(t)
 	if os.Getenv("EASYSHARE_POPULATION_CHILD") != "1" {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
@@ -72,9 +73,6 @@ func TestPopulationStandardEnumeration(t *testing.T) {
 			t.Fatal("子进程未完成真实 CFAPI 验证（不能把 skip 当通过）")
 		}
 		return
-	}
-	if !Available() {
-		t.Fatal("真实回归要求本机 CfApi 可用")
 	}
 	root := t.TempDir()
 	content := bytes.Repeat([]byte("cloud-only-data-"), 8192)
