@@ -20,7 +20,16 @@ if sys.version_info < (3, 10):
 print("Python", sys.version.split()[0])
 EOF
 
-if [[ "${1:-}" == "--venv" ]]; then
+USE_VENV=false
+INSTALL_AUDIO=false
+for option in "$@"; do
+  case "$option" in
+    --venv) USE_VENV=true ;;
+    --audio) INSTALL_AUDIO=true ;;
+    *) echo "未知参数：$option（支持 --venv --audio）" >&2; exit 2 ;;
+  esac
+done
+if "$USE_VENV"; then
   echo "== 2/4 创建虚拟环境 .venv =="
   "$PY" -m venv .venv
   # shellcheck disable=SC1091
@@ -32,12 +41,21 @@ fi
 
 echo "== 3/4 安装 minutecraft =="
 "$PY" -m pip install --quiet --upgrade pip
-"$PY" -m pip install -e .
+if "$INSTALL_AUDIO"; then
+  "$PY" -m pip install -e '.[asr,render]'
+else
+  "$PY" -m pip install -e '.[render]'
+fi
 
 echo "== 4/4 验证 =="
 "$PY" -m minutecraft --version
 
 echo
-echo "安装完成。下一步：配置 LLM 环境变量后运行"
-echo '  export MINUTECRAFT_LLM_BASE_URL=... MINUTECRAFT_LLM_API_KEY=... MINUTECRAFT_LLM_MODEL=...'
-echo "  minutecraft run <转写文件> --out ./out --json"
+echo "安装完成。Agent 模式无需 LLM key，按 SKILL.md 回答请求包："
+echo "  $PY -m minutecraft prepare meeting.txt -o out/request.json --style pastel-topics"
+echo "  $PY -m minutecraft finish out/request.json --answers out/answers.json --json"
+if "$INSTALL_AUDIO"; then
+  echo "已安装旧 transcribe 工具的可选依赖；纪要 prepare/run 只接收已有 TXT/JSON 转写。"
+else
+  echo "TXT/FunASR 已有转写可直接使用，不需要安装语音识别依赖。"
+fi

@@ -1,0 +1,164 @@
+{
+  "package": "minutes-from-transcript",
+  "date": "2026-10-22",
+  "package_revision": 2,
+  "default_style": "pastel-topics",
+  "featured_style": "pastel-topics",
+  "styles": [
+    "modern-business",
+    "formal-record",
+    "executive-brief",
+    "action-review",
+    "pastel-topics"
+  ],
+  "files": [
+    {
+      "path": "README.md",
+      "sha256": "ca21fb497a4e7ef53382c12404d18e6c8fcb61586eb2c8aceeec427a245c4768"
+    },
+    {
+      "path": "SKILL.md",
+      "sha256": "dd48bc2e817d2c7de284ea22c7bc939165bf85ca6f81070066c627d63e2bcca0"
+    },
+    {
+      "path": "examples/funasr-sample.json",
+      "sha256": "817908ef59b68ffc38d8eceec36fd53cf8d95d765c7823bb72597e61c06417e0"
+    },
+    {
+      "path": "examples/style-sample.json",
+      "sha256": "27241844ebd7a295e55bcd5aa7f80376bc26d66164a3601b73a8942086c7fa7e"
+    },
+    {
+      "path": "examples/示例转写.txt",
+      "sha256": "b1c3a56ec157f6a7a7d452a7fd3d183654909caa6cef810e201ce2a572e5d0f7"
+    },
+    {
+      "path": "references/audio-workflow.md",
+      "sha256": "90f4ca8300fc04c7e6a124895f650bb894bbfaf0cee372559a89029dce745dc8"
+    },
+    {
+      "path": "render/STYLE_GUIDE.md",
+      "sha256": "cd4d6a6f5b9ff3cc76e163fc7774872790d9807c429147ead253596d3783da3e"
+    },
+    {
+      "path": "render/TEMPLATES.md",
+      "sha256": "1ab46a54dbd836252858d8c7c1b17620d251d5bbe004a6f94d5dc21ee2c109fc"
+    },
+    {
+      "path": "render/gallery.html",
+      "sha256": "692119b4ca8f122da25164bd7954a6d8428252dcd18be6c4f7a439dbc736ed7b"
+    },
+    {
+      "path": "scripts/README.md",
+      "sha256": "d9183120beba237eb673240cd78c63f6b994a93e176186f0e8fb822169f837e9"
+    },
+    {
+      "path": "scripts/install.ps1",
+      "sha256": "441b4436afb5b8e70b623cf815b2675a1376373e4d4cbee7165d7c999b9f39f4"
+    },
+    {
+      "path": "scripts/install.sh",
+      "sha256": "80bf60d9af9a785e5ce0159d69e072a6a1d00c5260ac4782ba4154175ca36b2f"
+    },
+    {
+      "path": "scripts/minutecraft/__init__.py",
+      "sha256": "73132d3113bf123db878e500b17565e192ef8e350ffec44e5e8fc37ebabe80e5"
+    },
+    {
+      "path": "scripts/minutecraft/__main__.py",
+      "sha256": "b582fdf7e95016a17fc5614bf954a440e6749562899390095e98696f1af77a8e"
+    },
+    {
+      "path": "scripts/minutecraft/_asr_impl.py",
+      "sha256": "5af846a3b45c16782e7d992463fc55d005e140dd6f762860ac4b4c5654d9a927"
+    },
+    {
+      "path": "scripts/minutecraft/asr.py",
+      "sha256": "5f438530fdd9f993131ae4eb6e6ffeb19ff43f0a7b3a390f4fb8e5b9781f4e41"
+    },
+    {
+      "path": "scripts/minutecraft/audio.py",
+      "sha256": "12079f9bd98c57fb0393666a7363eb68be5268ca6b9211dabe257b1f2a1052b6"
+    },
+    {
+      "path": "scripts/minutecraft/cli.py",
+      "sha256": "80edc8e155173d8fe56188c88f1b8109cc8aa58095ded3b12da84e87194877ce"
+    },
+    {
+      "path": "scripts/minutecraft/docx/__init__.py",
+      "sha256": "d99c07742dab74d835085c007af52a79d1d0bd871030ee1cb935089041e8aec5"
+    },
+    {
+      "path": "scripts/minutecraft/docx/export.py",
+      "sha256": "370de6a075bffa5b2fd8dfb63f9a5a7956ecbbcbc6dbcaebb7077147a2cfdb68"
+    },
+    {
+      "path": "scripts/minutecraft/docx/visual.py",
+      "sha256": "d5948fdd1e757b558a1ba6b08805a2e800df000f4ab93f0cc2c0c9eaf3cfc065"
+    },
+    {
+      "path": "scripts/minutecraft/engine.py",
+      "sha256": "6472acb453ac9ac4143acbb62f6720935b907b54d40745f56478eac6a83e0fac"
+    },
+    {
+      "path": "scripts/minutecraft/mindmap_harness.py",
+      "sha256": "1bbe295c6c1393aed74827d781552eb91b1f556465cc20866570b51329056c74"
+    },
+    {
+      "path": "scripts/minutecraft/mobile.py",
+      "sha256": "5403cad9b03074f309c3999c26fda722b5dafe4668c924dafda1bd7e4dacce2b"
+    },
+    {
+      "path": "scripts/minutecraft/models.py",
+      "sha256": "da41f06b40bc178a86f4d105b4ba6d558244a4649a55439177adc28c3e0b75c6"
+    },
+    {
+      "path": "scripts/minutecraft/render.py",
+      "sha256": "ea8b8e5cddbb0a2a2146509d2e618bf12dd3f4e1811d05e99adc48b9cf0dd7a8"
+    },
+    {
+      "path": "scripts/minutecraft/report/layouts.js",
+      "sha256": "a44e63737d04ef208590fe17285f1ee443f86954051ff79d5391c46f8b399abb"
+    },
+    {
+      "path": "scripts/minutecraft/report/mobile.html",
+      "sha256": "fd78f2eabbac476dd7e9ca5d56c0805ec0a80b32c9bd88e14efe30a82243d694"
+    },
+    {
+      "path": "scripts/minutecraft/report/render_report.py",
+      "sha256": "e3837b7bc0fe207f0406391744d5ab9648e0daa4c0d6463fb04a02b603f6eca1"
+    },
+    {
+      "path": "scripts/minutecraft/report/report.html",
+      "sha256": "d23dd279bb2e5512565e8e96243f7edfbf1b20a56d356d0f25563eaf76c85b7e"
+    },
+    {
+      "path": "scripts/minutecraft/report/styles.css",
+      "sha256": "836199bf1d30821035daad1b1c872e23cbb0996041dcc792aae3d62afc0c2daa"
+    },
+    {
+      "path": "scripts/minutecraft/report/theme.css",
+      "sha256": "dd06f95c2ec73a04a499049a94ae27d9abffd889816fc06faaea3a2fbc4f1942"
+    },
+    {
+      "path": "scripts/minutecraft/styles.py",
+      "sha256": "0c8eddaeab8ace596dd05d908964d04c5e070b9bdfc4e5a0da68acb12494c247"
+    },
+    {
+      "path": "scripts/minutecraft/summarizer.py",
+      "sha256": "ecd3d1e629338118d8afe38f9425405ebd47220f75efccec02c1b2414144729a"
+    },
+    {
+      "path": "scripts/minutecraft/templates.py",
+      "sha256": "5187b987c29f542ec0cbebe25e979a805baea9f9e00cdc6852b090b92611651b"
+    },
+    {
+      "path": "scripts/minutecraft/transcript.py",
+      "sha256": "e27d4ba5d7c4ac99ab9a5b0e6fc0a10d7628e1833a47a71caae4fff4a8e2063c"
+    },
+    {
+      "path": "scripts/pyproject.toml",
+      "sha256": "01dee77b9af43780b3a5aa664c60913dfb799151d78245f1cebe02087161e158"
+    }
+  ]
+}

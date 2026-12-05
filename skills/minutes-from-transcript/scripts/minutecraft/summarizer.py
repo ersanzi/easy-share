@@ -54,45 +54,27 @@ def _visual_prompt(template: dict | None) -> str:
     )
 
 
-def _template_prompt(template: dict | None, with_keywords: bool = False,
-                     with_chapters: bool = True, with_mindmap: bool = True) -> str:
-    """按模板生成 sections 结构指令；默认模板走旧版固定字段（纪要/要点），避免回归。
-
-    `with_keywords=True` 时把 `keywords` 一并要在这个回答里——关键词本来只要 8-10 个词，
-    单独跑一次调用要重发一整份转写，在 Agent 场景里等于多一个来回（一次工具调用几十秒）。
-    合并后由 `_parse` 取出，`finish` 仍然接受单独补答的 `answers.keywords`。
-
-    `with_chapters=False` / `with_mindmap=False` 用于「议题已另答」的两步走：这两个字段
-    都能从 `topics` 无损派生（标题/起止/gist + 分节要点），再让模型写一遍等于白烧一遍
-    output token —— 而宿主 Agent 慢就慢在 output token 上。
-    """
-    keywords_shape = (
-        '"keywords": ["关键词", "按重要性从高到低，6-10 个名词或短短语，每个不超过 10 字"], '
-        if with_keywords
-        else ""
-    )
+def _template_prompt(template: dict | None) -> str:
+    """按模板生成 sections 结构指令；默认模板走旧版固定字段（纪要/要点），避免回归。"""
     chapters_shape = (
         '"chapters": [{"title": "章节标题", "start": "mm:ss", "end": "mm:ss", "gist": "一句话内容概括"}], '
-        if with_chapters
-        else ""
     )
     insights_shape = (
         '"insights": ["AI 洞察 2-4 条，每条 40 字内：给出转写里没有明写、由内容推出的判断或风险"], '
         '"quote_kp": {"speaker": "核心发言人（用转写里的说话人名）", "points": ["该发言人的观点，2-4 条"], '
         '"quotes": ["该发言人的原文引用，1-2 句，必须逐字来自转写"]}, '
     )
-    mindmap_shape = ', "mindmap": "..."' if with_mindmap else ""
     if not template or template.get("id") == "meeting-minutes":
         return (
             '{"minutes": "400字以内的会议纪要，按议题归纳，保留数据与结论", '
             '"key_points": ["讨论要点，每条一句话，保留数据/数字/期限"], '
-            + keywords_shape + chapters_shape + insights_shape +
-            '"todos": [...]' + mindmap_shape + '}'
+            + chapters_shape + insights_shape +
+            '"todos": [...], "mindmap": "..."}'
         )
     return (
         '{"sections": [{"title": "小节标题", "content": "本节内容：要么是连贯段落，要么是多行以 `- ` 开头的列表"}], '
-        + keywords_shape + chapters_shape + insights_shape +
-        '"todos": [...]' + mindmap_shape + '}\n'
+        + chapters_shape + insights_shape +
+        '"todos": [...], "mindmap": "..."}\n'
         f"sections 按以下结构组织（小节标题与顺序遵循）：{template.get('sections')}"
     )
 
@@ -101,16 +83,14 @@ _SYSTEM_PROMPT_HEAD = (
     "你是企业会议纪要助手。根据带说话人标签的会议转写，输出严格的 JSON 对象。JSON 形状为：\n"
 )
 
-_TAIL_TODOS = (
+_SYSTEM_PROMPT_TAIL = (
     '\ntodos 形如 [{"task": "待办事项", "owner_hint": "负责人或空字符串", "due_hint": "期限或空字符串"}]，'
     "任何模板都必须提取待办。\n"
-)
-_TAIL_CHAPTERS = (
     'chapters 是智能切片：把转写按话题切成 3-8 段，start/end 直接抄转写行里的 [mm:ss] 时间戳'
     "（start 为该话题第一句的时间，end 为下一话题第一句的时间或最后一句时间）；"
     "title 10 字以内概括话题，gist 一句话说明这段聊了什么；按时间顺序排列、不重叠。\n"
-)
-_TAIL_MINDMAP = (
+    + _visual_prompt(None)
+    + "\n"
     'mindmap 是会议结构的 markdown 层级大纲：第一行 "# 会议主题"；二级 "## 议题/模块"'
     "（按会议实际议题划分）；三级 \"- 要点\"；四级 \"  - 补充细节\"（可选）。要求：\n"
     "1. 总节点 15-40 个，宁可信息完整也不要干瘪；\n"
@@ -118,21 +98,10 @@ _TAIL_MINDMAP = (
     "3. 结论与待办单独成支；\n"
     "4. 只依据转写内容，不编造。"
 )
-_SYSTEM_PROMPT_TAIL = _TAIL_TODOS + _TAIL_CHAPTERS + _visual_prompt(None) + "\n" + _TAIL_MINDMAP
-
-# 议题已单独成请求时，这两项由 `chapters_from_topics` / `mindmap_from_topics` 派生：
-# 提示词里既不给形状也不给写作规范，避免模型又写一遍（实测这两项占 summary 输出约 1/3）。
-_DERIVE_NOTE = "\nchapters 与 mindmap 由报告议题结果派生，本次**不要输出**这两个字段。\n"
 
 
-def _system_prompt(template: dict | None, with_keywords: bool = False,
-                   derive_from_topics: bool = False) -> str:
-    if derive_from_topics:
-        tail = _TAIL_TODOS + _DERIVE_NOTE + _visual_prompt(None) + "\n"
-        return _SYSTEM_PROMPT_HEAD + _template_prompt(
-            template, with_keywords, with_chapters=False, with_mindmap=False
-        ) + tail
-    return _SYSTEM_PROMPT_HEAD + _template_prompt(template, with_keywords) + _SYSTEM_PROMPT_TAIL
+def _system_prompt(template: dict | None) -> str:
+    return _SYSTEM_PROMPT_HEAD + _template_prompt(template) + _SYSTEM_PROMPT_TAIL
 
 
 
@@ -229,11 +198,6 @@ def _parse_mmss(value) -> int | None:
     for part in parts:
         seconds = seconds * 60 + int(part)
     return seconds
-
-
-def _format_mmss(seconds: int) -> str:
-    minutes, rest = divmod(max(int(seconds), 0), 60)
-    return f"{minutes:02d}:{rest:02d}"
 
 
 def _parse_chapters(raw) -> list[dict]:
@@ -341,67 +305,6 @@ def _parse_topics(raw) -> list[dict] | None:
             nxt = topics[index + 1]["start"] if index + 1 < len(topics) else topic["start"]
             topic["end"] = max(nxt, topic["start"])
     return topics[:10]
-
-
-def chapters_from_topics(topics: list[dict]) -> list[dict]:
-    """报告议题 → 导航章节。
-
-    议题的 title/start/end/gist 与章节同构，而且分得比模型另写一遍更准（同一份转写、
-    同一套时间轴）。归一仍走 `_parse_chapters`，坏项过滤与 end 补齐逻辑保持一致。
-    """
-    return _parse_chapters([
-        {
-            "title": topic.get("title") or "",
-            "start": topic.get("start"),
-            "end": topic.get("end"),
-            "gist": topic.get("gist") or "",
-        }
-        for topic in topics or []
-    ])
-
-
-def mindmap_from_topics(meeting_title: str, topics: list[dict], todos: list[dict] | None = None,
-                        insights: list[str] | None = None) -> str:
-    """报告议题 → markdown 层级大纲（`## 议题` → `- 分组` → `  - 要点`）。
-
-    分节里的 group 本身就是「判断或做法」，比让模型再压缩一遍更具体；待办/洞察单独成支，
-    与提示词里对导图的要求（结论与待办单独成支）一致。
-    """
-    lines: list[str] = [f"# {meeting_title or '会议纪要'}"]
-    for topic in topics or []:
-        title = str(topic.get("title") or "").strip()
-        if not title:
-            continue
-        lines.append(f"## {title}")
-        wrote = False
-        for section in topic.get("sections") or []:
-            for group in section.get("groups") or []:
-                group_title = str(group.get("title") or "").strip()
-                items = [str(item).strip() for item in (group.get("items") or []) if str(item).strip()]
-                if group_title:
-                    lines.append(f"- {group_title}")
-                    lines.extend(f"  - {item}" for item in items[:3])
-                    wrote = True
-                else:
-                    # 弱模型只给 bullets 时没有小标题，直接挂在议题下
-                    lines.extend(f"- {item}" for item in items[:4])
-                    wrote = True
-        if not wrote:
-            gist = str(topic.get("gist") or "").strip()
-            if gist:
-                lines.append(f"- {gist}")
-    if todos:
-        lines.append("## 待办")
-        for todo in todos:
-            task = str(todo.get("task") or "").strip()
-            if not task:
-                continue
-            suffix = "，".join(value for value in (todo.get("owner_hint"), todo.get("due_hint")) if value)
-            lines.append(f"- {task}" + (f"（{suffix}）" if suffix else ""))
-    if insights:
-        lines.append("## 洞察")
-        lines.extend(f"- {insight}" for insight in insights if insight)
-    return "\n".join(lines)
 
 
 def _extract_last_json(text: str) -> dict | None:
@@ -566,14 +469,9 @@ def _create_with_retry(client, **kwargs):
     `reasoning_effort` 做**能力探测**：不同中转/方言对这个字段的支持不一致，
     端点明确抗议时剥掉它重试一次（退回模型默认思考档），而不是让整份纪要挂掉——
     提速是锦上添花，不能因为省 3 分钟而把一次本该成功的生成打成失败。
-
-    调用方可用 `_max_attempts` 参数收紧重试次数：会中快检这类**秒级**路径不能跟着整份纪要的退避链走——
-    实测上游 503 时 0.5/1/2/4/8/16s 的退避能把一次快检拖到 120s+，远超调用方等待上限。
     """
-    max_attempts = kwargs.pop("_max_attempts", None) or _RETRY_ATTEMPTS
-    max_attempts = max(1, int(max_attempts))
     last: Exception | None = None
-    for attempt in range(max_attempts):
+    for attempt in range(max(_RETRY_ATTEMPTS, 1)):
         try:
             return client.chat.completions.create(**kwargs)
         except Exception as exc:  # noqa: BLE001 - 分类在下面判定
@@ -582,11 +480,11 @@ def _create_with_retry(client, **kwargs):
                 logger.info("端点不接受 reasoning_effort（%s），退回默认思考档重试", type(exc).__name__)
                 kwargs = {key: value for key, value in kwargs.items() if key != "reasoning_effort"}
                 continue
-            if not _is_retryable(exc) or attempt >= max_attempts - 1:
+            if not _is_retryable(exc) or attempt >= _RETRY_ATTEMPTS - 1:
                 raise
             delay = _RETRY_BASE_SECONDS * (2**attempt)
             logger.warning("LLM 调用失败（可重试）：%s，%.1fs 后重试（%d/%d）",
-                           type(exc).__name__, delay, attempt + 1, max_attempts - 1)
+                           type(exc).__name__, delay, attempt + 1, _RETRY_ATTEMPTS - 1)
             time.sleep(delay)
     assert last is not None
     raise last
@@ -647,14 +545,12 @@ class MeetingSummarizer:
     def configured(self) -> bool:
         return bool(self._base_url and self._api_key and self._model)
 
-    def ask_json(self, system: str, user: str, max_tokens: int = 8192, max_attempts: int | None = None) -> dict | None:
+    def ask_json(self, system: str, user: str, max_tokens: int = 8192) -> dict | None:
         """通用 LLM JSON 询问器（供导图 harness 等多阶段管线复用）。失败返回 None。
 
         `max_tokens` 可调：推理型模型（如 deepseek-v4-flash）有思考 token 与输出 token 共享
         同一个上限，要求产出特别长时（议题 × 分节 × 分组）必须放宽，否则会得到
         `finish_reason=length` 且 `content` 为空——**看起来像限流，实际是预算耗尽**。
-
-        `max_attempts` 可调：会中快检这类秒级路径只给 1~2 次，别让退避链把一次快检拖成两分钟。
         """
         if not self.configured:
             return None
@@ -669,7 +565,6 @@ class MeetingSummarizer:
                 ],
                 temperature=0.2,
                 max_tokens=max_tokens,
-                _max_attempts=max_attempts,
                 **self._level(user),
             )
             raw = (response.choices[0].message.content or "").strip()
@@ -743,45 +638,6 @@ class MeetingSummarizer:
                 points.append(text)
         return points[:6]
 
-    # --- 会中快检（对标钉钉「实时问答/事实核对」：只针对刚说完的一小段话） ---
-
-    _LIVE_CHECK_SYSTEM = (
-        "你是会议现场的事实核对助理。用户会给一段**刚说出口的会议片段**（可能因为语音识别而断句不全），"
-        "请核对其中值得当众提醒的事实性问题，输出严格 JSON 对象：\n"
-        '{"verdict": "ok|attention|unclear", "note": "一句话结论", "points": ["提示1"]}\n'
-        "规则：\n"
-        "1. 只核对**可验证的事实**：数字/金额/日期/期限是否与片段内其他说法冲突、人名职务是否有明显出入、"
-        "与常识明显矛盾的因果或定义；不做观点评价，不做建议。\n"
-        "2. 没有发现问题就返回 verdict=ok、points 为空数组，不要为了填满而编造。\n"
-        '3. 片段过短（不足 8 个字）或语义不完整时返回 verdict=unclear。\n'
-        "4. note 不超过 40 字，points 最多 3 条、每条不超过 30 字，只依据片段本身，不引入外部资料，不编造。"
-    )
-
-    def live_check(self, material: str) -> dict | None:
-        """对刚上屏的一段话做事实快检；LLM 未配置/失败返回 None（调用方按「暂不可用」展示）。"""
-        if not self.configured or len(material.strip()) < 8:
-            return None
-        # 只给 1 次：快检要的是「几秒内有答案」，上游挂了就该立刻说不可用，
-        # 不能跟着整份纪要的退避链一起等（实测能把 1 次快检拖到两分钟以上）。
-        parsed = self.ask_json(
-            self._LIVE_CHECK_SYSTEM, "刚上屏的片段如下：\n" + material[-1200:], max_tokens=800, max_attempts=1
-        )
-        if not isinstance(parsed, dict):
-            return None
-        verdict = str(parsed.get("verdict") or "").strip().lower()
-        if verdict not in ("ok", "attention", "unclear"):
-            verdict = "unclear"
-        points: list[str] = []
-        for item in parsed.get("points") or []:
-            text = " ".join(str(item or "").split())[:40]
-            if text and text not in points:
-                points.append(text)
-        return {
-            "verdict": verdict,
-            "note": " ".join(str(parsed.get("note") or "").split())[:80],
-            "points": points[:3],
-        }
-
     # --- 关键词（对标钉钉 queryKeywords：独立一次调用，可单独补跑，与总结互不牵连） ---
 
     _KEYWORDS_SYSTEM = (
@@ -846,46 +702,10 @@ class MeetingSummarizer:
     # 可用环境变量覆盖，端点不支持时自动回退 8192。
     _TOPICS_MAX_TOKENS = _TOPICS_MAX_TOKENS_DEFAULT
 
-    # 精简档（`--density concise` / auto 判到吞吐低时启用）：**只收议题正文**，summary 纪要不动。
-    # 与上面那份的差别全在「条数与句长」，重点口径一字不少——结论、数字、期限、责任人、
-    # `warm` 高亮、反引号数字、空标题禁令、不编造，全部保留；砍掉的是过程叙述与发言复述。
-    # 为什么这一刀有效：宿主的墙钟几乎全花在输出上（实测一次 59 分钟会的 summary 腿
-    # 9604 字节 / 13.5 分钟 ≈ 12 字节/秒），正文从单议题 800-1400 字收到 200-400 字，
-    # 就是同一条腿的输出时间按同比例缩短；档位由 `engine.resolve_density` 按实测吞吐判。
-    _TOPICS_SYSTEM_LEAN = (
-        "你是企业会议纪要编辑。把带说话人标签的会议转写整理成一份**按议题组织的精简报告**："
-        "条目少、但每条都是重点。输出严格 JSON 对象，形状为：\n"
-        '{"topics": [{"title": "议题名", "start": "mm:ss", "end": "mm:ss", '
-        '"gist": "一句话摘要", "focus": ["本段讨论聚焦于…"], '
-        '"sections": [{"title": "分节名", "groups": [{"title": "看法或子标题", "items": ["要点"]}]}], '
-        '"insights": ["针对本议题的判断"]}]}\n'
-        "口径：\n"
-        "1. topics 按时间先后排列，切到 4-8 个议题（一场会聊了几件事就切几个）；title 6-14 字；\n"
-        "2. start/end 直接抄转写行里的 [mm:ss]，不重叠、不留空档；\n"
-        "3. gist 一句话说明这个议题谈出了什么（30 字内），写结论不写过程；\n"
-        "4. focus **只 1 条**，≤60 字，一句话说清「聚焦什么 + 结论是什么」；"
-        "需要强调的关键词用 <span class=\"warm\">词</span> 包起来，最多标 2 个；\n"
-        "5. **篇幅收紧**：sections 1-2 个（议题 <5 分钟只给 1 个），每个 section 下 groups 1-2 个，"
-        "每组 items 1-2 条；group.title 6-20 字，写一个**判断或做法**"
-        "（如「SSL 证书无法证明具体算法」），不要写「讨论情况」「其他」这类空标题；\n"
-        "6. items 每条 **≤45 字**，且必须是**结论 / 数字 / 期限 / 责任人 / 依据**之一；"
-        "过程叙述、谁说了什么、「大家讨论了…」这类一律不写；"
-        "具体数字、期限、系统名、文件名用反引号包起来（如 `RSA 2048`、`6 个月`），数字必须来自转写；\n"
-        "7. insights 0-1 条，≤40 字，只写从转写推得出来但没被明说的判断或风险；没有就不写；\n"
-        "8. **宁少不凑**：单个议题正文 200-400 字就够，凑数的分节比缺一节更糟；"
-        "只依据转写内容，**不编造**，没有细节支撑的论点不写。"
-    )
-
-    def topics_request(self, transcript: str, *, dense: bool = True) -> dict:
-        """组装报告议题请求（可选步骤；失败只影响长图正文，不影响纪要）。
-
-        `dense=False` 走精简档：条数与句长收紧，重点口径不变。
-        """
+    def topics_request(self, transcript: str) -> dict:
+        """组装报告议题请求（可选步骤；失败只影响长图正文，不影响纪要）。"""
         material = transcript if len(transcript) <= self._TOPICS_LIMIT else transcript[: self._TOPICS_LIMIT]
-        return {
-            "system": self._TOPICS_SYSTEM if dense else self._TOPICS_SYSTEM_LEAN,
-            "user": "会议转写如下：\n" + material,
-        }
+        return {"system": self._TOPICS_SYSTEM, "user": "会议转写如下：\n" + material}
 
     def topics_from_answer(self, answer: str) -> list[dict] | None:
         """解析议题回答（原始文本，含 ``` 围栏也能吃）。不可解析返回 None。"""
@@ -893,118 +713,6 @@ class MeetingSummarizer:
         if not parsed:
             return None
         return _parse_topics(parsed.get("topics"))
-
-    # --- 两阶段议题（长会用）：先切大纲，再按议题并行扩写 ---
-    #
-    # 单次 topics 调用的耗时随会议时长线性上涨（82 分钟约 4-5 分钟），而且输出越长越容易
-    # 被 token 上限截断。拆成「大纲（短输出）+ 每议题只看自己的时间窗（短输入短输出）」后，
-    # 支持并发的宿主可以把扩写全部并行，墙钟时间从「一场会一次长调用」降到
-    # 「大纲 + 最慢的一个议题」。代价是多一个来回，所以默认关闭（`--split-topics`）。
-
-    _TOPICS_OUTLINE_SYSTEM = (
-        "你是企业会议纪要编辑。这次只做议题切分，**不写正文**。输出严格 JSON 对象，形状为：\n"
-        '{"topics": [{"title": "议题名", "start": "mm:ss", "end": "mm:ss", "gist": "一句话摘要"}]}\n'
-        "口径：\n"
-        "1. 按时间先后切到 4-8 个议题（一场会聊了几件事就切几个，不要合并成两三块，"
-        "也不要拆到一句话一个）；title 6-14 字，动词或名词短语；\n"
-        "2. start/end 直接抄转写行里的 [mm:ss]，start 为该议题第一句的时间，"
-        "end 为下一个议题的第一句或最后一句；不重叠、不留空档；\n"
-        "3. gist 30 字内说明这个议题谈出了什么，写结论不写过程；\n"
-        "4. 只输出 topics 清单，**不要** focus / sections / insights（正文下一步再写）。"
-    )
-
-    _TOPIC_EXPAND_SYSTEM = (
-        "你是企业会议纪要编辑。下面是会议中**某一个议题**的转写片段（前后可能带少量上下文），"
-        "请只为这个议题写报告正文。输出严格 JSON 对象，形状为：\n"
-        '{"focus": ["本段讨论聚焦于…"], '
-        '"sections": [{"title": "分节名", "groups": [{"title": "看法或子标题", "items": ["要点"]}]}], '
-        '"insights": ["针对本议题的判断"]}\n'
-        "口径：\n"
-        "1. focus 2-3 条，每条 50-110 字，依次说明「讨论聚焦什么 / 核心矛盾或要求是什么 / "
-        "结论或动作是什么」；**需要强调的关键词**用 <span class=\"warm\">词</span> 包起来，每条最多标 2 个；\n"
-        "2. **篇幅按议题时长给足**：\n"
-        "   - 议题时长 ≥ 10 分钟：sections 2-4 个，每个 section 下 groups 2-4 个；\n"
-        "   - 议题时长 3-10 分钟：sections 1-2 个，每个 section 下 groups 2-3 个；\n"
-        "   - 议题时长 < 3 分钟：sections 1 个、groups 1-2 个即可，**别为了凑数编**；\n"
-        "3. group.title 6-20 字，写一个**判断或做法**（如「SSL 证书无法证明具体算法」），"
-        "不要写「讨论情况」「其他」这类空标题；\n"
-        "4. items 每组 2-3 条，每条 30-90 字的**完整句子**——谁、做了什么、什么后果、依据是什么，"
-        "不要写光秃秃的名词短语；句中的具体数字、期限、系统名、文件名用反引号包起来"
-        "（如 `RSA 2048`、`6 个月`），数字必须来自转写；\n"
-        "5. insights 可选 0-2 条，只写从转写推得出来但没被明说的判断或风险；\n"
-        "6. 只依据给定片段，**不编造**；区间外内容只作上下文，不要为它生成分节。"
-    )
-
-    def topics_outline_request(self, transcript: str) -> dict:
-        """第一阶段：只切议题大纲（输出很短，通常几十秒）。
-
-        大纲腿与密度档无关——它本来就不写正文，两条路的输出量一样。
-        """
-        material = transcript if len(transcript) <= self._TOPICS_LIMIT else transcript[: self._TOPICS_LIMIT]
-        return {"system": self._TOPICS_OUTLINE_SYSTEM, "user": "会议转写如下：\n" + material}
-
-    # 精简档的逐议题扩写（配合 `_TOPICS_SYSTEM_LEAN` 同一口径）。
-    # 与 `_TOPIC_EXPAND_SYSTEM` 共享「warm 高亮 / 反引号数字 / 不编造 / 区间外不生成分节」四条，
-    # 只把分节、分组、条数、句长收下来——`test_both_expand_prompts_keep_the_shared_invariants` 钉住。
-    _TOPIC_EXPAND_SYSTEM_LEAN = (
-        "你是企业会议纪要编辑。下面是会议中**某一个议题**的转写片段（前后可能带少量上下文），"
-        "请只为这个议题写**精简版**报告正文：条目少、但每条都是重点。输出严格 JSON 对象，形状为：\n"
-        '{"focus": ["本段讨论聚焦于…"], '
-        '"sections": [{"title": "分节名", "groups": [{"title": "看法或子标题", "items": ["要点"]}]}], '
-        '"insights": ["针对本议题的判断"]}\n'
-        "口径：\n"
-        "1. focus **只 1 条**，≤60 字，一句话说清「聚焦什么 + 结论是什么」；"
-        "**需要强调的关键词**用 <span class=\"warm\">词</span> 包起来，最多标 2 个；\n"
-        "2. **篇幅收紧**：sections 1-2 个（议题 <5 分钟只给 1 个），每个 section 下 groups 1-2 个；\n"
-        "3. group.title 6-20 字，写一个**判断或做法**，不要写「讨论情况」「其他」这类空标题；\n"
-        "4. items 每组 **1-2 条**、每条 **≤45 字**，且必须是**结论 / 数字 / 期限 / 责任人 / 依据**之一；"
-        "过程叙述、谁说了什么一律不写；句中的具体数字、期限、系统名、文件名用反引号包起来"
-        "（如 `RSA 2048`、`6 个月`），数字必须来自转写；\n"
-        "5. insights 0-1 条，≤40 字，只写从转写推得出来但没被明说的判断或风险；\n"
-        "6. **宁少不凑**：这个议题的正文 200-400 字就够，凑数的分节比缺一节更糟；\n"
-        "7. 只依据给定片段，**不编造**；区间外内容只作上下文，不要为它生成分节。"
-    )
-
-    def topic_expand_request(self, topic: dict, transcript: str, index: int, total: int,
-                             *, dense: bool = True) -> dict:
-        """第二阶段：只扩写一个议题；输入是切片后的转写，输出只有正文三件套。
-
-        `dense=False` 用精简档口径——同样的重点要求，条数与句长收下来。
-        """
-        start = int(topic.get("start") or 0)
-        end = int(topic.get("end") or start)
-        user = (
-            f"议题 {index}/{total}：{topic.get('title') or ''}"
-            f"（{_format_mmss(start)}–{_format_mmss(end)}）\n"
-            f"议题摘要：{topic.get('gist') or '（无）'}\n"
-            "转写片段如下：\n" + transcript
-        )
-        return {
-            "system": self._TOPIC_EXPAND_SYSTEM if dense else self._TOPIC_EXPAND_SYSTEM_LEAN,
-            "user": user,
-        }
-
-    def topic_body_from_answer(self, answer: str, *, title: str = "", start: int = 0,
-                               end: int = 0) -> dict | None:
-        """解析单个议题的扩写回答；缺 title/start/end 时用大纲里的值补上。
-
-        模型很容易只回正文（`{"sections": ...}`），而 `_parse_topics` 要求 title 才收，
-        所以这里先补字段再归一，避免「答得挺好但整段被丢」。
-        """
-        parsed = _parse_json_object(answer)
-        if not parsed:
-            return None
-        item = parsed.get("topic") if isinstance(parsed.get("topic"), dict) else parsed
-        if isinstance(parsed.get("topics"), list) and parsed["topics"]:
-            item = parsed["topics"][0]
-        if not isinstance(item, dict):
-            return None
-        item = dict(item)
-        item["title"] = item.get("title") or title
-        item["start"] = item.get("start") if item.get("start") is not None else start
-        item["end"] = item.get("end") if item.get("end") is not None else end
-        normalized = _parse_topics([item])
-        return normalized[0] if normalized else None
 
     def extract_topics(self, transcript: str) -> list[dict] | None:
         """在线路径：独立一次调用产出议题结构；未配置/失败返回 None（调用方回退旧渲染）。"""
@@ -1032,18 +740,10 @@ class MeetingSummarizer:
     # 这是 skill 化的关键：Agent 本来就有模型能力，不该再要一把 key 或一套端点配置。
     # 本模块只负责「组装请求」与「解析回答」两端，中间那次模型调用由上层完成。
 
-    def build_request(self, transcript: str, template: dict | None = None,
-                      with_keywords: bool = False, derive_from_topics: bool = False) -> dict:
-        """组装总结请求 {"system", "user"}，可直接喂给任何 OpenAI 兼容的 chat 接口。
-
-        `with_keywords=True` 时提示词里多要一个 `keywords` 字段：关键词与纪要走同一次
-        调用，Agent 少发一次请求、少发一遍转写。`finish` 从 summary 回答里取用。
-
-        `derive_from_topics=True` 时不再要 `chapters` / `mindmap`：`finish` 会用
-        `answers.topics` 派生，保持产物字段齐全但少写约三分之一的 output token。
-        """
+    def build_request(self, transcript: str, template: dict | None = None) -> dict:
+        """组装总结请求 {"system", "user"}，可直接喂给任何 OpenAI 兼容的 chat 接口。"""
         return {
-            "system": _system_prompt(template, with_keywords, derive_from_topics=derive_from_topics),
+            "system": _system_prompt(template),
             "user": "会议转写如下：\n" + transcript,
         }
 
@@ -1172,8 +872,4 @@ class MeetingSummarizer:
         quote_kp = _parse_quote_kp(parsed.get("quote_kp"))
         if quote_kp:
             result["quote_kp"] = quote_kp
-        # 关键词可能在同一次 summary 回答里（prepare 默认合并），单独调用时则为空
-        keywords = _normalize_keywords(parsed.get("keywords"))
-        if keywords:
-            result["keywords"] = keywords
         return result

@@ -26,15 +26,21 @@ dependencies = [
 [project.optional-dependencies]
 # 可选：长网页报告分段截图后要拼接（只有超过单次截图上限的长报告才会用到）
 render = ["pillow>=10"]
-# 可选：手上就是 wav 时顺带转写（FunASR）。内核本身不依赖它。
+# 可选：MP3/WAV 等录音经 PyAV 解码，再由本地 FunASR 转写。
 asr = [
     "torch>=2.2",
     "torchaudio>=2.2",
     "funasr>=1.1",
     "modelscope>=1.17",
-    "numpy>=1.26",
+    # PyTorch 2.2/2.3 与 NumPy 2 的二进制接口不兼容，使用已验证的 1.26 系列。
+    "numpy>=1.26,<2",
+    "scipy>=1.11,<1.14",
+    "librosa>=0.10.2,<0.12",
+    "transformers>=4.41,<4.50",
+    "av>=12",
+    "soundfile>=0.12",
 ]
-dev = ["pytest>=8"]
+dev = ["pytest>=8", "pypdf>=4"]
 
 [project.scripts]
 minutecraft = "minutecraft.cli:main"
@@ -45,7 +51,8 @@ include = ["minutecraft*"]
 # report.html 是数据文件（不是 .py），不声明就不会被装进 wheel/sdist，
 # 装上之后 `minutecraft render` 会报「模板不存在」。
 [tool.setuptools.package-data]
-minutecraft = ["report/*.html"]
+minutecraft = ["report/*.html", "report/*.css", "report/*.js"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = ["browser: 使用本机 Chrome/Edge 与 pypdf 检查实际 PDF 排版"]
