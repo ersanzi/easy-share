@@ -109,6 +109,11 @@ class BuildContracts(unittest.TestCase):
             (root / 'build/bin').mkdir(parents=True)
             (root / 'gopath/bin').mkdir(parents=True)
             shutil.copy2(REPO / 'scripts/build.ps1', root / 'scripts/build.ps1')
+            # 编排用例的 Wails 与二进制都是替身，因此版本闸门也由独立脚本替身接入。
+            # 真正 PE 资源的读回由 Windows 打包 CI 执行；这里验证闸门被调用且失败向上传播。
+            (root / 'scripts/check-windows-product-version.ps1').write_text(
+                "if ($env:BUILD_FIXTURE_BAD_VERSION -eq '1') { throw 'Fixture product version mismatch' }\n"
+                "Write-Output 'Fixture product version verified'\n", encoding='utf-8-sig')
             for name in ['easyshare.exe', 'easyshare-core.exe', 'EasyShare-amd64-installer.exe']:
                 item = root / 'build/bin' / name
                 item.write_bytes(b'old')
@@ -133,7 +138,8 @@ function node {{ $global:LASTEXITCODE=0 }}
 function npm {{ $global:LASTEXITCODE=0 }}
 function go {{ {go_body} }}
 {nsis}
-$env:BUILD_FIXTURE_FRESH = '{1 if mode == 'fresh' else 0}'
+$env:BUILD_FIXTURE_FRESH = '{1 if mode in ('fresh', 'bad-version') else 0}'
+$env:BUILD_FIXTURE_BAD_VERSION = '{1 if mode == 'bad-version' else 0}'
 try {{ & '{quoted_root}/scripts/build.ps1'; exit $LASTEXITCODE }}
 catch {{ Write-Output $_.Exception.Message; exit 1 }}
 """
@@ -158,6 +164,14 @@ catch {{ Write-Output $_.Exception.Message; exit 1 }}
         code, output, artifact = self.scenario('fresh')
         self.assertEqual(code, 0, output)
         self.assertEqual(artifact, b'new')
+        self.assertIn('Fixture product version verified', output)
+
+    def test_bad_product_version_never_reports_build_success(self):
+        code, output, artifact = self.scenario('bad-version')
+        self.assertNotEqual(code, 0)
+        self.assertEqual(artifact, b'new')
+        self.assertIn('Fixture product version mismatch', output)
+        self.assertNotIn('EasyShare build completed.', output)
 
 
 if __name__ == '__main__':
