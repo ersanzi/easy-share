@@ -376,18 +376,18 @@ func (a *App) assertSpaceWritable(space string) error {
 	if err != nil {
 		return err
 	}
-	want := account.SpacePersonal
-	if space == drive.SpaceShared {
-		want = account.SpaceShared
+	if err := validateDriveSpace(space); err != nil {
+		return err
 	}
 	for _, s := range spaces {
-		if s.SpaceType != want {
+		matched := space == drive.SpacePersonal && s.SpaceType == account.SpacePersonal || space == drive.SpaceShared && s.SpaceType == account.SpaceShared || space == s.SpaceID && (s.SpaceType == account.SpaceDepartment || s.SpaceType == account.SpaceTeam)
+		if !matched || s.Status != "0" {
 			continue
 		}
 		if s.QuotaBytes == account.QuotaUnset {
 			return fmt.Errorf("尚未分配容量，请联系管理员开通")
 		}
-		if want == account.SpaceShared && s.Permission != account.PermWrite {
+		if s.Permission != "owner" && s.Permission != account.PermWrite && s.Permission != "manage" {
 			return fmt.Errorf("只有只读权限，不能上传")
 		}
 		return nil

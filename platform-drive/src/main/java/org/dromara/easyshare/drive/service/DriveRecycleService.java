@@ -1,5 +1,7 @@
 package org.dromara.easyshare.drive.service;
 
+import org.dromara.easyshare.drive.DriveScope;
+
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import lombok.RequiredArgsConstructor;
@@ -46,8 +48,9 @@ public class DriveRecycleService {
 
     /** 删除先复制并核验所有正文，再在同一目录事务内软删；对象失败不会提交目录状态。 */
     @Transactional(rollbackFor = Exception.class)
-    public Result recycle(String space, Long owner, Long user, Long fileId, String rawPath,
+    public Result recycle(String rawSpace, Long owner, Long user, Long fileId, String rawPath,
                           Long expectedVersion, String operationId, boolean recursive) {
+        String space = DriveScope.fileType(rawSpace);
         requireSpace(space, owner, user);
         writes.begin(user);
         batches.lockSpace(space, owner);
@@ -180,7 +183,8 @@ public class DriveRecycleService {
 
     /** 还原准确批次；旧条目必须另行证明正文身份，不能假称缺失快照完整。 */
     @Transactional(rollbackFor = Exception.class)
-    public Result restore(String space, Long owner, Long user, Long fileId) {
+    public Result restore(String rawSpace, Long owner, Long user, Long fileId) {
+        String space = DriveScope.fileType(rawSpace);
         requireSpace(space, owner, user);
         writes.begin(user);
         batches.lockSpace(space, owner);
@@ -199,7 +203,7 @@ public class DriveRecycleService {
         String prefix = prefix(space, owner);
         for (EsFile row : members) {
             if (!EsFile.STATE_RECYCLED.equals(row.getState())) { throw new ServiceException("批次状态已变化"); }
-            if (EsFile.TYPE_SHARED.equals(space)) { roles.assertManage(row, user); }
+            if (EsFile.TYPE_SHARED.equals(space)) { roles.assertRecycleManage(row, user); }
             assertRestoreDestination(space, owner, row, members);
             FileVersionService.nextVersion(row);
             if (!row.directoryEntry()) {
@@ -234,7 +238,8 @@ public class DriveRecycleService {
     }
 
     /** 查询仅限当前空间和操作者，网络超时后用原operationId核对真实结果。 */
-    public Result operation(String space, Long owner, Long user, String operationId) {
+    public Result operation(String rawSpace, Long owner, Long user, String operationId) {
+        String space = DriveScope.fileType(rawSpace);
         requireSpace(space, owner, user);
         EsRecycleBatch batch = byOperation(space, owner, user, DriveRecycleKeys.requireToken(operationId));
         if (batch == null) { throw new ServiceException("删除操作尚未提交，请保留本机内容"); }
@@ -242,20 +247,23 @@ public class DriveRecycleService {
     }
 
     /** 新回收站条目只显示删除根；旧数据仍逐条展示。 */
-    public List<EsFile> list(String space, Long owner) {
+    public List<EsFile> list(String rawSpace, Long owner) {
+        String space = DriveScope.fileType(rawSpace);
         return fileService.listRecycled(space, owner).stream()
             .filter(row -> row.getRecycleBatchId() == null || Boolean.TRUE.equals(row.getRecycleRoot())).toList();
     }
 
     /** 先提交 purged 墓碑，再核对引用回收正文；对象失败由持久指针触发重试。 */
     @Transactional(rollbackFor = Exception.class)
-    public Result purge(String space, Long owner, Long user, Long fileId) {
+    public Result purge(String rawSpace, Long owner, Long user, Long fileId) {
+        String space = DriveScope.fileType(rawSpace);
         requireSpace(space, owner, user);
         writes.begin(user);
         return purgeLocked(space, owner, user, fileId, null);
     }
 
-    private Result purgeLocked(String space, Long owner, Long user, Long fileId, LocalDateTime expiresBefore) {
+    private Result purgeLocked(String rawSpace, Long owner, Long user, Long fileId, LocalDateTime expiresBefore) {
+        String space = DriveScope.fileType(rawSpace);
         batches.lockSpace(space, owner);
         files.lockForPermissionUpdate(fileId);
         EsFile selected = files.selectById(fileId);
@@ -265,7 +273,7 @@ public class DriveRecycleService {
             throw new ServiceException("条目已重新删除或不再过期，正文保留");
         String prefix = prefix(space, owner);
         if (selected.getRecycleBatchId() == null) {
-            if (EsFile.TYPE_SHARED.equals(space)) roles.assertManage(selected, user);
+            if (EsFile.TYPE_SHARED.equals(space)) roles.assertRecycleManage(selected, user);
             markPurged(space, owner, selected);
             contentCleanup.scheduleAfterCommit(List.of(fileId));
             usage.invalidate(prefix);
@@ -280,7 +288,7 @@ public class DriveRecycleService {
         for (EsFile row : members) {
             requireOwned(row, space, owner);
             if (!EsFile.STATE_RECYCLED.equals(row.getState())) throw new ServiceException("清理对象身份变化，已停止");
-            if (EsFile.TYPE_SHARED.equals(space)) roles.assertManage(row, user);
+            if (EsFile.TYPE_SHARED.equals(space)) roles.assertRecycleManage(row, user);
             if (!row.directoryEntry()) DriveRecycleKeys.requireOwnedPath(row.getRecycleStoragePath(),
                 batch.getBatchId(), row.getFileId(), row.getRecycleSnapshotVersion());
         }
@@ -293,7 +301,8 @@ public class DriveRecycleService {
         return view(batch);
     }
 
-    private void markPurged(String space, Long owner, EsFile row) {
+    private void markPurged(String rawSpace, Long owner, EsFile row) {
+        String space = DriveScope.fileType(rawSpace);
         int changed = files.update(null, new LambdaUpdateWrapper<EsFile>()
             .eq(EsFile::getFileId, row.getFileId()).eq(EsFile::getState, EsFile.STATE_RECYCLED)
             .eq(row.getVersionId() != null, EsFile::getVersionId, row.getVersionId())
@@ -332,9 +341,10 @@ public class DriveRecycleService {
     }
 
     /** 旧条目只在可证明正文身份时恢复，缺少摘要的 raw 旧对象不能冒充删除快照。 */
-    private Result restoreLegacy(String space, Long owner, Long user, EsFile row) {
+    private Result restoreLegacy(String rawSpace, Long owner, Long user, EsFile row) {
+        String space = DriveScope.fileType(rawSpace);
         if (!EsFile.STATE_RECYCLED.equals(row.getState())) throw new ServiceException("回收站中不存在该文件");
-        if (EsFile.TYPE_SHARED.equals(space)) roles.assertManage(row, user);
+        if (EsFile.TYPE_SHARED.equals(space)) roles.assertRecycleManage(row, user);
         if (row.getOriginPath() == null || row.getOriginPath().isBlank()) row.setOriginPath(row.getFilePath());
         assertRestoreDestination(space, owner, row, List.of(row));
         FileVersionService.nextVersion(row);
@@ -355,7 +365,8 @@ public class DriveRecycleService {
         return new Result(null, null, String.valueOf(row.getFileId()), row.getFilePath(), row.directoryEntry(), "restored", 1);
     }
 
-    private void publishRestored(String space, Long owner, EsFile row) {
+    private void publishRestored(String rawSpace, Long owner, EsFile row) {
+        String space = DriveScope.fileType(rawSpace);
         String path = DriveKeys.requireUserPath(row.getOriginPath());
         long next = FileVersionService.nextVersion(row);
         LambdaUpdateWrapper<EsFile> update = new LambdaUpdateWrapper<EsFile>()
@@ -375,7 +386,8 @@ public class DriveRecycleService {
         changes.record(space, owner, EsFileChangeLog.EVENT_RESTORED, row, row.getFileId(), path, null);
     }
 
-    private void assertRestoreDestination(String space, Long owner, EsFile row, List<EsFile> members) {
+    private void assertRestoreDestination(String rawSpace, Long owner, EsFile row, List<EsFile> members) {
+        String space = DriveScope.fileType(rawSpace);
         String path = DriveKeys.normalizeRelative(row.getOriginPath());
         if (fileService.activeAt(space, owner, path) != null) {
             throw new ServiceException("原位置已有同名文件，请先处理现有文件后再还原");
@@ -392,7 +404,8 @@ public class DriveRecycleService {
         }
     }
 
-    private List<EsFile> ownedRows(String space, Long owner) {
+    private List<EsFile> ownedRows(String rawSpace, Long owner) {
+        String space = DriveScope.fileType(rawSpace);
         return files.selectList(new LambdaQueryWrapper<EsFile>().eq(EsFile::getSpaceType, space).eq(EsFile::getOwnerId, owner)
             .orderByAsc(EsFile::getFileId).last("for update"));
     }
@@ -401,7 +414,8 @@ public class DriveRecycleService {
             .eq(EsFile::getOwnerId, batch.getOwnerId()).eq(EsFile::getRecycleBatchId, batch.getBatchId())
             .orderByAsc(EsFile::getFileId).last("for update"));
     }
-    private EsRecycleBatch byOperation(String space, Long owner, Long user, String operation) {
+    private EsRecycleBatch byOperation(String rawSpace, Long owner, Long user, String operation) {
+        String space = DriveScope.fileType(rawSpace);
         return batches.selectOne(new LambdaQueryWrapper<EsRecycleBatch>().eq(EsRecycleBatch::getSpaceType, space)
             .eq(EsRecycleBatch::getOwnerId, owner).eq(EsRecycleBatch::getOperatorId, user)
             .eq(EsRecycleBatch::getOperationId, operation));
@@ -413,21 +427,26 @@ public class DriveRecycleService {
     private static boolean active(EsFile row) { return row.getState() == null || EsFile.STATE_ACTIVE.equals(row.getState()); }
     private static long version(EsFile row) { return row.getVersionId() == null ? 0L : row.getVersionId(); }
     private static long size(EsFile row) { return row.getFileSize() == null ? 0L : row.getFileSize(); }
-    private static String prefix(String space, Long owner) { return EsFile.TYPE_SHARED.equals(space) ? DriveKeys.sharedPrefix() : DriveKeys.userPrefix(owner); }
-    private static void requireSpace(String space, Long owner, Long user) {
+    private static String prefix(String rawSpace, Long owner) {
+        return DriveScope.prefix(DriveScope.fileType(rawSpace), owner);
+    }
+    private static void requireSpace(String rawSpace, Long owner, Long user) {
+        String space = DriveScope.fileType(rawSpace);
         if (user == null || user <= 0 || owner == null
             || EsFile.TYPE_PERSONAL.equals(space) && (!owner.equals(user) || owner <= 0)
-            || EsFile.TYPE_SHARED.equals(space) && owner != 0L
+            || EsFile.TYPE_SHARED.equals(space) && owner < 0L
             || !EsFile.TYPE_PERSONAL.equals(space) && !EsFile.TYPE_SHARED.equals(space)) {
             throw new ServiceException("回收站空间归属无效");
         }
     }
-    private static void requireOwned(EsFile row, String space, Long owner) {
+    private static void requireOwned(EsFile row, String rawSpace, Long owner) {
+        String space = DriveScope.fileType(rawSpace);
         if (row == null || !space.equals(row.getSpaceType()) || !owner.equals(row.getOwnerId())) {
             throw new ServiceException("文件不存在或不属于当前空间");
         }
     }
-    private static void requireBatch(EsRecycleBatch batch, String space, Long owner) {
+    private static void requireBatch(EsRecycleBatch batch, String rawSpace, Long owner) {
+        String space = DriveScope.fileType(rawSpace);
         if (batch == null || !space.equals(batch.getSpaceType()) || !owner.equals(batch.getOwnerId())) {
             throw new ServiceException("删除批次不存在或不属于当前空间");
         }

@@ -1,6 +1,6 @@
 # EasyShare 当前架构
 
-> 最后更新：2026-12-08（知识会话恢复、成员投递与 Windows 原生接收）。
+> 最后更新：2026-12-08（公司部门/项目空间与后台导航整改）。
 
 ## 1. 进程模型
 
@@ -42,6 +42,10 @@ EasyShare 由两个进程组成（Windows 为 .exe，macOS 为无后缀二进制
 **目录与生命周期**：目录由 es_file 的 directory 字段和对象标记共同表达，能力探测和版本协议见 [Windows 云端主存说明](windows-cloud-primary.md)。历史版本按 fileId 绑定，同名重建不会继承旧文件历史；恢复复制成新的不可变正文并推进当前版本。移动保留 fileId；历史恢复和移动在事务内重查当前编辑权限。回收站按 fileId 恢复或清除，逻辑删除提交后以独立事务检查活动文件、回收条目、历史和未完成上传的引用，再清理无引用正文与专属快照；失败保留墓碑指针，后台有界轮转重试，不预扣容量。新正文与临时对象不参与用户列表的惰性补账；上传暂存和过期分片按七天期限清理，跨文件的封存孤儿/历史保留期限仍需后续治理。
 
 **空间与迁移**：共享空间支持账号/部门授权及文件角色。涉及数据结构的迁移由发布清单固定顺序、校验摘要并在错误时停止；本轮增加 permission-governance 与 upload-publication，须先停旧写实例并排空旧签名，再整体升级控制面、Core 与桌面。在线升级与插件安装包仍存 releases/、market/ 前缀，相关接口见后文。
+
+**公司协同空间（2026-12-08）**：空间模型增加 department/team、所属部门与用途说明；部门有效成员自动取得 write，项目由明确账号/部门邀请获得 read/write/manage。服务端实时校验账号、部门、功能、空间状态与文件角色。新的稳定空间 ID 选择器由 `platform-drive/src/main/java/org/dromara/easyshare/drive/DriveScope.java` · `DriveScope` 转换为 `shared + owner_id=space_id` 生命周期分区，前缀为 `spaces/{spaceId}/`；原 personal 用户分区和 shared 公司 owner=0 分区兼容。列表、上传发布、移动、版本、回收、知识来源及成员投递均携带同一分区。DDL 为 `deploy/ruoyi-db/easyshare-collaboration-spaces.sql`，须在更新控制面前执行。
+
+**界面导航与权限刷新**：前端在 `frontend/src/composables/useEasyShare.ts` · `useEasyShare` 集中保存管理菜单与空间身份，同账号资料刷新保留菜单和草稿；迟到查询只能更新内容。权限不可用时保留所选页面并收起受限组件，确认恢复后回到原菜单。可见窗口每 30 秒及窗口恢复时通过 `app_collaboration.go` · `RefreshAccountPermissions` 重读权限和空间。新部门/项目为应用内工作区，尚未扩展 CFAPI 或原生挂载根。
 
 ## 2. 主要代码入口
 
@@ -257,7 +261,22 @@ Authorization: Bearer <apiToken>
 
 子管理员同时受变更当时部门和当前管理范围限制，不能由审计看到范围外内容；历史缺少主体范围的信息仅超管可见。界面分开显示“尚未读取”、空结果、读取失败、保存中与保存成功。基线变更失败/冲突保留草稿，换号使旧请求失效。证据：`frontend/src/components/PermissionGovernancePanel.vue` · `saveBaseline`、`platform-drive/src/main/java/org/dromara/easyshare/drive/service/PermissionAuditService.java` · `PermissionAuditService`。
 
-## 4b-4. 文件成员与知识实时权限（2026-11-23 起）
+## 4b-4. 公司空间、文件成员与知识实时权限
+
+### 公司部门与项目空间接口（2026-12-08）
+
+| 方法 | 控制面路径 | 作用 |
+| --- | --- | --- |
+| `GET` | `/easyshare/space/mine` | 本人可访问的个人、公司、部门和项目空间及生效角色 |
+| `POST` | `/easyshare/space/admin/collaboration` | 超管创建部门或项目空间；部门唯一 |
+| `GET/POST` | `/easyshare/space/{spaceId}/members` | 空间管理员读成员、邀请、调整角色或撤销显式成员 |
+| `GET` | `/easyshare/space/{spaceId}/candidates` | 在当前空间管理资格下有界查找有效员工/部门 |
+| `PUT` | `/easyshare/space/{spaceId}` | 管理员修改名称/用途；容量与状态须超管 |
+| `PUT` | `/easyshare/admin/users/{userId}/department` | 超管调整员工部门，空 deptId 解除部门归属；同事务审计 |
+
+既有 `/easyshare/drive/**` 的 space 参数兼容 personal/shared，同时接受新部门/项目的正整数 ID。新空间公开分享被拒绝；内部发送同时检查发送人与接收人的来源访问权。证据：`platform-drive/src/main/java/org/dromara/easyshare/drive/SpaceController.java` · `createCollaboration`、`platform-drive/src/main/java/org/dromara/easyshare/drive/service/SpaceService.java` · `collaborationPermission`、`platform-drive/src/main/java/org/dromara/easyshare/drive/AdminUserDirectoryController.java` · `setDepartment`。
+
+### 文件成员与知识实时权限（2026-11-23 起）
 
 共享文件成员角色由 `platform-drive/src/main/java/org/dromara/easyshare/drive/service/FileRoleService.java` · `effective` 统一裁决，manage/edit/download/read 四档覆盖默认空间角色；空间准入、功能开关和 active 文件状态仍是前置，显式文件成员不能绕过空间撤权。个人文件仅空间归属者可用，不靠同名知识账号认领。
 

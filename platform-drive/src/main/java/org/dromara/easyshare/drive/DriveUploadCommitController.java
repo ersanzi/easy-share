@@ -52,16 +52,15 @@ public class DriveUploadCommitController {
             throw new ServiceException("上传核验大小或 MD5 非法");
         }
         String path = DriveKeys.requireUserPath(body.path());
-        String space = body.space() == null || body.space().isBlank() ? EsSpace.TYPE_PERSONAL : body.space();
-        if (!EsSpace.TYPE_PERSONAL.equals(space) && !EsSpace.TYPE_SHARED.equals(space)) {
-            throw new ServiceException("未知空间类型");
-        }
+        String selected = DriveScope.selector(body.space());
+        String space = DriveScope.fileType(selected);
+        Long ownerId = DriveScope.owner(selected, userId);
         // 与授权写统一按 guard → 主体/空间权限 → 文件行锁取锁，避免反序死锁及撤权竞态。
         writes.begin(userId);
         // 字节已经写入；只复核空间权限，不能把本次大小再加到已用容量上。
-        spaceService.requireUploadPermission(userId, EsSpace.TYPE_SHARED.equals(space));
-        String prefix = EsSpace.TYPE_SHARED.equals(space) ? DriveKeys.sharedPrefix() : DriveKeys.userPrefix(userId);
-        Long ownerId = EsSpace.TYPE_SHARED.equals(space) ? EsFile.SHARED_OWNER : userId;
+        if (EsSpace.TYPE_SHARED.equals(space) && ownerId > 0) spaceService.requireFileScopeUpload(userId, space, ownerId);
+        else spaceService.requireUploadPermission(userId, EsSpace.TYPE_SHARED.equals(space));
+        String prefix = DriveScope.prefix(space, ownerId);
         // 与签发共用行锁，事务覆盖身份检查、HEAD 和缓存失效；不推进版本。
         EsFile row = fileService.lockActiveForPresign(space, ownerId, path);
         if (row == null || row.directoryEntry() || !EsFile.STATE_ACTIVE.equals(row.getState())

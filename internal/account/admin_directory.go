@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/url"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 )
@@ -39,4 +40,25 @@ func (c *Client) QueryUsers(ctx context.Context, token string, query UserQuery) 
 		return nil, fmt.Errorf("查询成员：%w", err)
 	}
 	return &page, nil
+}
+
+// SetUserDepartment 调整成员所属部门，空串表示未分配；稳定标识始终按字符串透传。
+func (c *Client) SetUserDepartment(ctx context.Context, token, userID, deptID string) error {
+	userID, deptID = strings.TrimSpace(userID), strings.TrimSpace(deptID)
+	if userID == "" {
+		return fmt.Errorf("成员标识不能为空")
+	}
+	for _, id := range []string{userID, deptID} {
+		if id == "" {
+			continue
+		}
+		value, err := strconv.ParseInt(id, 10, 64)
+		if err != nil || value <= 0 || id != strconv.FormatInt(value, 10) {
+			return fmt.Errorf("成员或部门标识无效")
+		}
+	}
+	if err := c.putValue(ctx, "/easyshare/admin/users/"+userID+"/department", token, map[string]string{"deptId": deptID}, nil); err != nil {
+		return fmt.Errorf("调整成员部门：%w", err)
+	}
+	return nil
 }

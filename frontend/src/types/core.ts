@@ -101,6 +101,7 @@ export interface CloudFile {
   uploadByName?: string
   /** 覆盖上传递增的版本号；0 或缺失表示首次登记 */
   versionId?: string | number
+  effectiveRole?: 'manage' | 'edit' | 'download' | 'read'
 }
 
 /**
@@ -132,7 +133,7 @@ export interface VersionEntry {
   fileSize: number
   contentMd5?: string
   createdAt?: string
-  createdBy?: number
+  createdBy?: string
 }
 
 // 回收站条目（P1：软删后的 es_file recycled 行；deletedAt 为 ISO 时间串）
@@ -729,6 +730,7 @@ export interface ManagedUser {
   userId: string
   userName: string
   nickName: string
+  deptId?: string
   deptName: string
   // "0" 正常、"1" 停用（沿用控制面口径，不转 bool）
   status: string
@@ -793,10 +795,12 @@ export interface Capacity {
   unlimitedCount: number
 }
 
-export type SpaceType = 'personal' | 'shared'
+export type SpaceType = 'personal' | 'shared' | 'department' | 'team'
+export type SpaceSelector = string
+export type AdminSection = 'overview' | 'accounts' | 'spaces' | 'permissions' | 'services' | 'governance'
 
 // 共享空间权限。个人空间的持有者是 'owner'，不来自成员表。
-export type SpacePermission = 'owner' | 'write' | 'read'
+export type SpacePermission = 'owner' | 'manage' | 'write' | 'read'
 
 // 一个空间的配额与实时用量。
 // spaceId/ownerId 是雪花 ID，按字符串透传——超出 JS 安全整数范围。
@@ -805,6 +809,8 @@ export interface Space {
   spaceType: SpaceType
   ownerId: string
   spaceName: string
+  deptId?: string
+  description?: string
   // quotaBytes：0 未分配（显示「待开空间」）、-1 不限
   quotaBytes: number
   // usedBytes 由控制面实时聚合对象存储得出，不是库里的镜像值
@@ -812,6 +818,31 @@ export interface Space {
   status: string
   permission: SpacePermission | null
 }
+
+export interface CollaborationCreate {
+  spaceType: 'department' | 'team'
+  spaceName: string
+  description: string
+  deptId?: string
+  ownerId?: string
+  quotaBytes: number
+}
+export interface CollaborationUpdate {
+  spaceName: string
+  description: string
+  quotaBytes?: number
+  status?: string
+}
+export interface CollaborationMember {
+  memberType: 'user' | 'dept'
+  memberId: string
+  permission: 'read' | 'write' | 'manage'
+  name: string
+  source: 'owner' | 'department' | 'explicit'
+}
+
+export const spaceSelector = (space: Space): SpaceSelector => space.spaceType === 'personal' || space.spaceType === 'shared' ? space.spaceType : space.spaceId
+export const spaceTypeLabel = (type: SpaceType) => ({ personal: '个人草稿', shared: '公司资料', department: '部门文档', team: '项目团队' }[type])
 
 // 配额哨兵值，与 Go/Java 侧保持一致。
 export const QUOTA_UNSET = 0

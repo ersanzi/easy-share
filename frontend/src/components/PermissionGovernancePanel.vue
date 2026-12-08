@@ -18,6 +18,7 @@ const actions = [
   ['baseline.save', '修改安全基线'], ['role.save', '保存权限组'], ['role.delete', '删除权限组'],
   ['space.grant', '授权空间'], ['space.revoke', '撤销空间授权'], ['file.members.replace', '替换文件成员'],
   ['file.member.remove', '移除文件成员'], ['file.visibility', '修改文件可见范围'],
+  ['space.create', '开通协同空间'], ['space.update', '修改空间设置'], ['member.department', '调整成员部门'],
 ]
 const availableActions = computed(() => props.isSuper ? actions : actions.slice(0, 3))
 const actionLabel = (action: string) => actions.find(([value]) => value === action)?.[1] ?? '其他权限事件'

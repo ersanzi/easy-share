@@ -93,9 +93,10 @@ public class FileRoleService {
                                 String userRoleRow, String deptRoleRow) {
         if (row == null || !EsSpace.TYPE_SHARED.equals(row.getSpaceType())
             || !EsFile.STATE_ACTIVE.equals(row.getState())
-            || (!EsSpaceMember.PERM_READ.equals(spacePermission) && !EsSpaceMember.PERM_WRITE.equals(spacePermission))) {
+            || (!EsSpaceMember.PERM_READ.equals(spacePermission) && !EsSpaceMember.PERM_WRITE.equals(spacePermission) && !"manage".equals(spacePermission))) {
             return null;
         }
+        if ("manage".equals(spacePermission)) return ROLE_MANAGE;
         // 1. 上传者恒 manage（存量补账行 uploadBy=0 不认，避免「全网上传者」）
         if (userId != null && row.getUploadBy() != null && row.getUploadBy() > 0
             && row.getUploadBy().equals(userId)) {
@@ -143,7 +144,9 @@ public class FileRoleService {
             return null;
         }
         Long deptId = spaceService.deptIdOf(userId);
-        return ladder(row, userId, deptId, spaceService.sharedPermissionOf(userId),
+        String access = row.getOwnerId() != null && row.getOwnerId() > 0
+            ? spaceService.fileScopePermission(row.getOwnerId(), userId) : spaceService.sharedPermissionOf(userId);
+        return ladder(row, userId, deptId, access,
             memberMapper.selectRole(row.getFileId(), EsFileMember.TYPE_USER, userId),
             deptId != null && deptId > 0
                 ? memberMapper.selectRole(row.getFileId(), EsFileMember.TYPE_DEPT, deptId)
@@ -162,9 +165,15 @@ public class FileRoleService {
      */
     public List<DriveObject> filterSharedVisible(List<DriveObject> objects,
                                                  Map<String, EsFile> rowsByPath, Long userId) {
+        return filterSharedVisible(objects, rowsByPath, userId, 0L);
+    }
+
+    public List<DriveObject> filterSharedVisible(List<DriveObject> objects,
+                                                 Map<String, EsFile> rowsByPath, Long userId, Long owner) {
         Long deptId = spaceService.deptIdOf(userId);
-        String spacePermission = spaceService.sharedPermissionOf(userId);
-        if (!EsSpaceMember.PERM_READ.equals(spacePermission) && !EsSpaceMember.PERM_WRITE.equals(spacePermission))
+        String spacePermission = owner != null && owner > 0
+            ? spaceService.fileScopePermission(owner, userId) : spaceService.sharedPermissionOf(userId);
+        if (!EsSpaceMember.PERM_READ.equals(spacePermission) && !EsSpaceMember.PERM_WRITE.equals(spacePermission) && !"manage".equals(spacePermission))
             return List.of();
         Map<Long, String> userRows = new HashMap<>();
         for (EsFileMember member : memberMapper.selectUserRowsOf(userId)) {
@@ -180,7 +189,7 @@ public class FileRoleService {
         for (DriveObject object : objects) {
             EsFile row = rowsByPath.get(object.path());
             String role = row == null
-                ? (EsSpaceMember.PERM_WRITE.equals(spacePermission) ? ROLE_MANAGE : ROLE_DOWNLOAD)
+                ? (EsSpaceMember.PERM_WRITE.equals(spacePermission) || "manage".equals(spacePermission) ? ROLE_MANAGE : ROLE_DOWNLOAD)
                 : ladder(row, userId, deptId, spacePermission,
                     userRows.get(row.getFileId()), deptRows.get(row.getFileId()));
             if (role != null) {
@@ -215,6 +224,18 @@ public class FileRoleService {
         }
     }
 
+    /** 回收操作按当前成员权限裁决；仅在授权投影中视为活动文件，不开放已删除正文的下载。 */
+    public void assertRecycleManage(EsFile row, Long userId) {
+        if (row == null || !EsFile.TYPE_SHARED.equals(row.getSpaceType()) || !EsFile.STATE_RECYCLED.equals(row.getState()))
+            throw new ServiceException("回收站文件状态无效");
+        EsFile projection = new EsFile();
+        projection.setFileId(row.getFileId()); projection.setSpaceType(row.getSpaceType());
+        projection.setOwnerId(row.getOwnerId()); projection.setUploadBy(row.getUploadBy());
+        projection.setVisibleDepts(row.getVisibleDepts()); projection.setState(EsFile.STATE_ACTIVE);
+        if (!ROLE_MANAGE.equals(effective(projection, userId)))
+            throw new ServiceException("只有当前可管理权限的成员可以恢复或清理文件");
+    }
+
     /** 改名/上传新版门槛：edit 起步 */
     public void assertEditable(EsFile row, Long userId) {
         if (row == null) {
@@ -237,23 +258,26 @@ public class FileRoleService {
 
     /** 先校验文件manage，再按关键词有限搜索；超管也不绕过共享空间范围。 */
     public List<Candidate> candidatesOf(Long fileId, Long operatorId, String keyword, int limit) {
-        requireManageable(fileId, operatorId);
+        EsFile scope = requireManageable(fileId, operatorId);
+        Long owner = scope.getOwnerId();
         String query = keyword == null ? "" : keyword.trim();
         if (query.isEmpty() || query.length() > 64) {
             throw new ServiceException("搜索关键词需为1至64个字符");
         }
         int cap = Math.max(1, Math.min(limit, 50));
         List<Candidate> result = new ArrayList<>();
-        for (SysUserDept user : sysUserDeptMapper.searchSharedCandidates(query, cap)) {
+        List<SysUserDept> users = owner != null && owner > 0 ? sysUserDeptMapper.searchOrganizationCandidates(query, cap) : sysUserDeptMapper.searchSharedCandidates(query, cap);
+        for (SysUserDept user : users) {
             EsFileMember subject = new EsFileMember(); subject.setMemberType("user"); subject.setMemberId(user.getUserId());
-            if (grantable(subject)) {
+            if (grantable(subject, owner)) {
                 result.add(new Candidate("user", user.getUserId().toString(), displayName(user), true));
             }
         }
         if (result.size() < cap) {
-            for (SysDeptRow dept : sysDeptRowMapper.searchSharedCandidates(query, cap - result.size())) {
+            List<SysDeptRow> depts = owner != null && owner > 0 ? sysDeptRowMapper.searchOrganizationCandidates(query, cap - result.size()) : sysDeptRowMapper.searchSharedCandidates(query, cap - result.size());
+            for (SysDeptRow dept : depts) {
                 EsFileMember subject = new EsFileMember(); subject.setMemberType("dept"); subject.setMemberId(dept.getDeptId());
-                if (grantable(subject)) result.add(new Candidate("dept", dept.getDeptId().toString(), dept.getDeptName(), true));
+                if (grantable(subject, owner)) result.add(new Candidate("dept", dept.getDeptId().toString(), dept.getDeptName(), true));
             }
         }
         return result.stream().limit(cap).toList();
@@ -261,6 +285,7 @@ public class FileRoleService {
 
     /** 现有行仅补显示名，不让旧授权主体变成可枚举的候选范围。 */
     public List<MemberView> memberViewsOf(Long fileId, Long operatorId) {
+        Long owner = requireManageable(fileId, operatorId).getOwnerId();
         return membersOf(fileId, operatorId).stream().map(row -> {
             String name = "#" + row.getMemberId();
             if (EsFileMember.TYPE_USER.equals(row.getMemberType())) {
@@ -270,14 +295,14 @@ public class FileRoleService {
                 SysDeptRow dept = sysDeptRowMapper.selectById(row.getMemberId());
                 if (dept != null) name = dept.getDeptName();
             }
-            return new MemberView(row.getMemberType(), row.getMemberId().toString(), row.getRole(), name, grantable(row));
+            return new MemberView(row.getMemberType(), row.getMemberId().toString(), row.getRole(), name, grantable(row, owner));
         }).toList();
     }
 
     public record MemberView(String memberType, String memberId, String role, String memberName, boolean grantable) { }
 
-    private boolean grantable(EsFileMember row) {
-        try { validateSubject(row); return true; }
+    private boolean grantable(EsFileMember row, Long owner) {
+        try { validateSubject(row, owner); return true; }
         catch (ServiceException e) { return false; }
     }
 
@@ -312,7 +337,7 @@ public class FileRoleService {
             if (EsFileMember.TYPE_USER.equals(member.getMemberType())) affected.add(member.getMemberId());
         writes.begin(affected.toArray(Long[]::new));
         lockFile(fileId);
-        requireManageable(fileId, operatorId);
+        Long spaceOwner = requireManageable(fileId, operatorId).getOwnerId();
         String keepOperatorRole = memberMapper.selectRole(fileId, EsFileMember.TYPE_USER, operatorId);
         List<EsFileMember> before = memberMapper.selectByFile(fileId);
         Map<String, String> existing = new HashMap<>();
@@ -331,7 +356,7 @@ public class FileRoleService {
             // 已失效主体可原样保留或删除，不可借编辑角色重新授权。
             String oldRole = existing.get(member.getMemberType() + ":" + member.getMemberId());
             if (!Objects.equals(oldRole, member.getRole())) {
-                validateSubject(member);
+                validateSubject(member, spaceOwner);
             }
             member.setFileId(fileId);
             if (!seen.add(member.getMemberType() + ":" + member.getMemberId())) {
@@ -422,7 +447,7 @@ public class FileRoleService {
     }
 
     /** 主体存在性校验：账号须存在且未删除，部门须存在 */
-    private void validateSubject(EsFileMember member) {
+    private void validateSubject(EsFileMember member, Long owner) {
         if (member.getMemberId() == null || member.getMemberId() <= 0) {
             throw new ServiceException("成员标识非法");
         }
@@ -437,7 +462,8 @@ public class FileRoleService {
                     throw new ServiceException("账号所属部门已停用");
                 }
             }
-            if (spaceService.sharedPermissionOf(member.getMemberId()) == null) {
+            String access = owner != null && owner > 0 ? spaceService.fileScopePermission(owner, member.getMemberId()) : spaceService.sharedPermissionOf(member.getMemberId());
+            if (access == null) {
                 throw new ServiceException("只能授权同一共享空间的有效成员");
             }
         } else if (EsFileMember.TYPE_DEPT.equals(member.getMemberType())) {
@@ -445,10 +471,11 @@ public class FileRoleService {
             if (dept == null || !"0".equals(dept.getDelFlag()) || !"0".equals(dept.getStatus())) {
                 throw new ServiceException("部门不存在或已停用");
             }
-            boolean shared = spaceService.listSharedMembers().stream().anyMatch(row ->
+            boolean shared = (owner != null && owner > 0 ? spaceService.listMembersForFileScope(owner) : spaceService.listSharedMembers()).stream().anyMatch(row ->
                 EsSpaceMember.TYPE_DEPT.equals(row.getMemberType())
                     && Objects.equals(row.getUserId(), member.getMemberId())
-                    && (EsSpaceMember.PERM_READ.equals(row.getPermission()) || EsSpaceMember.PERM_WRITE.equals(row.getPermission())));
+                    && (EsSpaceMember.PERM_READ.equals(row.getPermission()) || EsSpaceMember.PERM_WRITE.equals(row.getPermission()) || "manage".equals(row.getPermission())));
+            if (owner != null && owner > 0 && Objects.equals(spaceService.collaboration(owner).getDeptId(), member.getMemberId())) shared = true;
             if (!shared) {
                 throw new ServiceException("只能授权同一共享空间的有效部门");
             }

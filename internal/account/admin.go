@@ -23,6 +23,7 @@ type ManagedUser struct {
 	UserID   string `json:"userId"`
 	UserName string `json:"userName"`
 	NickName string `json:"nickName"`
+	DeptID   string `json:"deptId"`
 	DeptName string `json:"deptName"`
 	// Status "0" 正常、"1" 停用（RuoYi 口径，保持原样不翻译为 bool，避免与其字典脱节）。
 	Status     string `json:"status"`

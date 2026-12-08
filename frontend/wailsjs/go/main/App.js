@@ -26,6 +26,10 @@ export function AdminCapacity() {
   return window['go']['main']['App']['AdminCapacity']();
 }
 
+export function AdminCreateCollaborationSpace(arg1) {
+  return window['go']['main']['App']['AdminCreateCollaborationSpace'](arg1);
+}
+
 export function AdminCreateUser(arg1) {
   return window['go']['main']['App']['AdminCreateUser'](arg1);
 }
@@ -118,6 +122,10 @@ export function AdminSetSharedQuota(arg1) {
   return window['go']['main']['App']['AdminSetSharedQuota'](arg1);
 }
 
+export function AdminSetUserDepartment(arg1, arg2) {
+  return window['go']['main']['App']['AdminSetUserDepartment'](arg1, arg2);
+}
+
 export function AdminSetUserStatus(arg1, arg2) {
   return window['go']['main']['App']['AdminSetUserStatus'](arg1, arg2);
 }
@@ -198,28 +206,56 @@ export function CloudMkdir(arg1, arg2) {
   return window['go']['main']['App']['CloudMkdir'](arg1, arg2);
 }
 
+export function CloudMkdirInSpace(arg1, arg2, arg3) {
+  return window['go']['main']['App']['CloudMkdirInSpace'](arg1, arg2, arg3);
+}
+
 export function CloudMove(arg1, arg2) {
   return window['go']['main']['App']['CloudMove'](arg1, arg2);
+}
+
+export function CloudMoveInSpace(arg1, arg2, arg3) {
+  return window['go']['main']['App']['CloudMoveInSpace'](arg1, arg2, arg3);
 }
 
 export function CloudPreview(arg1) {
   return window['go']['main']['App']['CloudPreview'](arg1);
 }
 
+export function CloudPreviewInSpace(arg1, arg2) {
+  return window['go']['main']['App']['CloudPreviewInSpace'](arg1, arg2);
+}
+
 export function CloudRecents(arg1) {
   return window['go']['main']['App']['CloudRecents'](arg1);
+}
+
+export function CloudRecentsInSpace(arg1, arg2) {
+  return window['go']['main']['App']['CloudRecentsInSpace'](arg1, arg2);
 }
 
 export function CloudRecycleList() {
   return window['go']['main']['App']['CloudRecycleList']();
 }
 
+export function CloudRecycleListInSpace(arg1) {
+  return window['go']['main']['App']['CloudRecycleListInSpace'](arg1);
+}
+
 export function CloudRecyclePurge(arg1) {
   return window['go']['main']['App']['CloudRecyclePurge'](arg1);
 }
 
+export function CloudRecyclePurgeInSpace(arg1, arg2) {
+  return window['go']['main']['App']['CloudRecyclePurgeInSpace'](arg1, arg2);
+}
+
 export function CloudRecycleRestore(arg1) {
   return window['go']['main']['App']['CloudRecycleRestore'](arg1);
+}
+
+export function CloudRecycleRestoreInSpace(arg1, arg2) {
+  return window['go']['main']['App']['CloudRecycleRestoreInSpace'](arg1, arg2);
 }
 
 export function CloudRename(arg1, arg2) {
@@ -232,6 +268,10 @@ export function CloudRenameInSpace(arg1, arg2, arg3) {
 
 export function CloudRestoreVersion(arg1, arg2) {
   return window['go']['main']['App']['CloudRestoreVersion'](arg1, arg2);
+}
+
+export function CloudRestoreVersionInSpace(arg1, arg2, arg3) {
+  return window['go']['main']['App']['CloudRestoreVersionInSpace'](arg1, arg2, arg3);
 }
 
 export function CloudRevokeShare(arg1) {
@@ -254,12 +294,24 @@ export function CloudStar(arg1, arg2) {
   return window['go']['main']['App']['CloudStar'](arg1, arg2);
 }
 
+export function CloudStarInSpace(arg1, arg2, arg3) {
+  return window['go']['main']['App']['CloudStarInSpace'](arg1, arg2, arg3);
+}
+
 export function CloudStars() {
   return window['go']['main']['App']['CloudStars']();
 }
 
+export function CloudStarsInSpace(arg1) {
+  return window['go']['main']['App']['CloudStarsInSpace'](arg1);
+}
+
 export function CloudTouch(arg1) {
   return window['go']['main']['App']['CloudTouch'](arg1);
+}
+
+export function CloudTouchInSpace(arg1, arg2) {
+  return window['go']['main']['App']['CloudTouchInSpace'](arg1, arg2);
 }
 
 export function CloudUpload(arg1) {
@@ -270,12 +322,44 @@ export function CloudUploadFolder(arg1) {
   return window['go']['main']['App']['CloudUploadFolder'](arg1);
 }
 
+export function CloudUploadFolderInSpace(arg1, arg2) {
+  return window['go']['main']['App']['CloudUploadFolderInSpace'](arg1, arg2);
+}
+
+export function CloudUploadInSpace(arg1, arg2) {
+  return window['go']['main']['App']['CloudUploadInSpace'](arg1, arg2);
+}
+
 export function CloudUploadPaths(arg1) {
   return window['go']['main']['App']['CloudUploadPaths'](arg1);
 }
 
+export function CloudUploadPathsInSpace(arg1, arg2, arg3) {
+  return window['go']['main']['App']['CloudUploadPathsInSpace'](arg1, arg2, arg3);
+}
+
 export function CloudVersions(arg1) {
   return window['go']['main']['App']['CloudVersions'](arg1);
+}
+
+export function CloudVersionsInSpace(arg1, arg2) {
+  return window['go']['main']['App']['CloudVersionsInSpace'](arg1, arg2);
+}
+
+export function CollaborationCandidates(arg1, arg2) {
+  return window['go']['main']['App']['CollaborationCandidates'](arg1, arg2);
+}
+
+export function CollaborationGrantMember(arg1, arg2, arg3, arg4) {
+  return window['go']['main']['App']['CollaborationGrantMember'](arg1, arg2, arg3, arg4);
+}
+
+export function CollaborationMembers(arg1) {
+  return window['go']['main']['App']['CollaborationMembers'](arg1);
+}
+
+export function CollaborationUpdateSpace(arg1, arg2) {
+  return window['go']['main']['App']['CollaborationUpdateSpace'](arg1, arg2);
 }
 
 export function CurrentUser() {
@@ -636,6 +720,10 @@ export function PluginUninstall(arg1) {
 
 export function ProcessDroppedFiles(arg1) {
   return window['go']['main']['App']['ProcessDroppedFiles'](arg1);
+}
+
+export function RefreshAccountPermissions() {
+  return window['go']['main']['App']['RefreshAccountPermissions']();
 }
 
 export function RefreshProfile() {

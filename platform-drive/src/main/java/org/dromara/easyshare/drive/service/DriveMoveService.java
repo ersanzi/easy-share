@@ -1,5 +1,7 @@
 package org.dromara.easyshare.drive.service;
 
+import org.dromara.easyshare.drive.DriveScope;
+
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import lombok.RequiredArgsConstructor;
@@ -30,15 +32,19 @@ public class DriveMoveService {
     @Autowired private FileRoleService roles;
 
     @Transactional(rollbackFor = Exception.class)
-    public void move(String spaceType, Long ownerId, String prefix, String from, String to) {
+    public void move(String rawSpace, Long ownerId, String prefix, String from, String to) {
+        String spaceType = DriveScope.fileType(rawSpace);
         Long userId = LoginHelper.getUserId();
         prefix = FileVersionService.requireScope(userId, spaceType, ownerId, prefix);
+        if (EsFile.TYPE_SHARED.equals(spaceType) && ownerId > 0
+            && !prefix.equals(spaces.checkWritableFileScope(userId, spaceType, ownerId, 0))) throw new ServiceException("协同空间授权未确认");
         from = DriveKeys.requireUserPath(from); to = DriveKeys.requireUserPath(to);
         writes.begin(userId);
         EsFile row = fileService.lockActiveForPresign(spaceType, ownerId, from);
         if (row == null) throw new ServiceException("文件不存在或身份已变化，未移动");
         boolean shared = EsFile.TYPE_SHARED.equals(spaceType);
-        spaces.requireUploadPermission(userId, shared);
+        if (shared && ownerId > 0) spaces.requireFileScopeUpload(userId, spaceType, ownerId);
+        else spaces.requireUploadPermission(userId, shared);
         if (shared) roles.assertEditable(row, userId);
         if (from.equals(to)) return;
         if (to.startsWith(from + "/")) throw new ServiceException("不能移动到自身子目录");

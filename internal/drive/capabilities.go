@@ -27,8 +27,8 @@ func (c *Client) Capabilities(ctx context.Context, token string) (Capabilities, 
 
 // SupportsPersistentDirectories 仅认可已认证的新协议，不以对象列表推断目录能力。
 func (c *Client) SupportsPersistentDirectories(ctx context.Context, token, space string) (bool, error) {
-	if space != SpacePersonal && space != SpaceShared {
-		return false, fmt.Errorf("未知云空间类型")
+	if err := ValidateSpace(normalizeSpace(space)); err != nil {
+		return false, err
 	}
 	capabilities, err := c.Capabilities(ctx, token)
 	if err != nil {
@@ -41,8 +41,8 @@ func (c *Client) SupportsPersistentDirectories(ctx context.Context, token, space
 // 目录协议仍保持 version 1；上传提交校验是独立能力，不用列表内容推断任何支持。
 func (c *Client) SupportsSafeRecycle(ctx context.Context, token, space string) (bool, error) {
 	space = normalizeSpace(space)
-	if space != SpacePersonal && space != SpaceShared {
-		return false, fmt.Errorf("未知云空间类型")
+	if err := ValidateSpace(space); err != nil {
+		return false, err
 	}
 	capabilities, err := c.Capabilities(ctx, token)
 	if err != nil {

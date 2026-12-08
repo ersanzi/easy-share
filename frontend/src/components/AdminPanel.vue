@@ -5,13 +5,17 @@ import { presenceMotion, vContentMotion } from '../directives/contentMotion'
 import FileMemberEditor from './FileMemberEditor.vue'
 import PermissionGovernancePanel from './PermissionGovernancePanel.vue'
 import AdminMemberDirectoryControls from './AdminMemberDirectoryControls.vue'
+import CollaborationSpaceAdmin from './CollaborationSpaceAdmin.vue'
 import { EventsOn } from '../../wailsjs/runtime/runtime'
 import { useConfirm } from '../composables/useConfirm'
 import { ADMIN_SCOPE_LABELS, QUOTA_UNLIMITED, QUOTA_UNSET, type AdminDept, type AdminMember, type AdminRole, type AdminSharedMember, type AuthUser, type Capacity, type FeatureFlags, type KnowledgeStats, type ManagedUser, type ManagedUserQuery, type SharedFileEntry, type Space } from '../types/core'
 
 type Tab = 'overview' | 'accounts' | 'spaces' | 'permissions' | 'services' | 'governance'
+const emit = defineEmits<{ spacesChanged: []; tabChange: [tab: Tab] }>()
 
-const tab = ref<Tab>('overview')
+const props = defineProps<{ initialTab?: Tab }>()
+const tab = ref<Tab>(props.initialTab ?? 'overview')
+watch(tab, value => emit('tabChange', value))
 const governanceVisited = ref(false)
 const governanceBusy = ref(false)
 const governanceIdentity = ref(0)
@@ -24,12 +28,15 @@ let spacesRevision = 0, permissionRevision = 0, rolesRevision = 0, filesRevision
 let noticeTimer: ReturnType<typeof setTimeout> | undefined
 onBeforeUnmount(() => { disposed = true; clearTimeout(noticeTimer) })
 const identityLoading = ref(true)
+const identityRefreshing = ref(false)
 const identityError = ref('')
 // 管理范围来自控制面：超管（RuoYi superadmin）看全部标签页；
 // 子管理员（任一管理范围档位）可看「权限 / 治理」，成员由服务端按范围档位裁剪。
 const currentUser = ref<AuthUser | null>(null)
 const isSuper = computed(() => currentUser.value?.isAdmin === true)
+const tabAllowed = computed(() => isSuper.value || tab.value === 'permissions' || tab.value === 'governance')
 const users = ref<ManagedUser[]>([])
+const departmentDraft = ref<Record<string, string>>({})
 const total = ref(0)
 const loading = ref(false)
 const usersReady = ref(false)
@@ -346,6 +353,7 @@ const loadUserQuery = async (query: ManagedUserQuery = userQuery.value): Promise
     const lastPage = Math.max(1, Math.ceil((page.total ?? 0) / requested.pageSize))
     if (requested.pageNum > lastPage) return await loadUserQuery({ ...requested, pageNum: lastPage })
     users.value = page.rows ?? []
+    departmentDraft.value = Object.fromEntries(users.value.map(user => [user.userId, user.deptId ?? '']))
     total.value = page.total ?? 0
     userQuery.value = requested; usersReady.value = true
     if (!requested.keyword && !requested.status) userTotal.value = total.value
@@ -357,11 +365,31 @@ const loadUserQuery = async (query: ManagedUserQuery = userQuery.value): Promise
 }
 const load = () => { void loadOverview(); return loadUserQuery() }
 const retryUsers = () => loadUserQuery(lastUserQuery)
+const saveUserDepartment = async (user: ManagedUser) => {
+  if (directoryBusy.value || !deptReady.value || !isSuper.value || user.userId === '1') return
+  const next = departmentDraft.value[user.userId] ?? ''
+  if (next === (user.deptId ?? '')) return
+  if (next && !depts.value.some(dept => dept.deptId === next)) { notify('请选择有效的部门', 'error'); return }
+  const identity = identityRevision
+  busyId.value = user.userId
+  try {
+    const destination = depts.value.find(dept => dept.deptId === next)?.deptName ?? '未分配部门'
+    if (!await confirm({ title: '调整成员部门', message: `将「${user.nickName || user.userName}」调整为「${destination}」？原部门空间的自动权限将失效，新部门空间会自动加入。`, confirmText: '确认调整' })) return
+    if (disposed || identity !== identityRevision || !isSuper.value) return
+    await core.adminSetUserDepartment(user.userId, next)
+    if (disposed || identity !== identityRevision) return
+    await loadUserQuery()
+    if (disposed || identity !== identityRevision) return
+    emit('spacesChanged')
+    notify(usersReady.value ? '成员部门已调整，空间权限随部门更新' : '部门已提交，列表刷新失败，请重试核对')
+  } catch (e) { if (!disposed && identity === identityRevision) fail(e) }
+  finally { if (identity === identityRevision) busyId.value = '' }
+}
 const openUserSpaces = async (user: ManagedUser) => {
   if (directoryBusy.value || !usersReady.value) return
-  const identity = identityRevision
+  // 导航在点击时完成，数据请求只能更新内容，不能覆盖后来选择的菜单。
+  tab.value = 'spaces'
   await loadUserQuery({ ...userQuery.value, pageNum: 1, keyword: user.userName, status: '' })
-  if (!disposed && identity === identityRevision && usersReady.value) tab.value = 'spaces'
 }
 
 const loadRegisterSwitch = async () => {
@@ -574,11 +602,12 @@ const initial = (user: ManagedUser) => {
 }
 
 let identityRevision = 0
-const initialize = async () => {
+let identityRefreshRevision = 0
+const initialize = async (confirmedUser?: AuthUser, preserveSelection = false) => {
   const request = ++identityRevision
   identityLoading.value = true; identityError.value = ''
   try {
-    const user = await core.currentUser()
+    const user = confirmedUser ?? await core.currentUser()
     if (disposed || request !== identityRevision) return
     if (!user?.loggedIn || (!user.isAdmin && (!user.adminScope || user.adminScope === 'none'))) throw new Error('当前账号没有管理权限')
     currentUser.value = user
@@ -594,7 +623,7 @@ const initialize = async () => {
     void loadDepts()
   } else {
     // 子管理员默认进入权限矩阵；账号/空间接口仅超管可用。
-    tab.value = 'permissions'
+    if (!preserveSelection && tab.value !== 'governance') tab.value = 'permissions'
   }
   // 权限矩阵按需加载：旧版控制面没有 /admin/members，超管停在账号页时不该先报一次错
   if (tab.value === 'permissions') {
@@ -610,17 +639,45 @@ const invalidateIdentity = () => {
   ++spacesRevision; ++permissionRevision; ++rolesRevision; ++filesRevision; ++usersRevision; ++deptRevision; ++overviewRevision
   currentUser.value = null; governanceVisited.value = false; governanceBusy.value = false
   identityLoading.value = true; message.value = ''; tab.value = 'overview'
-  usersReady.value = false; usersError.value = ''; users.value = []
+  usersReady.value = false; usersError.value = ''; users.value = []; departmentDraft.value = {}; busyId.value = ''
   userQuery.value = { pageNum: 1, pageSize: 30, keyword: '', status: '' }
   lastUserQuery = { ...userQuery.value }
   creating.value = false; createOpen.value = false; form.value = { userName: '', nickName: '', password: '' }
 }
+const authorityKey = (user: AuthUser | null) => JSON.stringify([
+  user?.loggedIn, user?.userId, user?.isAdmin, user?.adminScope,
+  ...(['knowledge', 'meeting', 'drive', 'shared', 'plugin'] as const).map(key => user?.features?.[key]),
+])
+const refreshIdentity = async (snapshot?: AuthUser) => {
+  const request = ++identityRefreshRevision
+  identityRefreshing.value = true
+  try {
+    const user = snapshot?.userId ? snapshot : await core.currentUser()
+    if (disposed || request !== identityRefreshRevision) return
+    // 昵称、头像和同账号恢复属于资料刷新，保留菜单、草稿与已挂载的治理页。
+    if (currentUser.value && authorityKey(user) === authorityKey(currentUser.value)) {
+      currentUser.value = user
+      return
+    }
+    const selectedTab = tab.value
+    const sameAccount = currentUser.value?.userId === user?.userId
+    invalidateIdentity()
+    if (sameAccount) tab.value = selectedTab
+    await initialize(user, sameAccount)
+  } catch (e) {
+    if (disposed || request !== identityRefreshRevision) return
+    invalidateIdentity(); identityLoading.value = false
+    identityError.value = e instanceof Error ? e.message : String(e)
+  } finally {
+    if (!disposed && request === identityRefreshRevision) identityRefreshing.value = false
+  }
+}
 onMounted(() => {
-  for (const event of ['auth:restored', 'auth:user-updated']) stopIdentityEvents.push(EventsOn(event, () => { invalidateIdentity(); void initialize() }))
-  stopIdentityEvents.push(EventsOn('auth:expired', () => { invalidateIdentity(); identityLoading.value = false; identityError.value = '登录已失效，请重新登录。' }))
+  for (const event of ['auth:restored', 'auth:user-updated']) stopIdentityEvents.push(EventsOn(event, (user?: AuthUser) => { void refreshIdentity(user) }))
+  stopIdentityEvents.push(EventsOn('auth:expired', () => { ++identityRefreshRevision; identityRefreshing.value = false; invalidateIdentity(); identityLoading.value = false; identityError.value = '登录已失效，请重新登录。' }))
   void initialize()
 })
-onBeforeUnmount(() => { ++identityRevision; stopIdentityEvents.forEach(stop => stop()) })
+onBeforeUnmount(() => { ++identityRevision; ++identityRefreshRevision; stopIdentityEvents.forEach(stop => stop()) })
 // ═══ 权限：角色组 + 成员矩阵 ═══
 // 角色把五项开关打包给一批人，成员挂了角色就按角色裁决（服务端取并集），逐账号开关不再生效；
 // 没有角色时使用单独授权或安全基线；子管理员仅能读写管理范围内的逐账号开关。
@@ -857,7 +914,7 @@ const roleSummary = (role: AdminRole) => {
 </script>
 
 <template>
-  <div class="admin-panel admin-workspace" @click="roleMenu = ''">
+  <div class="admin-panel admin-workspace" :inert="identityRefreshing" @click="roleMenu = ''">
     <header class="workspace-header admin-workspace-head">
       <div>
         <span class="section-label">管理</span>
@@ -885,7 +942,7 @@ const roleSummary = (role: AdminRole) => {
         >空间</button>
         <button
           :class="['admin-tab', tab === 'permissions' ? 'active' : '']"
-          type="button" role="tab" :disabled="governanceBusy || memberFileBusy || !!permissionBusy || roleBusy || deptBusy || !!busyId" :aria-selected="tab === 'permissions'" :tabindex="tab === 'permissions' ? 0 : -1"
+          type="button" role="tab" :disabled="governanceBusy || memberFileBusy || !!permissionBusy || roleBusy || deptBusy || !!busyId" :aria-selected="tab === 'permissions'" :tabindex="tab === 'permissions' || !tabAllowed ? 0 : -1"
           @click="openPermissions"
         >权限</button>
         <button v-if="isSuper" :class="['admin-tab', tab === 'services' ? 'active' : '']" type="button" role="tab"
@@ -905,7 +962,8 @@ const roleSummary = (role: AdminRole) => {
     <!-- ═══ 账号 ═══ -->
     <Transition v-bind="presenceMotion" name="es-content">
     <div v-if="identityLoading" key="identity-loading" role="status">正在确认管理权限…</div>
-    <div v-else-if="identityError" key="identity-error" role="alert">{{ identityError }} <button class="text-button" type="button" @click="initialize">重试</button></div>
+    <div v-else-if="identityError" key="identity-error" role="alert">{{ identityError }} <button class="text-button" type="button" @click="initialize()">重试</button></div>
+    <div v-else-if="!tabAllowed" key="tab-denied" class="admin-section" role="alert"><h2>当前管理权限不包含这个分区</h2><p>权限已重新确认，原分区的受限内容已收起。</p><button class="secondary-button compact" type="button" @click="openPermissions">进入权限管理</button></div>
     <div v-else-if="tab === 'overview'" key="overview" class="admin-section admin-overview" role="tabpanel" aria-label="概览">
       <div class="admin-quick-actions" aria-label="常用管理操作">
         <button type="button" @click="tab = 'accounts'; createOpen = true"><span class="admin-action-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3 20v-2a6 6 0 0 1 12 0v2M19 9v6M16 12h6"/></svg></span><span><strong>添加团队成员</strong><span>开设账号，邀请同事使用</span></span><span aria-hidden="true">→</span></button>
@@ -1003,12 +1061,20 @@ const roleSummary = (role: AdminRole) => {
         <div v-if="usersError" class="admin-directory-error" role="alert">成员列表读取失败：{{ usersError }} <button class="text-button" type="button" @click="retryUsers">重试</button></div>
         <div v-else-if="loading" class="admin-empty">正在读取成员…</div>
         <div v-else-if="usersReady && !users.length" class="admin-empty">没有符合条件的成员，请调整姓名、账号或状态筛选。</div>
-        <ul v-else-if="usersReady" class="admin-list" role="list">
-          <li v-for="user in users" :key="user.userId" class="admin-row">
+        <ul v-else-if="usersReady" class="admin-list account-list" role="list">
+          <li v-for="user in users" :key="user.userId" class="admin-row account-row">
             <span class="admin-avatar">{{ initial(user) }}</span>
             <div class="admin-identity">
               <strong>{{ user.nickName || user.userName }}</strong>
               <span>{{ user.userName }}<template v-if="user.deptName"> · {{ user.deptName }}</template></span>
+            </div>
+            <div v-if="user.userId !== '1'" class="admin-dept-assignment">
+              <select v-model="departmentDraft[user.userId]" :aria-label="(user.nickName || user.userName) + '的所属部门'" :disabled="directoryBusy || !deptReady">
+                <option value="">未分配部门</option>
+                <option v-if="user.deptId && !depts.some(dept => dept.deptId === user.deptId)" :value="user.deptId" disabled>{{ user.deptName || '原部门' }}（不可用）</option>
+                <option v-for="dept in depts" :key="dept.deptId" :value="dept.deptId">{{ dept.deptName }}</option>
+              </select>
+              <button type="button" class="text-button" :disabled="directoryBusy || !deptReady || departmentDraft[user.userId] === (user.deptId ?? '')" @click="saveUserDepartment(user)">调整部门</button>
             </div>
             <!--
               空间列。此前这里是硬编码的「待开空间」占位符，导致已分配配额的账号
@@ -1198,6 +1264,7 @@ const roleSummary = (role: AdminRole) => {
     <!-- ═══ 空间 ═══ -->
     <div v-else-if="tab === 'spaces'" key="spaces" class="admin-section" role="tabpanel" aria-label="空间">
       <p v-if="spacesError" role="alert">空间权限读取失败：{{ spacesError }}，请刷新后继续编辑。</p>
+      <CollaborationSpaceAdmin :spaces="spaces" :depts="depts" :operator-id="currentUser?.userId ?? ''" :disabled="spacesLocked || !deptReady" @saved="loadSpaces(); emit('spacesChanged')" />
       <!--
         容量总览。逐空间配额看不出「承诺总量是否超过物理磁盘」——
         没有这一行，管理员会在不知情下超配，用户则看到「还剩很多」却传不上去。

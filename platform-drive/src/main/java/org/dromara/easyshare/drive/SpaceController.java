@@ -77,6 +77,12 @@ public class SpaceController {
             result.add(SpaceVo.of(spaceService.findShared(),
                 usageService.usedBytes(DriveKeys.sharedPrefix()), permission));
         }
+        List<EsSpace> collaborative = spaceService.listCollaboration();
+        Map<String, Long> usage = collaborative.isEmpty() ? Map.of() : usageService.usedBytesGrouped();
+        for (EsSpace space : collaborative) {
+            String access = spaceService.collaborationPermission(space, userId);
+            if (access != null) result.add(SpaceVo.of(space, usage.getOrDefault(SpaceService.prefixOf(space), 0L), access));
+        }
         return R.ok(result);
     }
 
@@ -96,8 +102,86 @@ public class SpaceController {
             usage.getOrDefault(DriveKeys.sharedPrefix(), 0L), EsSpaceMember.PERM_WRITE));
         spaceService.listPersonal().forEach(space -> result.add(SpaceVo.of(space,
             usage.getOrDefault(DriveKeys.userPrefix(space.getOwnerId()), 0L), "owner")));
+        spaceService.listCollaboration().forEach(space -> result.add(SpaceVo.of(space,
+            usage.getOrDefault(SpaceService.prefixOf(space), 0L), "manage")));
         return R.ok(result);
     }
+
+    /** 新空间由管理员开通容量，部门成员自动加入，团队成员按项目明确邀请。 */
+    @SaCheckRole("superadmin")
+    @PostMapping("/admin/collaboration")
+    public R<SpaceVo> createCollaboration(@Validated @RequestBody CollaborationBo body) {
+        EsSpace space = spaceService.createCollaboration(body.spaceType(), body.spaceName(), body.description(),
+            optionalId(body.deptId()), optionalId(body.ownerId()), body.quotaBytes());
+        return R.ok(SpaceVo.of(space, 0, "manage"));
+    }
+
+    @GetMapping("/{spaceId}/members")
+    public R<List<CollaborationMemberVo>> collaborationMembers(@PathVariable String spaceId) {
+        Long actor = LoginHelper.getUserId();
+        Long id = collaborationId(spaceId);
+        EsSpace space = spaceService.manageableCollaboration(id, actor);
+        List<CollaborationMemberVo> result = new ArrayList<>();
+        if (space.getOwnerId() != null && space.getOwnerId() > 0)
+            result.add(memberView("user", space.getOwnerId(), "manage", "owner"));
+        if (EsSpace.TYPE_DEPARTMENT.equals(space.getSpaceType()))
+            result.add(memberView("dept", space.getDeptId(), "write", "department"));
+        for (EsSpaceMember member : spaceService.collaborationMembers(id, actor))
+            result.add(memberView(member.getMemberType(), member.getUserId(), member.getPermission(), "explicit"));
+        return R.ok(result);
+    }
+
+    private CollaborationMemberVo memberView(String type, Long id, String permission, String source) {
+        String name = "";
+        if ("dept".equals(type)) {
+            var dept = deptRowMapper.selectById(id); if (dept != null) name = dept.getDeptName();
+        } else {
+            var user = userDeptMapper.selectById(id);
+            if (user != null) name = user.getNickName() == null || user.getNickName().isBlank() ? user.getUserName() : user.getNickName();
+        }
+        return new CollaborationMemberVo(type, id.toString(), permission, name, source);
+    }
+
+    @GetMapping("/{spaceId}/candidates")
+    public R<List<MemberVo>> collaborationCandidates(@PathVariable String spaceId, @RequestParam String keyword,
+                                                     @RequestParam(defaultValue = "20") int limit) {
+        spaceService.manageableCollaboration(collaborationId(spaceId), LoginHelper.getUserId());
+        String query = keyword.trim();
+        if (query.isEmpty() || query.length() > 64) throw new org.dromara.common.core.exception.ServiceException("请输入1至64个字符查找成员");
+        int cap = Math.max(1, Math.min(limit, 50));
+        List<MemberVo> result = new ArrayList<>();
+        for (var user : userDeptMapper.searchOrganizationCandidates(query, cap)) {
+            if (subjects.activeUser(user.getUserId()) != null && featurePermission.sharedFeatureEnabled(user.getUserId()))
+                result.add(new MemberVo("user", user.getUserId().toString(), "", user.getNickName() == null || user.getNickName().isBlank() ? user.getUserName() : user.getNickName()));
+        }
+        if (result.size() < cap) for (var dept : deptRowMapper.searchOrganizationCandidates(query, cap - result.size()))
+            result.add(new MemberVo("dept", dept.getDeptId().toString(), "", dept.getDeptName()));
+        return R.ok(result);
+    }
+
+    @PostMapping("/{spaceId}/members")
+    public R<Void> grantCollaboration(@PathVariable String spaceId, @Validated @RequestBody GrantBo body) {
+        spaceService.grantCollaboration(collaborationId(spaceId), LoginHelper.getUserId(), body.memberType(), parseId(body.userId()), body.permission());
+        return R.ok();
+    }
+
+    @PutMapping("/{spaceId}")
+    public R<Void> updateCollaboration(@PathVariable String spaceId, @Validated @RequestBody CollaborationUpdateBo body) {
+        spaceService.updateCollaboration(collaborationId(spaceId), LoginHelper.getUserId(), body.spaceName(), body.description(), body.quotaBytes(), body.status());
+        return R.ok();
+    }
+
+    private static Long collaborationId(String raw) {
+        String value = DriveScope.selector(raw);
+        if (value.equals("personal") || value.equals("shared")) throw new org.dromara.common.core.exception.ServiceException("请指定部门或团队空间");
+        return Long.valueOf(value);
+    }
+    private static Long optionalId(String raw) { return raw == null || raw.isBlank() ? null : parseId(raw); }
+
+    public record CollaborationBo(@NotBlank String spaceType, @NotBlank String spaceName, String description,
+                                  String deptId, String ownerId, @NotNull Long quotaBytes) { }
+    public record CollaborationUpdateBo(@NotBlank String spaceName, String description, Long quotaBytes, String status) { }
+    public record CollaborationMemberVo(String memberType, String memberId, String permission, String name, String source) { }
 
     /**
      * 容量总览：物理可用、已承诺、实际已用。管理员据此判断超配情况。

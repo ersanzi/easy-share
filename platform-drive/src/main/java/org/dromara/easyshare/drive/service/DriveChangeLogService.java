@@ -1,5 +1,7 @@
 package org.dromara.easyshare.drive.service;
 
+import org.dromara.easyshare.drive.DriveScope;
+
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import lombok.RequiredArgsConstructor;
@@ -47,7 +49,8 @@ public class DriveChangeLogService {
     /**
      * 取空间的当前版本号（客户端拉全量后应记住这个值）。
      */
-    public long currentVersion(String spaceType, Long ownerId) {
+    public long currentVersion(String rawSpace, Long ownerId) {
+        String spaceType = DriveScope.fileType(rawSpace);
         EsSpace space = spaceOf(spaceType, ownerId);
         return space.getSpaceVersion() == null ? 0L : space.getSpaceVersion();
     }
@@ -56,7 +59,8 @@ public class DriveChangeLogService {
      * 在请求开始的版本水位内取一页连续日志；游标只能推进到本页实际交付的位置。
      * 日志被裁剪、游标超前或中间缺条时必须重建，不能把不完整差异当成成功。
      */
-    public ChangePage changesAfter(String spaceType, Long ownerId, long sinceVersion, long throughVersion) {
+    public ChangePage changesAfter(String rawSpace, Long ownerId, long sinceVersion, long throughVersion) {
+        String spaceType = DriveScope.fileType(rawSpace);
         if (sinceVersion < 0 || sinceVersion > throughVersion) {
             return ChangePage.reset(sinceVersion);
         }
@@ -107,8 +111,9 @@ public class DriveChangeLogService {
      * @param oldPath moved 的源路径；其他事件传 null
      */
     @Transactional(rollbackFor = Exception.class)
-    public void record(String spaceType, Long ownerId, String event, EsFile row,
+    public void record(String rawSpace, Long ownerId, String event, EsFile row,
                        Long fileId, String newPath, String oldPath) {
+        String spaceType = DriveScope.fileType(rawSpace);
         long version = bumpVersion(spaceType, ownerId);
         EsFileChangeLog entry = new EsFileChangeLog();
         entry.setLogId(IdGeneratorUtil.nextLongId());
@@ -129,7 +134,8 @@ public class DriveChangeLogService {
      * <p>用条件 UPDATE（{@code WHERE space_version = 当前值}）保证并发下单调：
      * 两个并发变更不可能拿到同一个版本号。影响行数为 0 表示有人先推进了，重读重试。
      */
-    private long bumpVersion(String spaceType, Long ownerId) {
+    private long bumpVersion(String rawSpace, Long ownerId) {
+        String spaceType = DriveScope.fileType(rawSpace);
         for (int attempt = 0; attempt < 5; attempt++) {
             EsSpace space = spaceOf(spaceType, ownerId);
             long current = space.getSpaceVersion() == null ? 0L : space.getSpaceVersion();
@@ -152,7 +158,8 @@ public class DriveChangeLogService {
      * {@link #changesAfter} 会检测其日志是否连续并要求重建，不能假设一次全量让所有旧日志失效。
      * 裁剪失败不阻塞列举，日志回收不改变已经交付的文件视图。
      */
-    public void trim(String spaceType, Long ownerId, int keep) {
+    public void trim(String rawSpace, Long ownerId, int keep) {
+        String spaceType = DriveScope.fileType(rawSpace);
         if (keep <= 0) {
             throw new IllegalArgumentException("日志保留条数必须大于零");
         }
@@ -178,7 +185,14 @@ public class DriveChangeLogService {
         }
     }
 
-    private EsSpace spaceOf(String spaceType, Long ownerId) {
+    private EsSpace spaceOf(String rawSpace, Long ownerId) {
+        String spaceType = DriveScope.fileType(rawSpace);
+        if ("shared".equals(spaceType) && ownerId != null && ownerId > 0) {
+            EsSpace collaborative = spaceMapper.selectById(ownerId);
+            if (collaborative == null || !(EsSpace.TYPE_DEPARTMENT.equals(collaborative.getSpaceType()) || EsSpace.TYPE_TEAM.equals(collaborative.getSpaceType())))
+                throw new ServiceException("协同空间不存在");
+            return collaborative;
+        }
         EsSpace space = spaceMapper.selectOne(new LambdaQueryWrapper<EsSpace>()
             .eq(EsSpace::getSpaceType, spaceType)
             .eq(EsSpace::getOwnerId, ownerId));

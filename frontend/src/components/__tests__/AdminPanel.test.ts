@@ -30,6 +30,7 @@ const adminSavePermissionRole = vi.fn()
 const adminDeletePermissionRole = vi.fn()
 const adminListUsers = vi.fn()
 const adminQueryUsers = vi.fn()
+const adminSetUserDepartment = vi.fn()
 const sharedFileList = vi.fn()
 const fileMemberList = vi.fn()
 const fileMemberReplace = vi.fn()
@@ -56,11 +57,54 @@ const defaultUserRows = [{
   loginDate: '',
 }]
 
+describe('成员部门归属', () => {
+  const prepare = async () => {
+    adminListDepts.mockResolvedValue([{ deptId: '103', deptName: '研发部' }, { deptId: '104', deptName: '交付部' }])
+    adminListUsers.mockResolvedValue({ total: 1, rows: [{ ...defaultUserRows[0], deptId: '103', deptName: '研发部' }] })
+    const w = mount(AdminPanel); await flushPromises()
+    await w.findAll('.admin-tab').find(button => button.text() === '成员')!.trigger('click')
+    return w
+  }
+  it('调整部门明确提示空间授权变化，保存后按原查询读回', async () => {
+    const w = await prepare()
+    await w.get('select[aria-label="小张的所属部门"]').setValue('104')
+    adminListUsers.mockResolvedValue({ total: 1, rows: [{ ...defaultUserRows[0], deptId: '104', deptName: '交付部' }] })
+    await w.findAll('button').find(button => button.text() === '调整部门')!.trigger('click'); await flushPromises()
+    expect(confirmAction).toHaveBeenCalledWith(expect.objectContaining({ title: '调整成员部门', message: expect.stringContaining('原部门空间的自动权限将失效') }))
+    expect(adminSetUserDepartment).toHaveBeenCalledWith(defaultUserRows[0].userId, '104')
+    expect((w.get('select[aria-label="小张的所属部门"]').element as HTMLSelectElement).value).toBe('104')
+    expect(w.emitted('spacesChanged')).toHaveLength(1)
+    expect(w.findAll('.admin-tab').find(button => button.text() === '成员')!.attributes('aria-selected')).toBe('true')
+  })
+  it('取消确认不改变部门，失败保留待修正选择', async () => {
+    const w = await prepare()
+    await w.get('select[aria-label="小张的所属部门"]').setValue('104')
+    confirmAction.mockResolvedValueOnce(false)
+    await w.findAll('button').find(button => button.text() === '调整部门')!.trigger('click'); await flushPromises()
+    expect(adminSetUserDepartment).not.toHaveBeenCalled()
+    adminSetUserDepartment.mockRejectedValueOnce(new Error('部门已停用'))
+    await w.findAll('button').find(button => button.text() === '调整部门')!.trigger('click'); await flushPromises()
+    expect(w.text()).toContain('部门已停用')
+    expect((w.get('select[aria-label="小张的所属部门"]').element as HTMLSelectElement).value).toBe('104')
+    expect(w.emitted('spacesChanged')).toBeUndefined()
+  })
+  it('确认期间身份失效阻止部门写入', async () => {
+    const w = await prepare()
+    await w.get('select[aria-label="小张的所属部门"]').setValue('104')
+    const pending = deferred<boolean>(); confirmAction.mockReturnValueOnce(pending.promise)
+    await w.findAll('button').find(button => button.text() === '调整部门')!.trigger('click')
+    identityEvents.get('auth:expired')!(); pending.resolve(true); await flushPromises()
+    expect(adminSetUserDepartment).not.toHaveBeenCalled()
+    expect(w.text()).toContain('登录已失效')
+  })
+})
+
 vi.mock('../../services/core', () => ({
   core: {
     currentUser: () => currentUser(),
     adminListUsers: (...args: unknown[]) => adminListUsers(...args),
     adminQueryUsers: (...args: unknown[]) => adminQueryUsers(...args),
+    adminSetUserDepartment: (...args: unknown[]) => adminSetUserDepartment(...args),
     adminRegisterEnabled: () => Promise.resolve(false),
     adminListSpaces: () => adminListSpaces(),
     adminSharedMembers: () => adminSharedMembers(),
@@ -199,6 +243,7 @@ beforeEach(() => {
   adminPermissionMembers.mockResolvedValue([])
   adminListUsers.mockResolvedValue({ total: 1, rows: defaultUserRows })
   adminQueryUsers.mockImplementation(query => adminListUsers(query.pageNum, query.pageSize))
+  adminSetUserDepartment.mockResolvedValue(undefined)
   sharedFileList.mockResolvedValue([])
   fileMemberList.mockResolvedValue([])
   fileMemberCandidates.mockResolvedValue([])
@@ -814,5 +859,57 @@ describe('AdminPanel 治理集成', () => {
     identityEvents.get('auth:expired')!(); await flushPromises()
     expect(w.find('.permission-governance').exists()).toBe(false)
     expect(w.text()).toContain('登录已失效')
+  })
+})
+
+describe('管理菜单在身份刷新后保持当前位置', () => {
+  it('同账号资料刷新不会从服务配置跳回概览，也不丢失未保存草稿', async () => {
+    const w = mount(AdminPanel); await flushPromises()
+    await w.findAll('.admin-tab').find(button => button.text() === '知识与 AI')!.trigger('click')
+    await w.get('#aiLlmModel').setValue('尚未保存的模型')
+    identityEvents.get('auth:user-updated')!(); await flushPromises()
+    expect(w.findAll('.admin-tab').find(button => button.text() === '知识与 AI')!.attributes('aria-selected')).toBe('true')
+    expect((w.get('#aiLlmModel').element as HTMLInputElement).value).toBe('尚未保存的模型')
+  })
+
+  it('同账号会话恢复不会从治理页跳走或重新挂载清空草稿', async () => {
+    const w = mount(AdminPanel); await flushPromises()
+    await w.findAll('.admin-tab').find(button => button.text() === '安全与审计')!.trigger('click'); await flushPromises()
+    await w.get('input[name="knowledge"]').setValue(true)
+    identityEvents.get('auth:restored')!(); await flushPromises()
+    expect(w.findAll('.admin-tab').find(button => button.text() === '安全与审计')!.attributes('aria-selected')).toBe('true')
+    expect((w.get('input[name="knowledge"]').element as HTMLInputElement).checked).toBe(true)
+    expect(adminPermissionBaseline).toHaveBeenCalledTimes(1)
+  })
+
+  it('设置空间的慢查询完成后不会覆盖后来选择的菜单', async () => {
+    const w = mount(AdminPanel); await flushPromises()
+    await w.findAll('.admin-tab').find(button => button.text() === '成员')!.trigger('click')
+    const query = deferred<{ total: number; rows: typeof defaultUserRows }>()
+    adminQueryUsers.mockReturnValueOnce(query.promise)
+    await w.findAll('button').find(button => button.text() === '设置空间')!.trigger('click')
+    await w.findAll('.admin-tab').find(button => button.text() === '知识与 AI')!.trigger('click')
+    query.resolve({ total: 1, rows: defaultUserRows }); await flushPromises()
+    expect(w.findAll('.admin-tab').find(button => button.text() === '知识与 AI')!.attributes('aria-selected')).toBe('true')
+  })
+
+  it('同账号被撤销管理权限后仍立即收起所有管理表单', async () => {
+    const w = mount(AdminPanel); await flushPromises()
+    await w.findAll('.admin-tab').find(button => button.text() === '知识与 AI')!.trigger('click')
+    currentUser.mockResolvedValue({ loggedIn: true, isAdmin: false, userId: '1761100000000000001', adminScope: 'none' })
+    identityEvents.get('auth:user-updated')!(); await flushPromises()
+    expect(w.find('#adminAiHeading').exists()).toBe(false)
+    expect(w.text()).toContain('当前账号没有管理权限')
+  })
+
+  it('身份确认期间收到失效事件，迟到应答不能重新展示管理页面', async () => {
+    const w = mount(AdminPanel); await flushPromises()
+    const pending = deferred<{ loggedIn: boolean; isAdmin: boolean; userId: string; adminScope: string }>()
+    currentUser.mockReturnValueOnce(pending.promise)
+    identityEvents.get('auth:user-updated')!()
+    identityEvents.get('auth:expired')!()
+    pending.resolve({ loggedIn: true, isAdmin: true, userId: '1761100000000000001', adminScope: 'all' }); await flushPromises()
+    expect(w.text()).toContain('登录已失效')
+    expect(w.find('#adminAiHeading').exists()).toBe(false)
   })
 })

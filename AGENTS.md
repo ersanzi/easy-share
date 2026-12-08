@@ -3,12 +3,13 @@
 > 本文件是项目开发的通用指导，适用于任何参与本项目的人类开发者或 AI 助手。
 > 本文只保留**别处没有**的约定与坑；架构事实、构建细节、迭代流程分别以
 > [`docs/architecture.md`](docs/architecture.md)、[`docs/development.md`](docs/development.md)、[`docs/version-iteration.md`](docs/version-iteration.md) 为准。
-> 最后更新：2026-08-31
+> 最后更新：2026-12-08
 
 ## 产品定位与设计哲学
 
-EasyShare 是面向普通消费者的 Windows 文件传输与云盘工具（对标百度网盘 / AirDrop），并正演进为企业知识管理平台（见 [`docs/knowledge-platform.md`](docs/knowledge-platform.md)）。核心原则：
+EasyShare 面向公司员工，提供文件收发、部门/项目文档协作与企业知识管理（见 [`docs/knowledge-platform.md`](docs/knowledge-platform.md)）。核心原则：
 
+- **协同优先**：公司资料、部门文档与项目团队是主要工作入口，个人文件用于草稿。修改空间、成员或文件授权流程时，先看 [`docs/company-collaboration.md`](docs/company-collaboration.md)。
 - **开箱即用**：用户不应看到端口、密钥、地址等基础设施细节。账号与云盘接入由 RuoYi 控制面统一管理（ADR-0007），客户端不持任何对象存储静态凭据（`internal/cloud/defaults.go` 已删除，存储走控制面签发的短期预签名 URL）。
 - **Windows 深度集成**：不仅限于应用内功能，要在资源管理器「此电脑」可见（Shell NameSpace），像 WPS 云盘一样融入系统。
 - **macOS 简约视觉**：圆角卡片、毛玻璃、SF 排版风格。不接受 Windows Fluent 原生风，不接受补丁式中间态修复，要求从架构层面解决根因。

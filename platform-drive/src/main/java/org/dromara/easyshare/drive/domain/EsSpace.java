@@ -25,6 +25,9 @@ public class EsSpace extends BaseEntity {
     /** 共享空间 */
     public static final String TYPE_SHARED = "shared";
 
+    public static final String TYPE_DEPARTMENT = "department";
+    public static final String TYPE_TEAM = "team";
+
     /** 共享空间是全局单例，DDL 预置的固定 ID */
     public static final Long SHARED_SPACE_ID = 1L;
 
@@ -44,6 +47,10 @@ public class EsSpace extends BaseEntity {
     private Long ownerId;
 
     private String spaceName;
+
+    /** 部门空间的组织归属，同部门有效成员自动取得维护权限。 */
+    private Long deptId;
+    private String description;
 
     /** 配额字节数：0 未分配、-1 不限 */
     private Long quotaBytes;

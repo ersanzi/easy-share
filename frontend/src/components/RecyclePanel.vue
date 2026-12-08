@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { presenceMotion, vContentMotion } from '../directives/contentMotion'
-import { onMounted, onUnmounted, ref } from 'vue'
+import { onMounted, onUnmounted, ref, watch } from 'vue'
 import { EventsOn } from '../../wailsjs/runtime/runtime'
 import type { RecycleEntry } from '../types/core'
 import { RECYCLE_RETENTION_DAYS } from '../types/core'
@@ -10,6 +10,7 @@ import ConfirmDialog from './ConfirmDialog.vue'
 // 回收站视图（P1）：列表 / 还原 / 彻底删除。破坏性操作（彻底删除）有确认。
 
 const emit = defineEmits<{ back: [] }>()
+const props = withDefaults(defineProps<{ space?: string; spaceName?: string }>(), { space: 'personal', spaceName: '我的草稿' })
 
 const entries = ref<RecycleEntry[]>([])
 const loading = ref(false)
@@ -24,7 +25,7 @@ const load = async () => {
   loading.value = true
   error.value = ''
   try {
-    const list = await core.cloudRecycleList()
+    const list = await (props.space === 'personal' ? core.cloudRecycleList() : core.cloudRecycleListInSpace(props.space))
     if (!unmounted && version === loadVersion) entries.value = list
   } catch (e) {
     if (!unmounted && version === loadVersion) {
@@ -101,13 +102,15 @@ const rowMeta = (entry: RecycleEntry) => {
 }
 
 const restore = async (entry: RecycleEntry) => {
+  const space = props.space
   try {
-    await core.cloudRecycleRestore(entry.fileId)
+    await (space === 'personal' ? core.cloudRecycleRestore(entry.fileId) : core.cloudRecycleRestoreInSpace(space, entry.fileId))
+    if (unmounted || space !== props.space) return
     // 根条目可能代表整个目录批次，必须重新核对服务端完整列表。
     await load()
   } catch (e) {
     // 还原冲突（原位置有同名文件）等错误直接透出控制面的可读说明
-    error.value = e instanceof Error ? e.message : '还原失败'
+    if (!unmounted && space === props.space) error.value = e instanceof Error ? e.message : '还原失败'
   }
 }
 
@@ -119,11 +122,13 @@ const confirmPurge = async () => {
   const entry = pendingPurge.value
   pendingPurge.value = null
   if (!entry) return
+  const space = props.space
   try {
-    await core.cloudRecyclePurge(entry.fileId)
+    await (space === 'personal' ? core.cloudRecyclePurge(entry.fileId) : core.cloudRecyclePurgeInSpace(space, entry.fileId))
+    if (unmounted || space !== props.space) return
     await load()
   } catch (e) {
-    error.value = e instanceof Error ? e.message : '彻底删除失败'
+    if (!unmounted && space === props.space) error.value = e instanceof Error ? e.message : '彻底删除失败'
   }
 }
 
@@ -131,6 +136,7 @@ onMounted(() => {
   stopCloudChanged = EventsOn('cloud:changed', () => { void load() })
   void load()
 })
+watch(() => props.space, () => { ++loadVersion; entries.value = []; pendingPurge.value = null; void load() })
 onUnmounted(() => {
   unmounted = true
   ++loadVersion
@@ -143,7 +149,7 @@ onUnmounted(() => {
   <section v-content-motion="loading ? 'loading' : error ? 'error' : entries.length ? 'ready' : 'empty'" :aria-busy="loading" class="card cloud-panel recycle-panel">
     <header class="card-header">
       <div>
-        <span class="section-label">云端</span>
+        <span class="section-label">{{ spaceName }}</span>
         <h2>回收站</h2>
       </div>
       <div class="header-actions">

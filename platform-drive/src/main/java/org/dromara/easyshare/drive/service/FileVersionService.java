@@ -1,5 +1,7 @@
 package org.dromara.easyshare.drive.service;
 
+import org.dromara.easyshare.drive.DriveScope;
+
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
@@ -38,7 +40,8 @@ public class FileVersionService {
 
     /** 只供已取得权限保护与活动行锁的发布事务调用，不能在行锁后倒序重取权限锁。 */
     @Transactional(propagation = Propagation.MANDATORY, rollbackFor = Exception.class)
-    public void snapshot(Long userId, String spaceType, Long ownerId, String prefix, String path) {
+    public void snapshot(Long userId, String rawSpace, Long ownerId, String prefix, String path) {
+        String spaceType = DriveScope.fileType(rawSpace);
         EsFile row = active(spaceType, ownerId, path, true);
         if (row != null) snapshotLocked(userId, prefix, row);
     }
@@ -69,10 +72,17 @@ public class FileVersionService {
     }
 
     /** 路径只定位当前身份；同名重建不能读取旧 fileId 的历史。移动后历史仍随身份。 */
-    public List<EsFileVersion> list(String spaceType, Long ownerId, String path) {
+    public List<EsFileVersion> list(String rawSpace, Long ownerId, String path) {
+        String spaceType = DriveScope.fileType(rawSpace);
         Long userId = LoginHelper.getUserId();
         requireScope(userId, spaceType, ownerId, null);
-        if (EsFile.TYPE_SHARED.equals(spaceType)) spaces.checkSharedReadable(userId);
+        if (EsFile.TYPE_SHARED.equals(spaceType)) {
+            if (ownerId != null && ownerId > 0) {
+                String confirmed = spaces.checkReadableFileScope(userId, spaceType, ownerId);
+                if (!DriveScope.prefix(spaceType, ownerId).equals(confirmed)) throw new ServiceException("协同空间授权未确认");
+            }
+            else spaces.checkSharedReadable(userId);
+        }
         else if (!features.enabled(userId, FeaturePermissionService.DRIVE))
             throw new ServiceException("你的账号未开通网盘功能");
         EsFile current = active(spaceType, ownerId, path, false);
@@ -86,14 +96,18 @@ public class FileVersionService {
 
     /** 当前内容先留档，再核验独立副本，最后 CAS 发布；不覆盖逻辑路径或已有正文。 */
     @Transactional(rollbackFor = Exception.class)
-    public void restore(Long userId, String spaceType, Long ownerId, String prefix, String path, long versionId) {
+    public void restore(Long userId, String rawSpace, Long ownerId, String prefix, String path, long versionId) {
+        String spaceType = DriveScope.fileType(rawSpace);
         if (!Objects.equals(LoginHelper.getUserId(), userId)) throw new ServiceException("恢复操作者与登录账号不一致");
         prefix = requireScope(userId, spaceType, ownerId, prefix);
+        if (EsFile.TYPE_SHARED.equals(spaceType) && ownerId > 0
+            && !prefix.equals(spaces.checkWritableFileScope(userId, spaceType, ownerId, 0))) throw new ServiceException("协同空间授权未确认");
         writes.begin(userId);
         EsFile current = active(spaceType, ownerId, path, true);
         if (current == null || current.directoryEntry()) throw new ServiceException("当前文件不存在或身份已变化");
         boolean shared = EsFile.TYPE_SHARED.equals(spaceType);
-        spaces.requireUploadPermission(userId, shared);
+        if (shared && ownerId > 0) spaces.requireFileScopeUpload(userId, spaceType, ownerId);
+        else spaces.requireUploadPermission(userId, shared);
         if (shared) roles.assertEditable(current, userId);
         long next = nextVersion(current);
         EsFileVersion target = versionMapper.selectOne(Wrappers.<EsFileVersion>lambdaQuery()
@@ -127,15 +141,16 @@ public class FileVersionService {
     static String requireScope(Long user, String space, Long owner, String prefix) {
         if (user == null || user <= 0 || owner == null
             || EsFile.TYPE_PERSONAL.equals(space) && !user.equals(owner)
-            || EsFile.TYPE_SHARED.equals(space) && owner != 0L
+            || EsFile.TYPE_SHARED.equals(space) && (owner < 0L || owner == 1L)
             || !EsFile.TYPE_PERSONAL.equals(space) && !EsFile.TYPE_SHARED.equals(space))
             throw new ServiceException("无权访问该文件空间");
-        String expected = EsFile.TYPE_SHARED.equals(space) ? DriveKeys.sharedPrefix() : DriveKeys.userPrefix(user);
+        String expected = DriveScope.prefix(space, owner);
         if (prefix != null && !expected.equals(prefix)) throw new ServiceException("文件存储空间与当前账号不一致");
         return expected;
     }
 
-    private EsFile active(String space, Long owner, String path, boolean lock) {
+    private EsFile active(String rawSpace, Long owner, String path, boolean lock) {
+        String space = DriveScope.fileType(rawSpace);
         LambdaQueryWrapper<EsFile> query = Wrappers.<EsFile>lambdaQuery()
             .eq(EsFile::getSpaceType, space).eq(EsFile::getOwnerId, owner)
             .eq(EsFile::getFilePath, DriveKeys.requireUserPath(path)).eq(EsFile::getState, EsFile.STATE_ACTIVE);

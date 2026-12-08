@@ -1,8 +1,8 @@
 package account
 
 import (
-	"encoding/json"
 	"context"
+	"encoding/json"
 	"fmt"
 )
 
@@ -14,8 +14,10 @@ import (
 
 // 空间类型。与控制面 EsSpace.TYPE_* 对齐。
 const (
-	SpacePersonal = "personal"
-	SpaceShared   = "shared"
+	SpacePersonal   = "personal"
+	SpaceShared     = "shared"
+	SpaceDepartment = "department"
+	SpaceTeam       = "team"
 )
 
 // 共享空间权限。与控制面 EsSpaceMember.PERM_* 对齐。
@@ -34,10 +36,12 @@ const QuotaUnlimited int64 = -1
 //
 // SpaceID / OwnerID 用 string：雪花 ID 超出 JS 安全整数范围，一路按字符串透传到前端。
 type Space struct {
-	SpaceID   string `json:"spaceId"`
-	SpaceType string `json:"spaceType"`
-	OwnerID   string `json:"ownerId"`
-	SpaceName string `json:"spaceName"`
+	SpaceID     string `json:"spaceId"`
+	SpaceType   string `json:"spaceType"`
+	OwnerID     string `json:"ownerId"`
+	SpaceName   string `json:"spaceName"`
+	DeptID      string `json:"deptId"`
+	Description string `json:"description"`
 	// QuotaBytes 0 未分配、-1 不限。
 	QuotaBytes int64 `json:"quotaBytes"`
 	// UsedBytes 由控制面实时聚合对象存储得出，不是库里的镜像值。

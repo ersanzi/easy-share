@@ -23,8 +23,15 @@ public record SpaceVo(
     long quotaBytes,
     long usedBytes,
     String status,
-    String permission
+    String permission,
+    String deptId,
+    String description
 ) {
+
+    public SpaceVo(String spaceId, String spaceType, String ownerId, String spaceName,
+                   long quotaBytes, long usedBytes, String status, String permission) {
+        this(spaceId, spaceType, ownerId, spaceName, quotaBytes, usedBytes, status, permission, "", "");
+    }
 
     /**
      * 由实体与用量构造视图。
@@ -43,7 +50,9 @@ public record SpaceVo(
             space.getQuotaBytes() == null ? 0L : space.getQuotaBytes(),
             usedBytes,
             space.getStatus(),
-            permission);
+            permission,
+            space.getDeptId() == null ? "" : space.getDeptId().toString(),
+            space.getDescription() == null ? "" : space.getDescription());
     }
 
     /**

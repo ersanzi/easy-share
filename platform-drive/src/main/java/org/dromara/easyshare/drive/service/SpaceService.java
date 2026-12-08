@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import lombok.RequiredArgsConstructor;
 import org.dromara.common.core.exception.ServiceException;
 import org.dromara.easyshare.drive.DriveKeys;
+import org.dromara.easyshare.drive.DriveScope;
 import org.dromara.easyshare.drive.domain.EsSpace;
 import org.dromara.easyshare.drive.domain.EsSpaceMember;
 import org.dromara.easyshare.drive.mapper.EsSpaceMapper;
@@ -12,6 +13,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
+import java.util.Objects;
+import org.dromara.common.satoken.utils.LoginHelper;
 
 /**
  * 空间授权与配额。
@@ -230,13 +233,17 @@ public class SpaceService {
     }
 
     private String memberPermissionOf(String memberType, Long memberId) {
+        return memberPermissionOf(EsSpace.SHARED_SPACE_ID, memberType, memberId);
+    }
+
+    private String memberPermissionOf(Long spaceId, String memberType, Long memberId) {
         EsSpaceMember member = memberMapper.selectOne(Wrappers.<EsSpaceMember>lambdaQuery()
-            .eq(EsSpaceMember::getSpaceId, EsSpace.SHARED_SPACE_ID)
+            .eq(EsSpaceMember::getSpaceId, spaceId)
             .eq(EsSpaceMember::getMemberType, memberType)
             .eq(EsSpaceMember::getUserId, memberId));
         if (member == null) return null;
         String permission = member.getPermission();
-        return EsSpaceMember.PERM_READ.equals(permission) || EsSpaceMember.PERM_WRITE.equals(permission)
+        return EsSpaceMember.PERM_READ.equals(permission) || EsSpaceMember.PERM_WRITE.equals(permission) || "manage".equals(permission)
             ? permission : null;
     }
 
@@ -247,6 +254,7 @@ public class SpaceService {
         if (current == null) {
             return candidate;
         }
+        if ("manage".equals(current) || "manage".equals(candidate)) return "manage";
         return EsSpaceMember.PERM_WRITE.equals(current) || EsSpaceMember.PERM_WRITE.equals(candidate)
             ? EsSpaceMember.PERM_WRITE
             : EsSpaceMember.PERM_READ;
@@ -324,6 +332,182 @@ public class SpaceService {
             throw new ServiceException("没有共享空间的访问权限");
         }
         return DriveKeys.sharedPrefix();
+    }
+
+    /** 只解析已登记的新协同空间，未知 ID 绝不回落到个人文件。 */
+    public EsSpace collaboration(Long spaceId) {
+        EsSpace space = spaceMapper.selectById(spaceId);
+        if (space == null || !(EsSpace.TYPE_DEPARTMENT.equals(space.getSpaceType()) || EsSpace.TYPE_TEAM.equals(space.getSpaceType())))
+            throw new ServiceException("协同空间不存在");
+        return space;
+    }
+
+    public List<EsSpace> listCollaboration() {
+        return spaceMapper.selectList(Wrappers.<EsSpace>lambdaQuery()
+            .in(EsSpace::getSpaceType, EsSpace.TYPE_DEPARTMENT, EsSpace.TYPE_TEAM)
+            .orderByAsc(EsSpace::getSpaceType, EsSpace::getSpaceName));
+    }
+
+    public String collaborationPermission(EsSpace space, Long userId) {
+        if (space == null || !"0".equals(space.getStatus()) || subjects.activeUser(userId) == null
+            || !featurePermission.sharedFeatureEnabled(userId)) return null;
+        if (space.getDeptId() != null && !subjects.activeDept(space.getDeptId())) return null;
+        if (LoginHelper.isSuperAdmin(userId) || Objects.equals(space.getOwnerId(), userId)) return "manage";
+        String permission = memberPermissionOf(space.getSpaceId(), "user", userId);
+        Long deptId = deptIdOf(userId);
+        if (deptId != null && deptId > 0) {
+            permission = widen(permission, memberPermissionOf(space.getSpaceId(), "dept", deptId));
+            if (EsSpace.TYPE_DEPARTMENT.equals(space.getSpaceType()) && deptId.equals(space.getDeptId()))
+                permission = widen(permission, EsSpaceMember.PERM_WRITE);
+        }
+        return permission;
+    }
+
+    public String fileScopePermission(Long owner, Long userId) {
+        return owner == null || owner == 0 ? sharedPermissionOf(userId) : collaborationPermission(collaboration(owner), userId);
+    }
+
+    public List<EsSpaceMember> listMembersForFileScope(Long owner) {
+        return memberMapper.selectList(Wrappers.<EsSpaceMember>lambdaQuery().eq(EsSpaceMember::getSpaceId, owner));
+    }
+
+    public String checkReadableSelector(Long userId, String selector) {
+        String selected = DriveScope.selector(selector);
+        if ("personal".equals(selected)) return DriveKeys.userPrefix(userId);
+        if ("shared".equals(selected)) return checkSharedReadable(userId);
+        EsSpace space = collaboration(Long.parseLong(selected));
+        if (collaborationPermission(space, userId) == null) throw new ServiceException("没有该协同空间的访问权限");
+        return DriveScope.prefix("shared", space.getSpaceId());
+    }
+
+    public String checkWritableSelector(Long userId, String selector, long size) {
+        String selected = DriveScope.selector(selector);
+        if ("personal".equals(selected)) return checkPersonalWritable(userId, size);
+        if ("shared".equals(selected)) return checkSharedWritable(userId, size);
+        EsSpace space = collaboration(Long.parseLong(selected));
+        String permission = collaborationPermission(space, userId);
+        if (!("manage".equals(permission) || EsSpaceMember.PERM_WRITE.equals(permission)))
+            throw new ServiceException("没有该协同空间的维护权限");
+        if (space.getQuotaBytes() == null || space.getQuotaBytes() == EsSpace.QUOTA_UNSET)
+            throw new ServiceException("空间尚未分配容量，请联系管理员");
+        String prefix = DriveScope.prefix("shared", space.getSpaceId());
+        assertFits(prefix, space.getQuotaBytes(), size);
+        return prefix;
+    }
+
+    public void requireFileScopeUpload(Long userId, String fileType, Long owner) {
+        if ("personal".equals(fileType)) {
+            if (!Objects.equals(userId, owner)) throw new ServiceException("个人空间归属无效");
+            requireUploadPermission(userId, false);
+        } else if (owner != null && owner == 0) requireUploadPermission(userId, true);
+        else checkWritableSelector(userId, DriveScope.selectorOf(fileType, owner), 0);
+    }
+
+    public String checkWritableFileScope(Long userId, String fileType, Long owner, long size) {
+        if ("personal".equals(fileType) && !Objects.equals(userId, owner)) throw new ServiceException("个人空间归属无效");
+        return checkWritableSelector(userId, DriveScope.selectorOf(fileType, owner), size);
+    }
+
+    public String checkReadableFileScope(Long userId, String fileType, Long owner) {
+        if ("personal".equals(fileType) && !Objects.equals(userId, owner)) throw new ServiceException("个人空间归属无效");
+        return checkReadableSelector(userId, DriveScope.selectorOf(fileType, owner));
+    }
+
+    public static String prefixOf(EsSpace space) {
+        return DriveScope.prefix(EsSpace.TYPE_PERSONAL.equals(space.getSpaceType()) ? "personal" : "shared",
+            EsSpace.TYPE_PERSONAL.equals(space.getSpaceType()) ? space.getOwnerId()
+                : EsSpace.TYPE_SHARED.equals(space.getSpaceType()) ? 0L : space.getSpaceId());
+    }
+
+    private EsSpace requireCollaborationManage(Long spaceId, Long actor) {
+        subjects.requireActiveUser(actor);
+        EsSpace space = collaboration(spaceId);
+        if (!LoginHelper.isSuperAdmin(actor) && !"manage".equals(collaborationPermission(space, actor)))
+            throw new ServiceException("只有空间管理员可以管理成员");
+        return space;
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public EsSpace createCollaboration(String type, String name, String description, Long deptId, Long ownerId, long quota) {
+        writes.begin(ownerId); writes.requireSuperAdmin();
+        validateQuota(quota);
+        if (quota == 0) throw new ServiceException("请为协同空间分配容量");
+        if (!EsSpace.TYPE_DEPARTMENT.equals(type) && !EsSpace.TYPE_TEAM.equals(type)) throw new ServiceException("空间类型无效");
+        String title = name == null ? "" : name.trim();
+        if (title.isBlank() || title.length() > 64) throw new ServiceException("空间名称需为1至64个字符");
+        String detail = description == null ? "" : description.trim();
+        if (detail.length() > 300) throw new ServiceException("用途说明不能超过300个字符");
+        Long owner = ownerId == null ? LoginHelper.getUserId() : ownerId;
+        subjects.requireActiveUser(owner);
+        if (!featurePermission.sharedFeatureEnabled(owner)) throw new ServiceException("空间负责人尚未开通协同网盘");
+        if (EsSpace.TYPE_DEPARTMENT.equals(type)) {
+            if (!subjects.activeDept(deptId)) throw new ServiceException("请选择有效部门");
+            if (spaceMapper.selectCount(Wrappers.<EsSpace>lambdaQuery().eq(EsSpace::getSpaceType, type).eq(EsSpace::getDeptId, deptId)) > 0)
+                throw new ServiceException("该部门已有文档空间");
+        } else deptId = null;
+        EsSpace space = new EsSpace();
+        space.setSpaceType(type); space.setSpaceName(title); space.setDescription(detail);
+        space.setDeptId(deptId); space.setOwnerId(owner); space.setQuotaBytes(quota);
+        space.setStatus("0"); space.setSpaceVersion(0L);
+        spaceMapper.insert(space);
+        writes.audit("space.create", space.getSpaceId(), null, space);
+        return space;
+    }
+
+    public List<EsSpaceMember> collaborationMembers(Long spaceId, Long actor) {
+        requireCollaborationManage(spaceId, actor);
+        return memberMapper.selectList(Wrappers.<EsSpaceMember>lambdaQuery().eq(EsSpaceMember::getSpaceId, spaceId));
+    }
+
+    public EsSpace manageableCollaboration(Long spaceId, Long actor) { return requireCollaborationManage(spaceId, actor); }
+
+    @Transactional(rollbackFor = Exception.class)
+    public void grantCollaboration(Long spaceId, Long actor, String type, Long memberId, String permission) {
+        writes.begin(actor, "user".equals(type) ? memberId : null);
+        EsSpace space = requireCollaborationManage(spaceId, actor);
+        if (!("user".equals(type) || "dept".equals(type)) || memberId == null || memberId <= 0) throw new ServiceException("成员标识无效");
+        if ("user".equals(type) && Objects.equals(memberId, space.getOwnerId())
+            || "dept".equals(type) && Objects.equals(memberId, space.getDeptId())) throw new ServiceException("空间负责人和所属部门自动加入，无需修改");
+        if ("user".equals(type) && Objects.equals(memberId, actor)) throw new ServiceException("不能修改自己的空间角色");
+        String role = permission == null ? "" : permission;
+        if (!role.isEmpty() && !List.of("read", "write", "manage").contains(role)) throw new ServiceException("成员权限无效");
+        EsSpaceMember old = memberMapper.selectOne(Wrappers.<EsSpaceMember>lambdaQuery()
+            .eq(EsSpaceMember::getSpaceId, spaceId).eq(EsSpaceMember::getMemberType, type).eq(EsSpaceMember::getUserId, memberId));
+        String before = old == null ? null : old.getPermission();
+        if (!role.isEmpty()) {
+            if ("user".equals(type)) {
+                subjects.requireActiveUser(memberId);
+                if (!featurePermission.sharedFeatureEnabled(memberId)) throw new ServiceException("该成员尚未开通协同网盘");
+            } else if (!subjects.activeDept(memberId)) throw new ServiceException("部门已失效");
+            if (old == null) {
+                EsSpaceMember member = new EsSpaceMember(); member.setSpaceId(spaceId); member.setMemberType(type);
+                member.setUserId(memberId); member.setPermission(role); memberMapper.insert(member);
+            } else { old.setPermission(role); memberMapper.updateById(old); }
+        } else if (old != null) memberMapper.deleteById(old.getId());
+        writes.audit(role.isEmpty() ? "space.revoke" : "space.grant", spaceId + ":" + type + ":" + memberId,
+            before, role.isEmpty() ? null : role);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public void updateCollaboration(Long spaceId, Long actor, String name, String description, Long quota, String status) {
+        writes.begin(actor);
+        EsSpace space = requireCollaborationManage(spaceId, actor);
+        java.util.Map<String, Object> before = new java.util.LinkedHashMap<>();
+        before.put("spaceName", space.getSpaceName()); before.put("description", space.getDescription());
+        before.put("quotaBytes", space.getQuotaBytes()); before.put("status", space.getStatus());
+        String title = name == null ? "" : name.trim();
+        String detail = description == null ? "" : description.trim();
+        if (title.isBlank() || title.length() > 64 || detail.length() > 300) throw new ServiceException("空间名称或用途说明无效");
+        if (quota != null || status != null) {
+            writes.requireSuperAdmin();
+            if (quota != null) { validateQuota(quota); space.setQuotaBytes(quota); }
+            if (status != null) {
+                if (!List.of("0", "1").contains(status)) throw new ServiceException("空间状态无效");
+                space.setStatus(status);
+            }
+        }
+        space.setSpaceName(title); space.setDescription(detail); spaceMapper.updateById(space);
+        writes.audit("space.update", spaceId, before, space);
     }
 
     /**

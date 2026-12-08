@@ -20,7 +20,7 @@ import PluginMarket from './components/PluginMarket.vue'
 import SettingsPanel from './components/SettingsPanel.vue'
 import TransferList from './components/TransferList.vue'
 import TaskRetryControl from './components/TaskRetryControl.vue'
-import { RECYCLE_RETENTION_DAYS, type Peer, type TransferTask } from './types/core'
+import { RECYCLE_RETENTION_DAYS, spaceSelector, type Peer, type TransferTask, type SpaceType, type Space } from './types/core'
 import { useEasyShare } from './composables/useEasyShare'
 import { useConfirm } from './composables/useConfirm'
 import { usePlugins } from './composables/usePlugins'
@@ -56,7 +56,7 @@ const sectionOf = (v: View): SectionId => {
 }
 const sectionMeta: Record<SectionId, { label: string; title: string; subtitle: string; home: View }> = {
   home: { label: '总览', title: '总览', subtitle: '本机服务、局域网与任务', home: 'overview' },
-  drive: { label: '网盘', title: '我的网盘', subtitle: '云端文件与本机挂载', home: 'cloud' },
+  drive: { label: '网盘', title: '协同网盘', subtitle: '公司、部门与项目资料', home: 'cloud' },
   knowledge: { label: '知识', title: '知识与会议', subtitle: '问答、听记与纪要', home: 'knowledge' },
   apps: { label: '扩展', title: '插件中心', subtitle: '按需安装，随程序提供', home: 'plugins' },
   settings: { label: '设置', title: '设置', subtitle: '账号、服务与更新', home: 'settings' },
@@ -84,10 +84,10 @@ const openSection = (id: SectionId) => { view.value = sectionVisible(id) ? secti
 // 浏览器预览（docs/design/*/preview）用 ?scene= 指定初始视图；桌面端没有这个参数，恒为 overview。
 // 只影响首屏落在哪一页，不绕过任何登录与数据流程。
 const initialView = (() => {
-  if (typeof window === 'undefined') return 'overview'
+  if (typeof window === 'undefined') return 'cloud'
   const scene = new URLSearchParams(window.location.search).get('scene') ?? ''
   const views: View[] = ['overview', 'devices', 'transfers', 'history', 'cloud', 'knowledge', 'meetings', 'admin', 'plugins', 'settings']
-  return (views.includes(scene as View) ? scene : 'overview') as View
+  return (views.includes(scene as View) ? scene : 'cloud') as View
 })()
 
 const app = useEasyShare()
@@ -95,6 +95,12 @@ const { confirmState, confirm, settle } = useConfirm()
 const pluginSys = usePlugins()
 const view = ref<View>(initialView)
 const cloudRef = ref<InstanceType<typeof CloudPanel> | null>(null)
+const driveGroups: { type: SpaceType; label: string }[] = [
+  { type: 'shared', label: '公司资料' }, { type: 'department', label: '部门文档' },
+  { type: 'team', label: '项目团队' }, { type: 'personal', label: '个人文件' },
+]
+const groupedSpaces = (type: SpaceType) => app.driveSpaces.value.filter(space => space.spaceType === type && space.status === '0' && space.permission)
+const openDriveSpace = (space: Space) => { app.selectDriveSpace(space); view.value = 'cloud' }
 const activityOpen = ref(false)
 const activityTriggerRef = ref<HTMLButtonElement | null>(null)
 const closeActivityDrawer = () => {
@@ -228,18 +234,15 @@ const openMemberPath = async (id: string, folder = false) => {
 const canAdmin = computed(() =>
   app.currentUser.value.isAdmin
   || (app.currentUser.value.adminScope !== '' && app.currentUser.value.adminScope !== 'none'))
-// 管理页停在前台时若换成无管理权限的账号登录，必须退回首页，否则工作区会空白。
-watch(canAdmin, allowed => {
-  if (!allowed && view.value === 'admin') view.value = 'overview'
+// 路由选择属于用户，权限刷新只决定能否渲染内容；不能替用户点击另一个菜单。
+const viewAllowed = computed(() => {
+  if (view.value === 'admin') return canAdmin.value
+  if (view.value === 'cloud' || view.value === 'history') return features.value.drive
+  if (view.value === 'knowledge') return features.value.knowledge
+  if (view.value === 'meetings') return features.value.meeting
+  if (view.value === 'plugins' || view.value.startsWith('plugin:')) return features.value.plugin
+  return true
 })
-// 管理员在后台收回某项功能后，正停在该域的页面要退回工作台——
-// 否则会看到一个「已关闭」的功能页在报错。
-watch(features, f => {
-  if (view.value === 'cloud' && !f.drive) view.value = 'overview'
-  if (view.value === 'knowledge' && !f.knowledge) view.value = f.meeting ? 'meetings' : 'overview'
-  if (view.value === 'meetings' && !f.meeting) view.value = f.knowledge ? 'knowledge' : 'overview'
-  if ((view.value === 'plugins' || view.value.startsWith('plugin:')) && !f.plugin) view.value = 'overview'
-}, { deep: true })
 // 云上传完成后刷新已挂载的网盘列表；未进入网盘页时由组件挂载自行加载。
 watch(completedCloudUploads, (current, previous) => {
   if (previous !== undefined && current !== previous) cloudRef.value?.refresh()
@@ -280,6 +283,7 @@ const handleCloudDownloadAs = async (key: string) => {
   await app.cloudDownloadAs(key)
 }
 const handleCloudDelete = async (key: string, subCount?: number, subDirCount?: number) => {
+  const space = app.selectedDriveSpace.value, owner = app.currentUser.value.userId
   // 持久目录与内容按同一批次进回收站，确认文案与服务端整批还原保持一致。
   const isDir = key.endsWith('/')
   const name = key.split('/').filter(Boolean).pop() ?? key
@@ -297,7 +301,8 @@ const handleCloudDelete = async (key: string, subCount?: number, subDirCount?: n
     danger: true,
   })
   if (!confirmed) return
-  await app.cloudDelete(key)
+  if (owner !== app.currentUser.value.userId || space !== app.selectedDriveSpace.value) return
+  await app.cloudDelete(key, space)
   cloudRef.value?.refresh()
 }
 
@@ -492,14 +497,30 @@ const avatarText = computed(() => {
           </template>
 
           <template v-else-if="railSection === 'drive'">
-            <button :class="['nav-item', view === 'cloud' ? 'active' : '']" :aria-current="view === 'cloud' ? 'page' : undefined" type="button" @click="view = 'cloud'">
-              <svg viewBox="0 0 24 24"><path d="M6 19a4 4 0 0 1-.78-7.93A7 7 0 0 1 18.78 11 4 4 0 0 1 18 19H6z"/></svg>
-              我的网盘
+            <p v-if="app.driveSpacesLoading.value && !app.driveSpaces.value.length" class="drive-nav-hint">正在读取空间…</p>
+            <div v-if="app.driveSpacesError.value" class="drive-nav-error" role="alert">空间读取失败<button type="button" class="text-button" @click="app.refreshDriveSpaces">重试</button></div>
+            <template v-for="group in driveGroups" :key="group.type">
+              <div v-if="groupedSpaces(group.type).length" class="drive-nav-group">
+                <h2>{{ group.label }}</h2>
+                <button v-for="space in groupedSpaces(group.type)" :key="space.spaceId || space.spaceType" type="button"
+                  :class="['nav-item drive-space-nav', { active: view === 'cloud' && app.selectedDriveSpace.value === spaceSelector(space) }]"
+                  :aria-current="view === 'cloud' && app.selectedDriveSpace.value === spaceSelector(space) ? 'page' : undefined"
+                  :title="space.spaceName" @click="openDriveSpace(space)">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path v-if="group.type === 'department'" d="M4 21V3h12v18M16 9h4v12M8 7h4M8 11h4M8 15h4"/><path v-else-if="group.type === 'personal'" d="M6 3h8l5 5v13H6zM14 3v5h5"/><path v-else-if="group.type === 'shared'" d="M4 20V8l8-5 8 5v12H4zM8 12h8M8 16h8"/><path v-else d="M3 6h7l2 2h9v12H3zM9 13h6M12 10v6"/></svg>
+                  <span>{{ group.type === 'personal' ? '我的草稿' : group.type === 'shared' && space.spaceName === '共享空间' ? '公司资料' : space.spaceName }}</span>
+                  <span v-if="space.permission === 'read'" class="drive-nav-lock" aria-label="只读"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg></span>
+                </button>
+              </div>
+            </template>
+            <button v-if="app.currentUser.value.isAdmin" class="nav-item drive-create-link" type="button" @click="app.adminSection.value = 'spaces'; view = 'admin'">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>管理协同空间
             </button>
+            <span class="drive-nav-separator" />
             <button class="nav-item" type="button" @click="openRecycleBin">
               <svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V5h6v2M6 7l1 13h10l1-13M10 11v6M14 11v6"/></svg>
               回收站
             </button>
+            <button class="nav-item" type="button" @click="view = 'history'"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14v16H5zM8 8h8M8 12h8M8 16h5"/></svg>成员收发</button>
           </template>
 
           <template v-else-if="railSection === 'knowledge'">
@@ -546,8 +567,8 @@ const avatarText = computed(() => {
           <div class="connection-status">
             <span :class="['connection-dot', app.snapshot.value.status.core && !app.stopped.value ? 'online' : '']" />
             <div>
-              <strong>{{ app.stopped.value ? '服务已退出' : app.snapshot.value.status.core ? '本机连接正常' : '正在连接后台服务' }}</strong>
-              <span>仅在本地网络中可见</span>
+              <strong>{{ railSection === 'drive' ? '公司文件空间' : app.stopped.value ? '服务已退出' : app.snapshot.value.status.core ? '本机连接正常' : '正在连接后台服务' }}</strong>
+              <span>{{ railSection === 'drive' ? '只显示当前账号获授权的空间' : '局域网设备与传输服务' }}</span>
             </div>
           </div>
           <button
@@ -563,11 +584,17 @@ const avatarText = computed(() => {
       </aside>
 
       <section v-content-motion="view" :class="['workspace', activePlugin ? 'is-plugin' : '']">
+        <section v-if="!viewAllowed" class="card permission-unavailable" role="alert">
+          <h1>当前功能权限不可用</h1><p>受限内容已收起。确认权限后会回到原来的页面。</p>
+          <p v-if="app.permissionError.value">{{ app.permissionError.value }}</p>
+          <button class="primary-button compact" type="button" :disabled="app.permissionChecking.value" @click="app.recheckPermissions">{{ app.permissionChecking.value ? '确认中…' : '重新确认权限' }}</button>
+          <button class="secondary-button compact" type="button" @click="view = 'overview'">返回总览</button>
+        </section>
         <!-- ═══ 设置页 ═══ -->
-        <SettingsPanel v-if="view === 'settings'" @logout="app.logout" />
+        <SettingsPanel v-else-if="view === 'settings'" @logout="app.logout" />
 
         <!-- ═══ 管理页（超管或子管理员）═══ -->
-        <AdminPanel v-else-if="view === 'admin' && canAdmin" />
+        <AdminPanel v-else-if="view === 'admin' && canAdmin" :initial-tab="app.adminSection.value" @tab-change="app.adminSection.value = $event" @spaces-changed="app.refreshDriveSpaces" />
         <MemberHistory v-else-if="view === 'history' && features.drive" :page="app.memberHistory.value" :loading="app.memberHistoryLoading.value" :error="app.memberError.value" :direction="app.memberDirection.value" :user-id="app.currentUser.value.userId" :busy="app.memberBusy.value" :progress="app.memberProgress.value" @send="app.chooseMemberFiles" @filter="app.filterMemberHistory" @search="app.searchMemberHistory" @refresh="app.loadMemberHistory()" @more="app.loadMemberHistory(true)" @download="app.downloadMemberFile" @open="openMemberPath($event)" @folder="openMemberPath($event, true)" @action="app.changeMemberRecord" @retry="app.retryMemberSend" @cancel="app.cancelMemberSend" />
 
         <!-- ═══ 服务已退出 ═══ -->
@@ -792,23 +819,16 @@ const avatarText = computed(() => {
 
         <!-- ═══ 网盘详情页 ═══ -->
         <template v-else-if="view === 'cloud'">
-          <header class="workspace-header">
-            <div>
-              <span class="section-label">云端</span>
-              <h1>网盘</h1>
-              <p>将文件安全存储到云端，随时随地下载和分享。</p>
-              <div class="drive-space-switch" aria-label="网盘空间">
-                <button class="secondary-button compact" type="button" :aria-pressed="app.selectedDriveSpace.value === 'personal'" @click="app.selectedDriveSpace.value = 'personal'">个人空间</button>
-                <button v-if="app.sharedDriveAvailable.value" class="secondary-button compact" type="button" :aria-pressed="app.selectedDriveSpace.value === 'shared'" @click="app.selectedDriveSpace.value = 'shared'">共享空间</button>
-              </div>
-            </div>
-          </header>
           <CloudPanel
             ref="cloudRef"
             :enabled="app.snapshot.value.status.cloudEnabled"
             :user="app.currentUser.value"
             :spaces="app.driveSpaces.value"
             :selected-space="app.selectedDriveSpace.value"
+            :spaces-loading="app.driveSpacesLoading.value"
+            :spaces-error="app.driveSpacesError.value"
+            @directory-change="app.currentDriveDirectory.value = $event"
+            @refresh-spaces="app.refreshDriveSpaces"
             @upload="handleCloudUpload"
             @upload-folder="handleCloudUploadFolder"
             @download="handleCloudDownload"

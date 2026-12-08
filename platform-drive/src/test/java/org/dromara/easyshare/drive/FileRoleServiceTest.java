@@ -77,6 +77,38 @@ class FileRoleServiceTest {
         when(spaceService.sharedPermissionOf(userId)).thenReturn(spacePermission);
     }
 
+    @Test void collaborationManagerCanRestoreRecycledFileButCannotDownloadItsDeletedBody() {
+        EsFile row = file(9L, null); row.setOwnerId(1001L); row.setState(EsFile.STATE_RECYCLED);
+        when(spaceService.fileScopePermission(1001L, 22L)).thenReturn("manage");
+        service.assertRecycleManage(row, 22L);
+        assertEquals(EsFile.STATE_RECYCLED, row.getState(), "授权投影不能改动真实回收状态");
+        assertNull(service.effective(row, 22L));
+        assertThrows(ServiceException.class, () -> service.assertDownloadable(row, 22L));
+    }
+
+    @Test void revokedSpaceMemberCannotRestoreEvenAsOriginalUploader() {
+        EsFile row = file(22L, null); row.setOwnerId(1001L); row.setState(EsFile.STATE_RECYCLED);
+        when(spaceService.fileScopePermission(1001L, 22L)).thenReturn(null);
+        assertThrows(ServiceException.class, () -> service.assertRecycleManage(row, 22L));
+    }
+
+    @Test void recycleManagementStillRespectsExplicitFileRoles() {
+        EsFile row = file(9L, null); row.setState(EsFile.STATE_RECYCLED);
+        viewerContext(22L, null, "write");
+        when(memberMapper.selectRole(100L, "user", 22L)).thenReturn(FileRoleService.ROLE_READ);
+        assertThrows(ServiceException.class, () -> service.assertRecycleManage(row, 22L));
+        when(memberMapper.selectRole(100L, "user", 22L)).thenReturn(FileRoleService.ROLE_MANAGE);
+        service.assertRecycleManage(row, 22L);
+    }
+
+    @Test void recycleAuthorizationRejectsActiveAndPurgedStates() {
+        EsFile row = file(22L, null);
+        assertThrows(ServiceException.class, () -> service.assertRecycleManage(row, 22L));
+        row.setState(EsFile.STATE_PURGED);
+        assertThrows(ServiceException.class, () -> service.assertRecycleManage(row, 22L));
+        assertThrows(ServiceException.class, () -> service.assertRecycleManage(null, 22L));
+    }
+
     @Test
     void uploaderIsAlwaysManage() {
         // 上传者即使被显式行降档、即使被 visible_depts 挡在门外，仍是 manage

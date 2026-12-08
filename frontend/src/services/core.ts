@@ -1,5 +1,5 @@
 import { account, delivery } from '../../wailsjs/go/models'
-import type { DeliveryMember, DeliveryPage, DeliveryRecord, DeliverySettings, DeliveryPreference } from '../types/core'
+import type { DeliveryMember, DeliveryPage, DeliveryRecord, DeliverySettings, DeliveryPreference, CollaborationCreate, CollaborationUpdate, CollaborationMember } from '../types/core'
 import {
   AcceptTransfer,
   MemberList, MemberHistory, MemberInbox, MemberSettings, MemberSaveSettings, MemberPreferences,
@@ -8,6 +8,11 @@ import {
   MemberNotificationAllowed, MemberRequestNotifications,
   AcceptTransferAs,
   AdminCreateUser,
+  AdminCreateCollaborationSpace, CollaborationMembers, CollaborationCandidates, CollaborationGrantMember, CollaborationUpdateSpace,
+  RefreshAccountPermissions,
+  CloudUploadInSpace, CloudUploadFolderInSpace, CloudUploadPathsInSpace, CloudMkdirInSpace, CloudPreviewInSpace,
+  CloudMoveInSpace, CloudStarInSpace, CloudStarsInSpace, CloudTouchInSpace, CloudRecentsInSpace,
+  CloudRecycleListInSpace, CloudRecycleRestoreInSpace, CloudRecyclePurgeInSpace, CloudVersionsInSpace, CloudRestoreVersionInSpace,
   AdminAiConfigGet,
   AdminAiConfigSave,
   AdminCapacity,
@@ -16,6 +21,7 @@ import {
   AdminListSpaces,
   AdminListUsers,
   AdminQueryUsers,
+  AdminSetUserDepartment,
   AdminPermissionMembers,
   AdminPermissionRoles,
   AdminAssignRoles,
@@ -418,6 +424,27 @@ export const core = {
   cloudDownloadAsInSpace: CloudDownloadAsInSpace,
   cloudRenameInSpace: CloudRenameInSpace,
   cloudDeleteInSpace: CloudDeleteInSpace,
+  cloudUploadInSpace: CloudUploadInSpace,
+  cloudUploadFolderInSpace: CloudUploadFolderInSpace,
+  cloudUploadPathsInSpace: CloudUploadPathsInSpace,
+  cloudMkdirInSpace: CloudMkdirInSpace,
+  cloudPreviewInSpace: (space: string, key: string) => CloudPreviewInSpace(space, key) as Promise<CloudPreviewData>,
+  cloudMoveInSpace: CloudMoveInSpace,
+  cloudStarInSpace: CloudStarInSpace,
+  cloudStarsInSpace: CloudStarsInSpace,
+  cloudTouchInSpace: CloudTouchInSpace,
+  cloudRecentsInSpace: CloudRecentsInSpace,
+  cloudRecycleListInSpace: (space: string) => CloudRecycleListInSpace(space) as Promise<RecycleEntry[]>,
+  cloudRecycleRestoreInSpace: CloudRecycleRestoreInSpace,
+  cloudRecyclePurgeInSpace: CloudRecyclePurgeInSpace,
+  cloudVersionsInSpace: (space: string, key: string) => CloudVersionsInSpace(space, key) as Promise<VersionEntry[]>,
+  cloudRestoreVersionInSpace: CloudRestoreVersionInSpace,
+  collaborationCreate: (body: CollaborationCreate) => AdminCreateCollaborationSpace(new account.CollaborationCreate(body)) as Promise<Space>,
+  collaborationMembers: (spaceId: string) => CollaborationMembers(spaceId) as Promise<CollaborationMember[]>,
+  collaborationCandidates: (spaceId: string, keyword: string) => CollaborationCandidates(spaceId, keyword) as Promise<AdminSharedMember[]>,
+  collaborationGrant: CollaborationGrantMember,
+  collaborationUpdate: (spaceId: string, body: CollaborationUpdate) => CollaborationUpdateSpace(spaceId, new account.CollaborationUpdate(body)),
+  refreshAccountPermissions: () => RefreshAccountPermissions() as Promise<AuthUser>,
   knowledgeProcessDriveFile: KnowledgeProcessDriveFile,
   fileMemberCandidates: (fileId: string, keyword: string, limit = 20) =>
     FileMemberCandidates(fileId, keyword, limit) as Promise<FileMemberCandidate[]>,
@@ -432,6 +459,7 @@ export const core = {
     AdminListUsers(pageNum, pageSize) as Promise<ManagedUserPage>,
   adminQueryUsers: (query: import('../types/core').ManagedUserQuery) =>
     AdminQueryUsers(new account.UserQuery(query)) as Promise<ManagedUserPage>,
+  adminSetUserDepartment: AdminSetUserDepartment,
   adminCreateUser: (userName: string, nickName: string, password: string) =>
     AdminCreateUser({ userName, nickName, password } as never),
   adminSetUserStatus: AdminSetUserStatus,

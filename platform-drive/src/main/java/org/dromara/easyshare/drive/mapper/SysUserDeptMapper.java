@@ -9,6 +9,16 @@ import org.dromara.easyshare.drive.domain.SysUserDept;
  * @author EasyShare
  */
 public interface SysUserDeptMapper extends BaseMapperPlus<SysUserDept, SysUserDept> {
+    /** 空间管理员邀请跨部门项目成员，查询值绑定且严格限制返回数量。 */
+    @org.apache.ibatis.annotations.Select("""
+        SELECT u.user_id, u.dept_id, u.user_name, u.nick_name, u.status, u.del_flag
+        FROM sys_user u WHERE u.status='0' AND u.del_flag='0'
+          AND (POSITION(LOWER(#{keyword}) IN LOWER(u.user_name)) > 0
+            OR POSITION(LOWER(#{keyword}) IN LOWER(u.nick_name)) > 0)
+        ORDER BY u.user_id LIMIT #{limit}
+        """)
+    java.util.List<SysUserDept> searchOrganizationCandidates(@org.apache.ibatis.annotations.Param("keyword") String keyword,
+        @org.apache.ibatis.annotations.Param("limit") int limit);
     /** 仅搜索同一共享空间的账号；关键词作为值绑定，不展开为通配符。 */
     @org.apache.ibatis.annotations.Select("""
         SELECT u.user_id, u.dept_id, u.user_name, u.nick_name, u.status, u.del_flag

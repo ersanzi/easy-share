@@ -19,7 +19,7 @@ import java.util.Set;
 public class PermissionAuditService {
     private static final Set<String> ACTIONS = Set.of("feature.save", "role.assign", "role.save", "role.delete",
         "baseline.save", "baseline.initialize", "space.grant", "space.revoke", "file.members.replace",
-        "file.member.remove", "file.visibility");
+        "file.member.remove", "file.visibility", "space.create", "space.update", "member.department");
     private static final Set<String> ACCOUNT_ACTIONS = Set.of("feature.save", "role.assign", "baseline.initialize");
     private final EsPermissionAuditMapper mapper;
     private final PermissionRoleService roles;

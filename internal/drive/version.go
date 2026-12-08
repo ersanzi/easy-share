@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strconv"
 	"time"
 )
 
@@ -18,7 +19,24 @@ type VersionEntry struct {
 	FileSize   int64      `json:"fileSize"`
 	ContentMd5 string     `json:"contentMd5,omitempty"`
 	CreatedAt  *time.Time `json:"createdAt,omitempty"`
-	CreatedBy  int64      `json:"createdBy,omitempty"`
+	CreatedBy  string     `json:"createdBy,omitempty"`
+}
+
+// UnmarshalJSON 兼容控制面的数字/字符串账号标识，跨 Wails 边界始终输出原始字符串。
+func (v *VersionEntry) UnmarshalJSON(data []byte) error {
+	type fields VersionEntry
+	decoded := struct {
+		*fields
+		CreatedBy FlexInt64 `json:"createdBy"`
+	}{fields: (*fields)(v)}
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		return err
+	}
+	v.CreatedBy = ""
+	if decoded.CreatedBy != 0 {
+		v.CreatedBy = strconv.FormatInt(decoded.CreatedBy.Int64(), 10)
+	}
+	return nil
 }
 
 // Versions 某文件的历史版本（版本号倒序）。

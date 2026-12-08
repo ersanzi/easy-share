@@ -1,5 +1,7 @@
 package org.dromara.easyshare.drive.service;
 
+import org.dromara.easyshare.drive.DriveScope;
+
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import lombok.RequiredArgsConstructor;
@@ -49,7 +51,8 @@ public class DriveFileService {
 
     /** 目录存在性由数据库维护，与文件共用空间内唯一路径与稳定身份。 */
     @org.springframework.transaction.annotation.Transactional(rollbackFor = Exception.class)
-    public EsFile createDirectory(String spaceType, Long ownerId, Long userId, String rawPath) {
+    public EsFile createDirectory(String rawSpace, Long ownerId, Long userId, String rawPath) {
+        String spaceType = DriveScope.fileType(rawSpace);
         String path = DriveKeys.normalizeRelative(rawPath);
         assertAncestors(spaceType, ownerId, path);
         EsFile existing = selectActiveByPath(spaceType, ownerId, path);
@@ -76,7 +79,8 @@ public class DriveFileService {
     }
 
     /** 缺失父路径兼容历史隐式目录，但文件不能充当父目录。 */
-    private void assertAncestors(String spaceType, Long ownerId, String path) {
+    private void assertAncestors(String rawSpace, Long ownerId, String path) {
+        String spaceType = DriveScope.fileType(rawSpace);
         for (int slash = path.indexOf('/'); slash >= 0; slash = path.indexOf('/', slash + 1)) {
             EsFile parent = selectActiveByPath(spaceType, ownerId, path.substring(0, slash));
             if (parent != null && !parent.directoryEntry()) {
@@ -85,12 +89,14 @@ public class DriveFileService {
         }
     }
 
-    public EsFile activeAt(String spaceType, Long ownerId, String path) {
+    public EsFile activeAt(String rawSpace, Long ownerId, String path) {
+        String spaceType = DriveScope.fileType(rawSpace);
         return selectActiveByPath(spaceType, ownerId, DriveKeys.normalizeRelative(path));
     }
 
     /** 预签上传事务锁定既有行，避免缺对象重试在检查后被另一版本抢占。 */
-    public EsFile lockActiveForPresign(String spaceType, Long ownerId, String path) {
+    public EsFile lockActiveForPresign(String rawSpace, Long ownerId, String path) {
+        String spaceType = DriveScope.fileType(rawSpace);
         return fileMapper.selectOne(new LambdaQueryWrapper<EsFile>()
             .eq(EsFile::getSpaceType, spaceType)
             .eq(EsFile::getOwnerId, ownerId)
@@ -100,7 +106,8 @@ public class DriveFileService {
     }
 
     /** 最小安全语义：不支持非空目录递归删除/移动，避免孤立子树。 */
-    private void assertEmptyDirectory(String spaceType, Long ownerId, EsFile row) {
+    private void assertEmptyDirectory(String rawSpace, Long ownerId, EsFile row) {
+        String spaceType = DriveScope.fileType(rawSpace);
         if (row.directoryEntry() && rowsInSpace(spaceType, ownerId).stream()
             .anyMatch(child -> EsFile.STATE_ACTIVE.equals(normalizedState(child))
                 && child.getFilePath().startsWith(row.getFilePath() + "/"))) {
@@ -122,7 +129,8 @@ public class DriveFileService {
      *
      * @param expectedVersion 调用方看到的版本；null = 不校验（向后兼容）
      */
-    public void assertVersion(String spaceType, Long ownerId, String relativePath, Long expectedVersion) {
+    public void assertVersion(String rawSpace, Long ownerId, String relativePath, Long expectedVersion) {
+        String spaceType = DriveScope.fileType(rawSpace);
         String path = DriveKeys.normalizeRelative(relativePath);
         assertAncestors(spaceType, ownerId, path);
         EsFile existing = selectActiveByPath(spaceType, ownerId, path);
@@ -156,8 +164,9 @@ public class DriveFileService {
      * @param relativePath 客户端相对路径（内部规范化）
      * @param declaredSize 申报字节数（可能为 0/未知，保持原值不覆盖）
      */
-    public void registerOnPresign(String spaceType, Long ownerId, Long uploadBy,
+    public void registerOnPresign(String rawSpace, Long ownerId, Long uploadBy,
                                   String relativePath, long declaredSize) {
+        String spaceType = DriveScope.fileType(rawSpace);
         registerOnPresign(spaceType, ownerId, uploadBy, relativePath, declaredSize, null);
     }
 
@@ -176,8 +185,9 @@ public class DriveFileService {
      * @param expectedVersion 调用方看到的版本号；**null 表示不做校验**（旧调用方/新建场景，
      *                        行为与改造前一致）；0 表示「我认为这是首次登记」
      */
-    public void registerOnPresign(String spaceType, Long ownerId, Long uploadBy,
+    public void registerOnPresign(String rawSpace, Long ownerId, Long uploadBy,
                                   String relativePath, long declaredSize, Long expectedVersion) {
+        String spaceType = DriveScope.fileType(rawSpace);
         registerOnPresign(spaceType, ownerId, uploadBy, relativePath, declaredSize, expectedVersion, null);
     }
 
@@ -190,9 +200,10 @@ public class DriveFileService {
      *
      * @param contentMd5 客户端整文件读算的十六进制小写 MD5；null = 未上报（行为与旧调用方一致）
      */
-    public void registerOnPresign(String spaceType, Long ownerId, Long uploadBy,
+    public void registerOnPresign(String rawSpace, Long ownerId, Long uploadBy,
                                   String relativePath, long declaredSize, Long expectedVersion,
                                   String contentMd5) {
+        String spaceType = DriveScope.fileType(rawSpace);
         String path = DriveKeys.normalizeRelative(relativePath);
         assertAncestors(spaceType, ownerId, path);
         EsFile existing = selectActiveByPath(spaceType, ownerId, path);
@@ -300,7 +311,8 @@ public class DriveFileService {
      * @return 过滤 + 回填后的完整结果
      */
     @org.springframework.transaction.annotation.Transactional(rollbackFor = Exception.class)
-    public Listing list(String spaceType, Long ownerId, Long uploadBy, List<DriveObject> objects) {
+    public Listing list(String rawSpace, Long ownerId, Long uploadBy, List<DriveObject> objects) {
+        String spaceType = DriveScope.fileType(rawSpace);
         objects = objects.stream().filter(object -> !object.path().startsWith(DriveRecycleKeys.STORAGE_DIR)).toList();
         ListView view = listView(spaceType, ownerId);
         Set<String> ordinaryPaths = new HashSet<>();
@@ -381,7 +393,8 @@ public class DriveFileService {
      * 漏藏一个状态是「删不掉」，漏出一行是「删了还在」且会污染还原，
      * 后者更贵。
      */
-    private ListView listView(String spaceType, Long ownerId) {
+    private ListView listView(String rawSpace, Long ownerId) {
+        String spaceType = DriveScope.fileType(rawSpace);
         Map<String, EsFile> activeByPath = new HashMap<>();
         Set<String> hiddenPaths = new HashSet<>();
         for (EsFile row : rowsInSpace(spaceType, ownerId)) {
@@ -427,8 +440,9 @@ public class DriveFileService {
      * @param view  {@link #listView} 的结果，复用同一次查询
      * @return path → fileId（与入参 objects 顺序一致的一一映射）
      */
-    private Map<String, Long> reconcileAndMap(String spaceType, Long ownerId, Long uploadBy,
+    private Map<String, Long> reconcileAndMap(String rawSpace, Long ownerId, Long uploadBy,
                                               List<DriveObject> objects, ListView view) {
+        String spaceType = DriveScope.fileType(rawSpace);
         Map<String, EsFile> byPath = view.activeByPath();
         Map<String, Long> result = new HashMap<>(objects.size());
         for (DriveObject object : objects) {
@@ -463,7 +477,8 @@ public class DriveFileService {
      *
      * @return 规范化后的相对路径
      */
-    public String resolveDeletePath(String spaceType, Long ownerId, Long fileId, String rawPath) {
+    public String resolveDeletePath(String rawSpace, Long ownerId, Long fileId, String rawPath) {
+        String spaceType = DriveScope.fileType(rawSpace);
         if (fileId != null) {
             EsFile row = fileMapper.selectById(fileId);
             // 只认 active 行：回收站里的行不能被"再删一次"（彻底删除走 purge 链路）
@@ -495,7 +510,8 @@ public class DriveFileService {
      *
      * @param contentMd5 十六进制小写 MD5；null/blank 直接返回 null（未上报不判秒传）
      */
-    public EsFile findByContentHash(String spaceType, Long ownerId, String contentMd5) {
+    public EsFile findByContentHash(String rawSpace, Long ownerId, String contentMd5) {
+        String spaceType = DriveScope.fileType(rawSpace);
         if (contentMd5 == null || contentMd5.isBlank()) {
             return null;
         }
@@ -522,7 +538,8 @@ public class DriveFileService {
      *
      * @return 被软删的行；行不存在返回 null（调用方照常删对象，幽灵行无需处理）
      */
-    public EsFile markRecycled(String spaceType, Long ownerId, String path) {
+    public EsFile markRecycled(String rawSpace, Long ownerId, String path) {
+        String spaceType = DriveScope.fileType(rawSpace);
         EsFile row = selectActiveByPath(spaceType, ownerId, path);
         if (row == null) {
             return null;
@@ -537,7 +554,8 @@ public class DriveFileService {
      * 再以规范路径精确过滤，避免SQL LIKE中的通配符匹配到别的目录。
      */
     @org.springframework.transaction.annotation.Transactional(rollbackFor = Exception.class)
-    public int recycleSubtree(String spaceType, Long ownerId, String dirPath) {
+    public int recycleSubtree(String rawSpace, Long ownerId, String dirPath) {
+        String spaceType = DriveScope.fileType(rawSpace);
         String normalized = DriveKeys.normalizeRelative(dirPath);
         List<EsFile> rows = new ArrayList<>(fileMapper.selectList(new LambdaQueryWrapper<EsFile>()
             .eq(EsFile::getSpaceType, spaceType)
@@ -559,7 +577,8 @@ public class DriveFileService {
     }
 
     /** 把一条已校验的在用行置进回收站；递归调用已保证子项先处理。 */
-    private EsFile markRowRecycled(String spaceType, Long ownerId, EsFile row) {
+    private EsFile markRowRecycled(String rawSpace, Long ownerId, EsFile row) {
+        String spaceType = DriveScope.fileType(rawSpace);
         // 显式置 state：列上线前的存量行在库里是 NULL，置 recycled 必须先落成 active，
         // 否则 MyBatis-Plus 默认忽略 NULL 字段，行会带 NULL state 进回收站
         // （部分索引不收 NULL，restore 也查不到它）
@@ -577,7 +596,8 @@ public class DriveFileService {
     /**
      * 回收站列表：当前空间的 recycled 行，按删除时间倒序（最近删除在前）。
      */
-    public List<EsFile> listRecycled(String spaceType, Long ownerId) {
+    public List<EsFile> listRecycled(String rawSpace, Long ownerId) {
+        String spaceType = DriveScope.fileType(rawSpace);
         return fileMapper.selectList(new LambdaQueryWrapper<EsFile>()
             .eq(EsFile::getSpaceType, spaceType)
             .eq(EsFile::getOwnerId, ownerId)
@@ -591,7 +611,8 @@ public class DriveFileService {
      *
      * @return 复位后的行
      */
-    public EsFile restoreFromRecycle(String spaceType, Long ownerId, Long fileId) {
+    public EsFile restoreFromRecycle(String rawSpace, Long ownerId, Long fileId) {
+        String spaceType = DriveScope.fileType(rawSpace);
         EsFile row = recycledOwned(spaceType, ownerId, fileId);
         assertAncestors(spaceType, ownerId, row.getFilePath());
         String origin = row.getOriginPath() != null && !row.getOriginPath().isBlank()
@@ -627,7 +648,8 @@ public class DriveFileService {
      *
      * @return 被摘除的行 + 是否可安全删除对象（{@link PurgeResult#deletable()}）
      */
-    public PurgeResult purgeFromRecycle(String spaceType, Long ownerId, Long fileId) {
+    public PurgeResult purgeFromRecycle(String rawSpace, Long ownerId, Long fileId) {
+        String spaceType = DriveScope.fileType(rawSpace);
         EsFile row = recycledOwned(spaceType, ownerId, fileId);
         // 关键检查（KI-7）：**该对象键是否还被别的行引用**。
         //
@@ -666,7 +688,8 @@ public class DriveFileService {
     /**
      * 取回收站内且归属校验通过的行；越权/非回收站态一律按"不存在"报。
      */
-    private EsFile recycledOwned(String spaceType, Long ownerId, Long fileId) {
+    private EsFile recycledOwned(String rawSpace, Long ownerId, Long fileId) {
+        String spaceType = DriveScope.fileType(rawSpace);
         EsFile row = fileId == null ? null : fileMapper.selectById(fileId);
         if (row == null
             || !spaceType.equals(row.getSpaceType())
@@ -683,8 +706,9 @@ public class DriveFileService {
      *
      * @return 更新后的逗号分隔部门串（空串=清除部门限制，仍按成员角色和空间权限裁决）
      */
-    public String setRegisteredVisibleDepts(String spaceType, Long ownerId, Long operatorId,
+    public String setRegisteredVisibleDepts(String rawSpace, Long ownerId, Long operatorId,
                                             String path, List<Long> deptIds) {
+        String spaceType = DriveScope.fileType(rawSpace);
         // 内部调用同样必须表达明确意图，不能把漏传列表当成解除限制。
         if (deptIds == null) {
             throw new ServiceException("可见部门列表不能为空，请明确提供部门列表或空数组");
@@ -718,6 +742,12 @@ public class DriveFileService {
         return fileRoleService.filterSharedVisible(objects, rowsByPath, viewerUserId);
     }
 
+    public List<DriveObject> filterSharedVisible(List<DriveObject> objects,
+                                                Map<String, EsFile> rowsByPath, Long viewerUserId, Long owner) {
+        return owner != null && owner > 0 ? fileRoleService.filterSharedVisible(objects, rowsByPath, viewerUserId, owner)
+            : fileRoleService.filterSharedVisible(objects, rowsByPath, viewerUserId);
+    }
+
     /**
      * 下载授权校验：路径既不能在回收站里，也不能被文档级可见性挡在外面。
      *
@@ -739,8 +769,9 @@ public class DriveFileService {
      *
      * @throws ServiceException 路径已删除或无权访问（不区分两者，避免探测）
      */
-    public void assertDownloadable(String spaceType, Long ownerId, String path,
+    public void assertDownloadable(String rawSpace, Long ownerId, String path,
                                    Long viewerDeptId, Long viewerUserId) {
+        String spaceType = DriveScope.fileType(rawSpace);
         String normalized = DriveKeys.normalizeRelative(path);
         // ① 有 active 行：目录直接拒下载（持久目录协议）；共享空间按文档级成员角色判
         //    （read 档不能下载，不可见直接拒——列表与签发共用一份裁决）
@@ -775,7 +806,8 @@ public class DriveFileService {
      *
      * @return 被移动的行；行不存在返回 null（历史脏数据，调用方照常放行）
      */
-    public EsFile moveRegistered(String spaceType, Long ownerId, String fromPath, String toPath) {
+    public EsFile moveRegistered(String rawSpace, Long ownerId, String fromPath, String toPath) {
+        String spaceType = DriveScope.fileType(rawSpace);
         String from = DriveKeys.normalizeRelative(fromPath);
         String to = DriveKeys.normalizeRelative(toPath);
         EsFile row = selectActiveByPath(spaceType, ownerId, from);
@@ -820,7 +852,8 @@ public class DriveFileService {
      *
      * <p>只认 active：purged/deleted 行不应再把 size/时间带给客户端。
      */
-    public EsFile selectActiveById(String spaceType, Long ownerId, Long fileId) {
+    public EsFile selectActiveById(String rawSpace, Long ownerId, Long fileId) {
+        String spaceType = DriveScope.fileType(rawSpace);
         if (fileId == null) {
             return null;
         }
@@ -834,7 +867,8 @@ public class DriveFileService {
     /**
      * 按路径查稳定 fileId；目录行不存在返回 null（Upload Session 完成后回查用）。
      */
-    public Long fileIdOfPath(String spaceType, Long ownerId, String path) {
+    public Long fileIdOfPath(String rawSpace, Long ownerId, String path) {
+        String spaceType = DriveScope.fileType(rawSpace);
         EsFile row = selectActiveByPath(spaceType, ownerId, path);
         return row == null ? null : row.getFileId();
     }
@@ -842,7 +876,8 @@ public class DriveFileService {
     /**
      * 删除文件后清理目录行；行不存在视为已清理。
      */
-    public void deleteRegistered(String spaceType, Long ownerId, String path) {
+    public void deleteRegistered(String rawSpace, Long ownerId, String path) {
+        String spaceType = DriveScope.fileType(rawSpace);
         fileMapper.delete(new LambdaQueryWrapper<EsFile>()
             .eq(EsFile::getSpaceType, spaceType)
             .eq(EsFile::getOwnerId, ownerId)
@@ -855,7 +890,8 @@ public class DriveFileService {
      * <p>刻意不带 state 条件：KI-10 需要同时知道「谁是 active」与「哪些路径已软删」，
      * 只查 active 会丢掉回收站那一半信息。列表出口一次列举只该查一次库。
      */
-    private List<EsFile> rowsInSpace(String spaceType, Long ownerId) {
+    private List<EsFile> rowsInSpace(String rawSpace, Long ownerId) {
+        String spaceType = DriveScope.fileType(rawSpace);
         return fileMapper.selectList(new LambdaQueryWrapper<EsFile>()
             .eq(EsFile::getSpaceType, spaceType)
             .eq(EsFile::getOwnerId, ownerId));
@@ -886,7 +922,8 @@ public class DriveFileService {
      * 企业权限第三片起控制器也需要按路径取行做文档级角色拦截（删除/改名/覆盖上传），
      * 故从 private 放宽为 public——查询语义不变。
      */
-    public EsFile selectActiveByPath(String spaceType, Long ownerId, String path) {
+    public EsFile selectActiveByPath(String rawSpace, Long ownerId, String path) {
+        String spaceType = DriveScope.fileType(rawSpace);
         return fileMapper.selectOne(new LambdaQueryWrapper<EsFile>()
             .eq(EsFile::getSpaceType, spaceType)
             .eq(EsFile::getOwnerId, ownerId)
@@ -902,7 +939,8 @@ public class DriveFileService {
      * 所以不能只看 active。用 exists 而非 selectList：只需要知道有没有，
      * 且能走 {@code (space_type, owner_id, file_path)} 索引。
      */
-    private boolean existsAnyRow(String spaceType, Long ownerId, String path) {
+    private boolean existsAnyRow(String rawSpace, Long ownerId, String path) {
+        String spaceType = DriveScope.fileType(rawSpace);
         return fileMapper.exists(new LambdaQueryWrapper<EsFile>()
             .eq(EsFile::getSpaceType, spaceType)
             .eq(EsFile::getOwnerId, ownerId)
@@ -912,8 +950,9 @@ public class DriveFileService {
     /**
      * 插入；并发撞唯一键时按已存在行处理（返回已存在行），不让列表/签发失败。
      */
-    private EsFile insertSafely(String spaceType, Long ownerId, Long uploadBy,
+    private EsFile insertSafely(String rawSpace, Long ownerId, Long uploadBy,
                                 String path, long size) {
+        String spaceType = DriveScope.fileType(rawSpace);
         return insertSafely(spaceType, ownerId, uploadBy, path, size, null);
     }
 
@@ -921,8 +960,9 @@ public class DriveFileService {
      * 插入（带内容哈希，切片 6）。哈希在插入时一并落行——秒传命中时没有后续字节写入，
      * 这是它唯一的落点。
      */
-    private EsFile insertSafely(String spaceType, Long ownerId, Long uploadBy,
+    private EsFile insertSafely(String rawSpace, Long ownerId, Long uploadBy,
                                 String path, long size, String contentMd5) {
+        String spaceType = DriveScope.fileType(rawSpace);
         EsFile row = new EsFile();
         row.setSpaceType(spaceType);
         row.setOwnerId(ownerId);

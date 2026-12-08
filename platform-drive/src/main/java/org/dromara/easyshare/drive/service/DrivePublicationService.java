@@ -28,7 +28,9 @@ public class DrivePublicationService {
         if (!features.enabled(session.getUploadBy(), FeaturePermissionService.DRIVE))
             throw new ServiceException("网盘权限已撤销，上传未发布");
         if (EsSpace.TYPE_SHARED.equals(session.getSpaceType())) {
-            spaces.requireUploadPermission(session.getUploadBy(), true);
+            if (session.getOwnerId() != null && session.getOwnerId() > 0)
+                spaces.requireFileScopeUpload(session.getUploadBy(), session.getSpaceType(), session.getOwnerId());
+            else spaces.requireUploadPermission(session.getUploadBy(), true);
             roles.assertEditable(files.selectActiveByPath(session.getSpaceType(), session.getOwnerId(),
                 session.getFilePath()), session.getUploadBy());
         } else {
@@ -43,7 +45,9 @@ public class DrivePublicationService {
         if (!features.enabled(session.getUploadBy(), FeaturePermissionService.DRIVE))
             throw new ServiceException("网盘权限已撤销，上传未发布");
         if (EsSpace.TYPE_SHARED.equals(session.getSpaceType())) {
-            spaces.checkSharedWritable(session.getUploadBy(), 0L);
+            if (session.getOwnerId() != null && session.getOwnerId() > 0)
+                spaces.checkWritableFileScope(session.getUploadBy(), session.getSpaceType(), session.getOwnerId(), 0L);
+            else spaces.checkSharedWritable(session.getUploadBy(), 0L);
         } else {
             spaces.checkPersonalWritable(session.getUploadBy(), 0L);
         }

@@ -24,6 +24,8 @@ export function AdminAssignRoles(arg1:string,arg2:Array<string>):Promise<void>;
 
 export function AdminCapacity():Promise<account.Capacity>;
 
+export function AdminCreateCollaborationSpace(arg1:account.CollaborationCreate):Promise<account.Space>;
+
 export function AdminCreateUser(arg1:account.NewUser):Promise<void>;
 
 export function AdminDeletePermissionRole(arg1:string):Promise<void>;
@@ -70,6 +72,8 @@ export function AdminSetRegisterEnabled(arg1:boolean):Promise<void>;
 
 export function AdminSetSharedQuota(arg1:number):Promise<void>;
 
+export function AdminSetUserDepartment(arg1:string,arg2:string):Promise<void>;
+
 export function AdminSetUserStatus(arg1:string,arg2:boolean):Promise<void>;
 
 export function AdminSharedMembers():Promise<Array<main.AdminSharedMember>>;
@@ -110,23 +114,39 @@ export function CloudListInSpace(arg1:string):Promise<Array<main.DriveFileVo>>;
 
 export function CloudMkdir(arg1:string,arg2:string):Promise<void>;
 
+export function CloudMkdirInSpace(arg1:string,arg2:string,arg3:string):Promise<void>;
+
 export function CloudMove(arg1:string,arg2:string):Promise<void>;
+
+export function CloudMoveInSpace(arg1:string,arg2:string,arg3:string):Promise<void>;
 
 export function CloudPreview(arg1:string):Promise<cloud.Preview>;
 
+export function CloudPreviewInSpace(arg1:string,arg2:string):Promise<cloud.Preview>;
+
 export function CloudRecents(arg1:number):Promise<Array<string>>;
+
+export function CloudRecentsInSpace(arg1:string,arg2:number):Promise<Array<string>>;
 
 export function CloudRecycleList():Promise<Array<drive.RecycleEntryView>>;
 
+export function CloudRecycleListInSpace(arg1:string):Promise<Array<drive.RecycleEntryView>>;
+
 export function CloudRecyclePurge(arg1:string):Promise<void>;
 
+export function CloudRecyclePurgeInSpace(arg1:string,arg2:string):Promise<void>;
+
 export function CloudRecycleRestore(arg1:string):Promise<void>;
+
+export function CloudRecycleRestoreInSpace(arg1:string,arg2:string):Promise<void>;
 
 export function CloudRename(arg1:string,arg2:string):Promise<void>;
 
 export function CloudRenameInSpace(arg1:string,arg2:string,arg3:string):Promise<void>;
 
 export function CloudRestoreVersion(arg1:string,arg2:number):Promise<void>;
+
+export function CloudRestoreVersionInSpace(arg1:string,arg2:string,arg3:number):Promise<void>;
 
 export function CloudRevokeShare(arg1:string):Promise<boolean>;
 
@@ -138,17 +158,39 @@ export function CloudShares():Promise<Array<drive.ShareLink>>;
 
 export function CloudStar(arg1:string,arg2:boolean):Promise<void>;
 
+export function CloudStarInSpace(arg1:string,arg2:string,arg3:boolean):Promise<void>;
+
 export function CloudStars():Promise<Array<string>>;
 
+export function CloudStarsInSpace(arg1:string):Promise<Array<string>>;
+
 export function CloudTouch(arg1:string):Promise<void>;
+
+export function CloudTouchInSpace(arg1:string,arg2:string):Promise<void>;
 
 export function CloudUpload(arg1:string):Promise<string>;
 
 export function CloudUploadFolder(arg1:string):Promise<string>;
 
+export function CloudUploadFolderInSpace(arg1:string,arg2:string):Promise<string>;
+
+export function CloudUploadInSpace(arg1:string,arg2:string):Promise<string>;
+
 export function CloudUploadPaths(arg1:Array<string>):Promise<void>;
 
+export function CloudUploadPathsInSpace(arg1:string,arg2:Array<string>,arg3:string):Promise<void>;
+
 export function CloudVersions(arg1:string):Promise<Array<drive.VersionEntry>>;
+
+export function CloudVersionsInSpace(arg1:string,arg2:string):Promise<Array<drive.VersionEntry>>;
+
+export function CollaborationCandidates(arg1:string,arg2:string):Promise<Array<account.SharedMember>>;
+
+export function CollaborationGrantMember(arg1:string,arg2:string,arg3:string,arg4:string):Promise<void>;
+
+export function CollaborationMembers(arg1:string):Promise<Array<account.CollaborationMember>>;
+
+export function CollaborationUpdateSpace(arg1:string,arg2:account.CollaborationUpdate):Promise<void>;
 
 export function CurrentUser():Promise<main.AuthUser>;
 
@@ -329,6 +371,8 @@ export function PluginSetDisabled(arg1:string,arg2:boolean):Promise<void>;
 export function PluginUninstall(arg1:string):Promise<void>;
 
 export function ProcessDroppedFiles(arg1:Array<string>):Promise<main.FilesDroppedEvent>;
+
+export function RefreshAccountPermissions():Promise<main.AuthUser>;
 
 export function RefreshProfile():Promise<main.AuthUser>;
 

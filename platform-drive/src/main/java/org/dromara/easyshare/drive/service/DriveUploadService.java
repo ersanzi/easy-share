@@ -1,5 +1,7 @@
 package org.dromara.easyshare.drive.service;
 
+import org.dromara.easyshare.drive.DriveScope;
+
 import lombok.RequiredArgsConstructor;
 import org.dromara.common.core.exception.ServiceException;
 import org.dromara.easyshare.drive.DriveKeys;
@@ -29,24 +31,28 @@ public class DriveUploadService {
     private final DriveProperties properties;
     private final DrivePublicationService publication;
 
-    public EsUploadSession create(String space, Long owner, Long user, String path, long size) {
+    public EsUploadSession create(String rawSpace, Long owner, Long user, String path, long size) {
+        String space = DriveScope.fileType(rawSpace);
         return create(space, owner, user, path, size, null, null);
     }
 
     @Transactional(rollbackFor = Exception.class)
-    public EsUploadSession create(String space, Long owner, Long user, String path, long size,
+    public EsUploadSession create(String rawSpace, Long owner, Long user, String path, long size,
                                   Long version, String md5) {
+        String space = DriveScope.fileType(rawSpace);
         return prepare(space, owner, user, path, size, version, md5, "multipart", null);
     }
 
     @Transactional(rollbackFor = Exception.class)
-    public EsUploadSession createSingle(String space, Long owner, Long user, String path, long size,
+    public EsUploadSession createSingle(String rawSpace, Long owner, Long user, String path, long size,
                                         Long version, String md5, List<Long> visibleDepts) {
+        String space = DriveScope.fileType(rawSpace);
         return prepare(space, owner, user, path, size, version, md5, "single", visibleDepts);
     }
 
-    private EsUploadSession prepare(String space, Long owner, Long user, String rawPath, long size,
+    private EsUploadSession prepare(String rawSpace, Long owner, Long user, String rawPath, long size,
                                      Long version, String md5, String mode, List<Long> depts) {
+        String space = DriveScope.fileType(rawSpace);
         String path = DriveKeys.requireUserPath(rawPath);
         if (!EsUploadSession.TYPE_PERSONAL.equals(space) && !EsUploadSession.TYPE_SHARED.equals(space))
             throw new ServiceException("未知空间类型");
@@ -56,7 +62,9 @@ public class DriveUploadService {
         if (depts != null && (depts.size() > 256 || depts.stream().anyMatch(id -> id == null || id <= 0)))
             throw new ServiceException("可见部门无效");
         String prefix = EsUploadSession.TYPE_SHARED.equals(space)
-            ? spaceService.checkSharedWritable(user, size) : spaceService.checkPersonalWritable(user, size);
+            ? owner != null && owner > 0 ? spaceService.checkWritableFileScope(user, space, owner, size)
+                : spaceService.checkSharedWritable(user, size)
+            : spaceService.checkPersonalWritable(user, size);
         fileService.assertVersion(space, owner, path, version);
         EsFile current = fileService.selectActiveByPath(space, owner, path);
         if (current == null && storage.metadataAt(prefix, path) != null)
@@ -208,8 +216,7 @@ public class DriveUploadService {
         if (!EsUploadSession.STATUS_UPLOADING.equals(session.getStatus())) throw new ServiceException("上传会话已结束");
     }
     private static String prefixOf(EsUploadSession session) {
-        return EsUploadSession.TYPE_SHARED.equals(session.getSpaceType())
-            ? DriveKeys.sharedPrefix() : DriveKeys.userPrefix(session.getOwnerId());
+        return DriveScope.prefix(session.getSpaceType(), session.getOwnerId());
     }
     static String completionDigest(EsUploadSession session, List<DriveStorage.UploadPart> parts) {
         if (parts == null) parts = List.of();

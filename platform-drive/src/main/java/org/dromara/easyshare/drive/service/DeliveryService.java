@@ -223,8 +223,10 @@ public class DeliveryService {
 
     private String requireSource(EsFile row, Long actor) {
         if (EsFile.TYPE_PERSONAL.equals(row.getSpaceType()) && actor.equals(row.getOwnerId())) return DriveKeys.userPrefix(actor);
-        if (EsFile.TYPE_SHARED.equals(row.getSpaceType()) && Long.valueOf(0).equals(row.getOwnerId())) {
-            spaces.checkSharedReadable(actor); roles.assertDownloadable(row, actor); return DriveKeys.sharedPrefix();
+        if (EsFile.TYPE_SHARED.equals(row.getSpaceType()) && row.getOwnerId() != null && row.getOwnerId() >= 0) {
+            if (row.getOwnerId() > 0) spaces.checkReadableFileScope(actor, row.getSpaceType(), row.getOwnerId());
+            else spaces.checkSharedReadable(actor);
+            roles.assertDownloadable(row, actor); return org.dromara.easyshare.drive.DriveScope.prefix(row.getSpaceType(), row.getOwnerId());
         }
         throw new ServiceException("没有这份文件的发送或下载权限");
     }
@@ -258,7 +260,7 @@ public class DeliveryService {
     }
 
     private static String prefix(EsDelivery row) {
-        return EsFile.TYPE_SHARED.equals(row.getSpaceType()) ? DriveKeys.sharedPrefix() : DriveKeys.userPrefix(row.getOwnerId());
+        return org.dromara.easyshare.drive.DriveScope.prefix(row.getSpaceType(), row.getOwnerId());
     }
     private static String instant(LocalDateTime value) { return value == null ? "" : value.toInstant(ZoneOffset.UTC).toString(); }
     private static String name(String nick, String user) { return nick == null || nick.isBlank() ? user : nick; }

@@ -117,6 +117,127 @@
   background: var(--bg-panel);
 }
 
+/* ─── 公司协同：空间导航、文件工作区与原生成员对话框 ─── */
+.drive-nav-group { margin: 12px 0 16px; min-width: 0; }
+.drive-nav-group h2 { margin: 0 12px 6px; color: var(--muted); font-size: 11px; font-weight: 600; line-height: 1.5; }
+.drive-space-nav > span:first-of-type { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.drive-nav-lock { margin-inline-start: auto; display: inline-flex; color: var(--muted); }
+.drive-nav-lock svg { width: 13px; height: 13px; }
+.drive-nav-separator { display: block; border-top: 1px solid var(--border); margin: 14px 10px; }
+.drive-create-link { color: var(--muted); font-size: 12px; }
+.drive-nav-hint, .drive-nav-error { margin: 12px; font-size: 12px; color: var(--muted); }
+.drive-nav-error { color: var(--red-text); }
+.nav-rail .rail-item > span { font-size: 11px; }
+.collaboration-workspace { color: var(--text); min-width: 0; }
+.collaboration-workspace > .cloud-browser { min-width: 0; }
+.workspace > .card.cloud-panel.collaboration-workspace { position: relative; }
+/* 详情从右侧覆盖展开，文件列表不改宽度，双击时文件名不会因工具栏换行而移位。 */
+.workspace > .card.cloud-panel.collaboration-workspace.detail-open { grid-template-columns: minmax(0, 1fr); position: relative; }
+.collaboration-workspace .cloud-detail { position: absolute; inset-block: 0; inset-inline-end: 0; width: min(288px, 48%); box-sizing: border-box; z-index: 3; background: var(--bg); box-shadow: var(--sh-lg); }
+.collaboration-workspace .card-header { min-height: 70px; padding: 20px 22px 16px; align-items: center; gap: 14px; }
+.collaboration-title { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.collaboration-title > div { min-width: 0; }
+.collaboration-title h1 { margin: 3px 0 0; color: var(--ink); font-size: 20px; line-height: 1.35; font-weight: 650; overflow-wrap: anywhere; }
+.collaboration-title p { margin: 5px 0 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
+.collaboration-space-icon { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; width: 42px; height: 42px; border-radius: var(--r-xl); background: var(--blue-light); color: var(--blue); }
+.collaboration-space-icon.team { background: var(--purple-tint); color: var(--purple-text); }
+.collaboration-space-icon svg { width: 23px; height: 23px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.collaboration-permission { padding: 4px 8px; border-radius: var(--r-sm); color: var(--muted); background: var(--soft-bg); font-size: 11px; white-space: nowrap; }
+.collaboration-workspace .cloud-toolbar { flex-wrap: wrap; gap: 8px; padding: 0 22px 14px; }
+.collaboration-workspace .cloud-nav-tools { margin-inline-start: auto; min-width: 0; gap: 8px; }
+.collaboration-workspace .cloud-search { min-width: 150px; max-width: 240px; }
+.collaboration-workspace .cloud-search input { color: var(--text); min-width: 0; width: 100%; }
+.collaboration-workspace input::placeholder { color: var(--muted); opacity: 1; }
+.collaboration-workspace .cloud-crumbs { min-height: 38px; padding: 8px 22px; border-bottom: 1px solid var(--border); }
+.collaboration-workspace .cloud-crumbs .crumb { color: var(--muted); }
+.collaboration-workspace .cloud-crumbs .crumb.on { color: var(--text); }
+.collaboration-file-scroll { min-width: 0; max-inline-size: 100%; overflow: auto; container: collaboration-files / inline-size; }
+.collaboration-file-table { table-layout: fixed; width: 100%; border-collapse: separate; border-spacing: 0; text-align: start; color: var(--text); font-size: 13px; }
+.collaboration-file-table .file-col-icon { width: 58px; }
+.collaboration-file-table .file-col-uploader { width: 100px; }
+.collaboration-file-table .file-col-modified { width: 126px; }
+.collaboration-file-table .file-col-size { width: 86px; text-align: end; font-variant-numeric: tabular-nums; }
+.collaboration-file-table .file-col-actions { width: 54px; }
+.collaboration-file-table thead { position: sticky; inset-block-start: 0; z-index: 1; }
+.collaboration-file-table thead th { height: 38px; padding: 0 12px; color: var(--muted); background: var(--bg-panel); font-size: 12px; font-weight: 500; text-align: start; border-bottom: 1px solid var(--border); }
+.collaboration-file-table thead th:first-child { padding-inline-start: 22px; }
+.collaboration-file-table .file-sort { display: inline-flex; align-items: center; gap: 5px; min-height: 30px; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; }
+.collaboration-file-table th[aria-sort="ascending"] .file-sort, .collaboration-file-table th[aria-sort="descending"] .file-sort { color: var(--text); font-weight: 600; }
+.collaboration-file-table tbody tr.cloud-row { display: table-row; height: 58px; padding: 0; border: 0; background: var(--bg); cursor: default; }
+.collaboration-file-table tbody tr.cloud-row:hover { background: var(--bg-panel); }
+.collaboration-file-table tbody tr.cloud-row.on, .collaboration-file-table tbody tr.cloud-row.checked { background: var(--blue-light); }
+.collaboration-file-table tbody td { padding: 9px 12px; vertical-align: middle; border-bottom: 1px solid var(--border); color: var(--muted); }
+.collaboration-file-table tbody td:first-child { padding-inline-start: 22px; padding-inline-end: 0; }
+.collaboration-file-table td.cloud-info { display: table-cell; min-width: 0; color: var(--text); }
+.collaboration-file-table td.cloud-info small { display: block; margin-top: 3px; color: var(--muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.collaboration-file-table .cloud-icon { width: 32px; height: 36px; margin: 0; border-radius: var(--r-md); }
+.collaboration-file-table .cloud-icon svg.icon-glyph { width: 21px; height: 24px; }
+.collaboration-file-table .file-name-button { max-width: 100%; padding: 0; border: 0; background: transparent; color: var(--text); font: inherit; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: start; cursor: pointer; }
+.collaboration-file-table .file-uploader { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+.file-more-button { display: inline-flex; justify-content: center; align-items: center; min-width: 30px; min-height: 30px; border: 0; border-radius: var(--r-md); background: transparent; color: var(--muted); cursor: pointer; }
+.file-more-button:hover { background: var(--soft-bg); color: var(--text); }
+.file-more-button svg { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 1.6; }
+.collaboration-workspace :is(button, input, select, [tabindex]):focus-visible, .collaboration-dialog :is(button, input, select, textarea, [tabindex]):focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+@container collaboration-files (width < 720px) { .collaboration-file-table .file-col-uploader { display: none; width: 0; } .collaboration-file-table .file-col-modified { width: 110px; } }
+@container collaboration-files (width < 500px) { .collaboration-file-table .file-col-modified { display: none; width: 0; } .collaboration-file-table .file-col-icon { width: 52px; } }
+.collaboration-dialog { width: min(620px, calc(100vw - 36px)); max-height: min(760px, calc(100dvh - 48px)); box-sizing: border-box; padding: 0; overflow: auto; border: 1px solid var(--border); border-radius: var(--r-xl); background: var(--bg); color: var(--text); box-shadow: var(--sh-lg); font-size: 13px; }
+.collaboration-dialog::backdrop { background: rgba(var(--fill-rgb), .28); }
+.collaboration-dialog-head { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 22px 24px 16px; }
+.collaboration-dialog-head h2 { margin: 4px 0 0; color: var(--ink); font-size: 18px; line-height: 1.4; overflow-wrap: anywhere; }
+.collaboration-dialog-head .icon-button { width: 32px; height: 32px; flex: 0 0 auto; border: 0; border-radius: var(--r-md); background: transparent; color: var(--muted); font-size: 22px; cursor: pointer; }
+.collaboration-dialog-head .icon-button svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.6; }
+.collaboration-dialog-tabs { display: flex; gap: 20px; padding: 0 24px; border-bottom: 1px solid var(--border); }
+.collaboration-dialog-tabs button { padding: 12px 0; border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--muted); font: inherit; cursor: pointer; }
+.collaboration-dialog-tabs button[aria-pressed="true"] { color: var(--blue); border-bottom-color: var(--blue); font-weight: 600; }
+.collaboration-dialog-body { padding: 18px 24px 24px; }
+.collaboration-dialog .setting-hint { color: var(--muted); font-size: 12px; line-height: 1.6; }
+.collaboration-error { margin: 12px 24px 0; color: var(--red-text); line-height: 1.6; overflow-wrap: anywhere; }
+.collaboration-notice { margin: 12px 24px 0; color: var(--green-text); line-height: 1.6; }
+.collaboration-table-scroll { max-inline-size: 100%; overflow: auto; }
+.collaboration-members-table { width: 100%; border-collapse: collapse; font-size: 12px; text-align: start; }
+.collaboration-members-table :is(th, td) { padding: 11px 8px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+.collaboration-members-table thead th { color: var(--muted); font-size: 11px; font-weight: 500; background: var(--bg-panel); }
+.collaboration-members-table th[scope="row"] { font-weight: 500; }
+.collaboration-members-table th { text-align: start; }
+.collaboration-members-table small { display: block; margin-top: 4px; color: var(--muted); font-size: 11px; font-weight: 400; }
+.collaboration-members-table th[scope="row"] > span:last-child { display: block; margin-inline-start: 40px; overflow-wrap: anywhere; }
+.collaboration-avatar { float: inline-start; display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; border-radius: var(--r-lg); color: var(--blue); background: var(--blue-light); font-weight: 600; }
+.collaboration-fixed { color: var(--muted); }
+.collaboration-invite { margin-top: 20px; }
+.collaboration-invite > label, .collaboration-invite-result label { display: block; margin-bottom: 8px; font-size: 12px; font-weight: 500; }
+.collaboration-search-line { display: flex; gap: 8px; align-items: center; }
+.collaboration-search-line input { flex: 1; min-width: 0; }
+.collaboration-dialog :is(input, select, textarea) { box-sizing: border-box; min-width: 0; min-height: 36px; max-width: 100%; padding: 8px 10px; border: 1px solid var(--border-strong); border-radius: var(--r-md); background: var(--bg); color: var(--text); font: inherit; }
+.collaboration-dialog :is(input, textarea)::placeholder { color: var(--muted); opacity: 1; }
+.collaboration-invite-result { display: flex; flex-direction: column; gap: 8px; margin-top: 14px; }
+.collaboration-invite-result label { margin: 4px 0 0; }
+.collaboration-invite-result > button { align-self: flex-end; }
+.collaboration-settings-form { display: flex; flex-direction: column; gap: 9px; }
+.collaboration-settings-form label { margin-top: 7px; font-size: 12px; font-weight: 500; }
+.collaboration-settings-form textarea { resize: vertical; }
+.collaboration-form-actions { display: flex; align-items: center; justify-content: flex-end; gap: 10px; margin-top: 18px; }
+.collaboration-settings-form .collaboration-error { margin: 0; }
+.collaboration-admin { padding-bottom: 20px; }
+.collaboration-admin .card-header { align-items: center; gap: 12px; }
+.collaboration-admin .card-header .setting-hint { margin: 6px 0 0; }
+.collaboration-space-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 270px), 1fr)); gap: 12px; padding: 0 22px; }
+.collaboration-space-card { display: flex; align-items: flex-start; gap: 12px; min-width: 0; padding: 16px; border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--bg); }
+.collaboration-space-card-body { flex: 1; min-width: 0; }
+.collaboration-space-card-body > span { color: var(--muted); font-size: 11px; }
+.collaboration-space-card-body h3 { margin: 5px 0 7px; color: var(--text); font-size: 14px; line-height: 1.45; overflow-wrap: anywhere; }
+.collaboration-space-card-body p { margin: 0 0 12px; color: var(--muted); font-size: 12px; line-height: 1.55; overflow-wrap: anywhere; }
+.collaboration-space-card-body small { color: var(--muted); font-size: 11px; }
+.collaboration-space-card > button { margin-top: 2px; }
+.collaboration-space-empty { padding: 14px 22px 24px; }
+.collaboration-space-empty p { margin: 8px 0 0; font-size: 13px; color: var(--muted); }
+.permission-unavailable { padding: 24px; }
+.permission-unavailable h1 { color: var(--ink); font-size: 20px; }
+.permission-unavailable p { color: var(--muted); line-height: 1.6; }
+.permission-unavailable button { margin: 12px 10px 0 0; }
+@media (max-width: 1050px) { .collaboration-workspace .cloud-nav-tools { margin-inline-start: 0; width: 100%; } .collaboration-workspace .cloud-search { flex: 1; max-width: none; } .collaboration-permission { display: none; } }
+@media (prefers-reduced-motion: no-preference) { .collaboration-dialog[open] { animation: collaboration-dialog-enter var(--motion-enter) var(--motion-ease); } }
+@keyframes collaboration-dialog-enter { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
+
 /* ─── 权限治理：沿用管理卡片与全局 motion，不影响其他管理区域 ─── */
 .permission-governance { min-width: 0; font-size: 13px; line-height: 1.5; }
 .permission-governance > .card { padding: 0 20px 18px; }
@@ -1778,7 +1899,7 @@ button:focus-visible, a:focus-visible { outline: 3px solid rgba(var(--blue-rgb),
   color: white;
   background: var(--blue);
   border-radius: 7px;
-  font-size: 10px;
+  font-size: 11px;
   line-height: 1.1;
   text-align: center;
 }
@@ -2958,6 +3079,23 @@ dialog::backdrop { overflow: hidden; overscroll-behavior: contain; }
 .member-segments button.active { color: var(--blue); background: var(--bg); box-shadow: var(--sh-sm); }
 .member-history-toolbar .member-search { flex: 1; min-width: 160px; }
 .member-status-select { width: 115px; }
+
+/* 成员部门归属与空间权限一起维护；窄窗口允许行内控件换行。 */
+.admin-dept-assignment { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.admin-dept-assignment select { max-width: 152px; min-height: 32px; padding: 4px 8px; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--bg); color: var(--text); font: inherit; font-size: 12px; }
+.account-list { container: admin-members / inline-size; }
+.admin-row.account-row { grid-template-columns: 30px minmax(110px, 1fr) minmax(136px, 174px) auto auto auto; grid-template-areas: "avatar identity department quota status actions"; }
+.account-row .admin-avatar { grid-area: avatar; }
+.account-row .admin-identity { grid-area: identity; }
+.account-row .admin-dept-assignment { grid-area: department; }
+.account-row .admin-space-cell { grid-area: quota; justify-self: end; }
+.account-row .admin-status { grid-area: status; justify-self: end; white-space: nowrap; }
+.account-row .admin-identity strong { font-weight: 500; }
+.account-row .admin-space-cell { padding: 0; border-radius: 0; background: transparent; color: var(--muted); font-weight: 400; }
+.account-row .admin-status.on { padding: 0; border-radius: 0; background: transparent; color: var(--muted); font-weight: 400; }
+.account-row .admin-status.off { padding: 0; border-radius: 0; background: transparent; color: var(--red-text); font-weight: 400; }
+.account-row .admin-row-actions { grid-area: actions; flex-wrap: wrap; }
+@container admin-members (width < 780px) { .admin-row.account-row { grid-template-columns: 30px minmax(0, 1fr) auto; grid-template-areas: "avatar identity status" ". department quota" ". actions actions"; } }
 .member-history-table-wrap { overflow-x: auto; }
 .member-history-table { width: 100%; border-collapse: collapse; font-size: 13px; }
 .member-history-table th { color: var(--muted); font-size: 12px; font-weight: 500; background: var(--bg-panel); text-align: left; padding: 12px 14px; white-space: nowrap; }

@@ -68,6 +68,9 @@ public class DriveStorage {
         String space;
         long owner;
         if (DriveKeys.sharedPrefix().equals(prefix)) { space = "shared"; owner = 0L; }
+        else if (prefix.matches("spaces/[1-9][0-9]{0,18}/")) {
+            space = "shared"; owner = Long.parseLong(prefix.substring(7, prefix.length() - 1));
+        }
         else if (prefix.matches("users/[0-9]+/")) {
             space = "personal";
             owner = Long.parseLong(prefix.substring(6, prefix.length() - 1));
@@ -586,8 +589,8 @@ public class DriveStorage {
         if (key.startsWith(DriveKeys.sharedPrefix())) {
             return DriveKeys.sharedPrefix();
         }
-        if (key.startsWith("users/")) {
-            int slash = key.indexOf('/', "users/".length());
+        if (key.startsWith("users/") || key.startsWith("spaces/")) {
+            int slash = key.indexOf('/', key.indexOf('/') + 1);
             if (slash > 0) {
                 return key.substring(0, slash + 1);
             }

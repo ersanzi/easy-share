@@ -23,7 +23,7 @@ afterEach(() => vi.useRealTimers())
 const start = async () => { const wrapper = mount(Harness); await flushPromises(); return wrapper }
 describe('任务恢复状态', () => {
   it('同任务去重，另一任务可独立提交；受理不伪装为完成', async () => {
-    await start(); const first = deferred<void>(); const second = deferred<void>()
+    await start(); const timersBeforeRecovery = vi.getTimerCount(); const first = deferred<void>(); const second = deferred<void>()
     mocks.retryTask.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
     const one = api.retryTask('one'); void api.retryTask('one'); const two = api.retryTask('two')
     expect(mocks.retryTask.mock.calls).toEqual([['one'], ['two']])
@@ -34,7 +34,7 @@ describe('任务恢复状态', () => {
     expect(api.snapshot.value.tasks[0].status).toBe('interrupted')
     await api.retryTask('one'); expect(mocks.retryTask).toHaveBeenCalledTimes(2)
     second.resolve(); await two
-    expect(vi.getTimerCount()).toBe(1)
+    expect(vi.getTimerCount()).toBe(timersBeforeRecovery)
   })
   it('原行错误保留进度，可再次尝试；实时执行更新解除受理锁', async () => {
     await start(); mocks.retryTask.mockRejectedValueOnce(new Error('源文件已变化'))

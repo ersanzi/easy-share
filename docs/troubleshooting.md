@@ -1,5 +1,15 @@
 # EasyShare 故障排查
 
+## 管理菜单过一会跳页、文件双击打不开（2026-12-08）
+
+- 同账号资料/权限事件不能重新初始化菜单和清空草稿。先区分账号与授权是否变化；资料更新保留选中状态，真正撤权收起受限内容。页面恢复后重用集中保存的管理菜单；组件回归覆盖这两种情况。实现见 `frontend/src/components/AdminPanel.vue` · `refreshIdentity`。
+- 「设置空间」的导航在点击时完成；慢查询不得在响应时改 tab，否则会抢走用户后来选择的菜单。实现：`frontend/src/components/AdminPanel.vue` · `openUserSpaces`。
+- 单击打开详情后，缩窄列表会触发工具栏换行，使第二次点击落到别的文件。协同详情从侧面覆盖展开，保持列表几何稳定；真实浏览器双击与键盘 Enter 都要验证。实现：`frontend/src/components/CloudPanel.vue` · `openFile`。
+- 控制面把普通员工的雪花账号 ID 序列化为字符串，版本作者不能用 Go int64 直接反序列化。版本列表兼容数字/字符串，在 Wails 边界保持字符串。回归：`internal/drive/version_test.go` · `TestVersionsPreserveSnowflakeAuthorAcrossTheBridge`。
+- 回收站恢复不能直接使用只接受 active 状态的下载/文件访问判据。仅在回收管理的授权投影中按活动文件裁决当前成员角色，原记录仍保持 recycled，已删除正文的下载依然拒绝。实现：`platform-drive/src/main/java/org/dromara/easyshare/drive/service/FileRoleService.java` · `assertRecycleManage`。
+- 新空间复用 shared 文件生命周期时，检查数据库批次约束和客户端能力探测。回收批次的 owner 分区必须接受已登记的空间 ID，原幂等身份与版本约束保留；能力探测使用统一空间校验。证据：`internal/drive/recycle_operations_test.go` · `TestRestoreCollaborationOperationPreservesSpaceSelector`。
+- Wails 重生成后，独立 Vite 预览可能保留旧 App.js 模块图；先核对磁盘导出与类型声明，再重启自己的预览服务。不要手工伪造生成绑定来消除报错。
+
 ## 已有 RustFS 的复用与备份（2026-12-07）
 
 - 端口被 EasyShare 占用时，先核对 Compose 标签、实际容器和挂载再隔离原端口。目录属于 root 而镜像以 `rustfs` 用户运行会持续 `Permission denied`；按镜像实际 UID/GID 修正指定目录，不用 root 运行或全盘放宽权限。

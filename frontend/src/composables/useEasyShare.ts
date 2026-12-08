@@ -2,7 +2,8 @@ import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vu
 import { core } from '../services/core'
 import { useConfirm } from './useConfirm'
 import { taskCanRetry } from '../utils/tasks'
-import type { AuthUser, CoreSnapshot, TransferTask, Space, SpaceType, RetryActionState, DeliveryMember, DeliveryPage, DeliveryRecord, DeliverySettings, DeliveryPreference, DeliveryProgress, CloudFile } from '../types/core'
+import type { AuthUser, CoreSnapshot, TransferTask, Space, SpaceSelector, AdminSection, RetryActionState, DeliveryMember, DeliveryPage, DeliveryRecord, DeliverySettings, DeliveryPreference, DeliveryProgress, CloudFile } from '../types/core'
+import { spaceSelector } from '../types/core'
 import { EventsOff, EventsOn, OnFileDrop, OnFileDropOff } from '../../wailsjs/runtime/runtime'
 
 const emptySnapshot = (): CoreSnapshot => ({
@@ -84,36 +85,74 @@ function createEasyShare() {
     features: { knowledge: false, meeting: false, drive: false, shared: false, plugin: false },
   }
   const currentUser = ref<AuthUser>({ ...emptyUser })
+  const adminSection = ref<AdminSection>('overview')
+  const permissionChecking = ref(false)
+  const permissionError = ref('')
+  const recheckPermissions = async () => {
+    if (permissionChecking.value || disposed) return
+    const owner = currentUser.value.userId
+    permissionChecking.value = true; permissionError.value = ''
+    try {
+      const user = await core.refreshAccountPermissions()
+      if (!disposed && currentUser.value.userId === owner) { currentUser.value = user; await refreshDriveSpaces() }
+    } catch (e) {
+      if (!disposed && currentUser.value.userId === owner) {
+        permissionError.value = errorMessage(e)
+        currentUser.value = { ...currentUser.value, isAdmin: false, adminScope: 'none', features: { knowledge: false, meeting: false, drive: false, shared: false, plugin: false } }
+      }
+    }
+    finally { if (!disposed && currentUser.value.userId === owner) permissionChecking.value = false }
+  }
   // 网盘空间独立于挂载开关；仅显示控制面mine返回且功能已开通的空间。
   const driveSpaces = ref<Space[]>([])
-  const selectedDriveSpace = ref<SpaceType>('personal')
+  const selectedDriveSpace = ref<SpaceSelector>('personal')
+  const currentDriveDirectory = ref('')
+  const driveSpacesLoading = ref(false)
+  const driveSpacesError = ref('')
+  let spaceAccount = ''
   let spaceRevision = 0
   const sharedDriveAvailable = computed(() => currentUser.value.features?.drive && currentUser.value.features?.shared
     && driveSpaces.value.some(space => space.spaceType === 'shared' && !!space.permission))
   const refreshDriveSpaces = async () => {
     const revision = ++spaceRevision
+    const owner = currentUser.value.userId
     if (!currentUser.value.loggedIn || !currentUser.value.features?.drive) {
       driveSpaces.value = []
-      selectedDriveSpace.value = 'personal'
+      driveSpacesLoading.value = false; driveSpacesError.value = ''
       return
     }
+    driveSpacesLoading.value = true; driveSpacesError.value = ''
     try {
       const spaces = await core.mySpaces()
-      if (!disposed && revision === spaceRevision) driveSpaces.value = spaces ?? []
-    } catch {
-      if (!disposed && revision === spaceRevision) driveSpaces.value = []
+      if (disposed || revision !== spaceRevision || owner !== currentUser.value.userId) return
+      driveSpaces.value = spaces ?? []
+      if (spaceAccount !== owner) {
+        const available = driveSpaces.value.filter(space => space.status === '0' && space.permission && space.quotaBytes !== 0)
+        const first = available.find(space => space.spaceType === 'department') ?? available.find(space => space.spaceType === 'team')
+          ?? available.find(space => space.spaceType === 'shared') ?? available.find(space => space.spaceType === 'personal')
+        selectedDriveSpace.value = first ? spaceSelector(first) : 'personal'
+        spaceAccount = owner
+      }
+    } catch (e) {
+      if (!disposed && revision === spaceRevision) { driveSpaces.value = []; driveSpacesError.value = errorMessage(e) }
+    } finally {
+      if (!disposed && revision === spaceRevision) driveSpacesLoading.value = false
     }
-    if (revision === spaceRevision && !sharedDriveAvailable.value) selectedDriveSpace.value = 'personal'
   }
+  const selectDriveSpace = (space: Space) => { selectedDriveSpace.value = spaceSelector(space); currentDriveDirectory.value = '' }
   // 头像/昵称更新不触发空间清空；身份或功能变化才重新裁决。
   watch([() => currentUser.value.userId, () => currentUser.value.loggedIn,
     () => currentUser.value.features?.drive, () => currentUser.value.features?.shared],
-  () => { driveSpaces.value = []; void refreshDriveSpaces() })
+  ([id], previous) => {
+    if (id !== previous?.[0]) { spaceAccount = ''; selectedDriveSpace.value = 'personal'; currentDriveDirectory.value = ''; adminSection.value = 'overview'; permissionChecking.value = false; permissionError.value = '' }
+    driveSpaces.value = []; void refreshDriveSpaces()
+  })
   const loggingIn = ref(false)
   // 在线升级：启动自动检查（Go 侧 24h 节流）发现新版本时记录版本号，
   // 设置入口据此打红点；用户检查/下载后由设置页自身状态接管。
   const updateAvailable = ref('')
   let timer: number | undefined
+  let permissionTimer: number | undefined
   let disposed = false
   let errorSource: ErrorSource = ''
   let loginRevision = 0
@@ -265,6 +304,7 @@ function createEasyShare() {
       // 窗口恢复：立即刷新一次补齐隐藏期间可能遗漏的状态
       void refresh()
       void syncAuth()
+      if (currentUser.value.loggedIn) void recheckPermissions()
     }
   }
 
@@ -282,7 +322,7 @@ function createEasyShare() {
     // 网盘页：拖入直接上传到云端
     if (activeView.value === 'cloud') {
       try {
-        await core.cloudUploadPaths(paths)
+        await core.cloudUploadPathsInSpace(selectedDriveSpace.value, paths, currentDriveDirectory.value)
         clearError()
       } catch (value) {
         reportError('上传到网盘', value)
@@ -545,6 +585,10 @@ function createEasyShare() {
   onMounted(() => {
     disposed = false
     document.addEventListener('visibilitychange', handleVisibility)
+    // 可见窗口定期重读组织与空间权限；保留当前导航，旧部门与项目权限由服务端即时撤回。
+    permissionTimer = window.setInterval(() => {
+      if (!document.hidden && currentUser.value.loggedIn && !inactive()) void recheckPermissions()
+    }, 30000)
     // useDropTarget=false: the whole window accepts drops, no CSS marker needed.
     OnFileDrop(handleFilesDropped, false)
     // 订阅 Go 端转发的 Core 实时事件
@@ -590,6 +634,7 @@ function createEasyShare() {
     document.removeEventListener('dragend', onMemberDragEnd)
     ++retryGeneration
     stopPolling()
+    if (permissionTimer !== undefined) window.clearInterval(permissionTimer)
     EventsOff('core-event')
     EventsOff('update:available')
     EventsOff('auth:expired')
@@ -624,7 +669,16 @@ function createEasyShare() {
     taskRetryStates,
     retryTask,
     currentUser,
+    adminSection,
+    permissionChecking,
+    permissionError,
+    recheckPermissions,
     driveSpaces,
+    driveSpacesLoading,
+    driveSpacesError,
+    refreshDriveSpaces,
+    selectDriveSpace,
+    currentDriveDirectory,
     selectedDriveSpace,
     sharedDriveAvailable,
     loggingIn,
@@ -688,7 +742,8 @@ function createEasyShare() {
     cloudUpload: async (targetDir = '') => {
       if (inactive()) return
       try {
-        await core.cloudUpload(targetDir)
+        const space = selectedDriveSpace.value
+        await (space === 'personal' ? core.cloudUpload(targetDir) : core.cloudUploadInSpace(space, targetDir))
         clearError()
       } catch (value) {
         reportError('上传文件', value)
@@ -698,16 +753,17 @@ function createEasyShare() {
     cloudUploadFolder: async (targetDir = '') => {
       if (inactive()) return
       try {
-        await core.cloudUploadFolder(targetDir)
+        const space = selectedDriveSpace.value
+        await (space === 'personal' ? core.cloudUploadFolder(targetDir) : core.cloudUploadFolderInSpace(space, targetDir))
         clearError()
       } catch (value) {
         reportError('上传文件夹', value)
         if (!inactive()) setError('operation', value)
       }
     },
-    cloudDownload: (key: string) => act('下载文件', () => core.cloudDownload(key)),
-    cloudDownloadAs: (key: string) => act('另存云端文件', () => core.cloudDownloadAs(key)),
-    cloudDelete: (key: string) => act('删除文件', () => core.cloudDelete(key)),
+    cloudDownload: (key: string, space = selectedDriveSpace.value) => act('下载文件', () => space === 'personal' ? core.cloudDownload(key) : core.cloudDownloadInSpace(space, key)),
+    cloudDownloadAs: (key: string, space = selectedDriveSpace.value) => act('另存云端文件', () => space === 'personal' ? core.cloudDownloadAs(key) : core.cloudDownloadAsInSpace(space, key)),
+    cloudDelete: (key: string, space = selectedDriveSpace.value) => act('删除文件', () => space === 'personal' ? core.cloudDelete(key) : core.cloudDeleteInSpace(space, key)),
     cloudShare: (key: string, hours: number) => core.cloudShare(key, hours),
     startDrive: () => act('启动 WebDAV', core.startDrive),
     stopDrive: () => act('停止 WebDAV', core.stopDrive),

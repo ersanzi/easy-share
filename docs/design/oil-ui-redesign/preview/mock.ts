@@ -6,11 +6,12 @@ const scene = new URLSearchParams(location.search).get('scene') || 'overview'
 const now = Date.now()
 const iso = (minutesAgo: number) => new Date(now - minutesAgo * 60000).toISOString()
 const adminDirectoryRows = [
-  { userId: '1876001234567890123', userName: 'lifeng', nickName: '李丰', deptName: '产品部', status: '0', createTime: '2025-03-11', loginDate: iso(2) },
-  { userId: '1876001234567890124', userName: 'zhaomin', nickName: '赵敏', deptName: '设计部', status: '0', createTime: '2025-04-02', loginDate: iso(600) },
-  { userId: '1876001234567890125', userName: 'wangqiang', nickName: '王强', deptName: '研发部', status: '1', createTime: '2025-05-19', loginDate: iso(20000) },
-  ...Array.from({ length: 43 }, (_, index) => ({ userId: String(1876001234567890126n + BigInt(index)), userName: `member_${index + 4}`, nickName: `团队成员 ${index + 4}`, deptName: index % 2 ? '产品部' : '设计部', status: '0', createTime: '2025-06-01', loginDate: iso(index + 60) })),
+  { userId: '1876001234567890123', userName: 'lifeng', nickName: '李丰', deptId: '101', deptName: '产品部', status: '0', createTime: '2025-03-11', loginDate: iso(2) },
+  { userId: '1876001234567890124', userName: 'zhaomin', nickName: '赵敏', deptId: '102', deptName: '设计部', status: '0', createTime: '2025-04-02', loginDate: iso(600) },
+  { userId: '1876001234567890125', userName: 'wangqiang', nickName: '王强', deptId: '103', deptName: '研发部', status: '1', createTime: '2025-05-19', loginDate: iso(20000) },
+  ...Array.from({ length: 43 }, (_, index) => ({ userId: String(1876001234567890126n + BigInt(index)), userName: `member_${index + 4}`, nickName: `团队成员 ${index + 4}`, deptId: index % 2 ? '101' : '102', deptName: index % 2 ? '产品部' : '设计部', status: '0', createTime: '2025-06-01', loginDate: iso(index + 60) })),
 ]
+for (const row of adminDirectoryRows) Object.assign(row, JSON.parse(localStorage.getItem('company-member-dept:' + row.userId) || '{}'))
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const users: Record<string, any> = {
@@ -134,6 +135,53 @@ const fixtureDownload = (id: string) => {
   return ok({ ...record })
 }
 
+// 协同空间预览数据与业务实现分开：这里只验证真实 Vue 的操作和请求参数。
+const demoSpaces: any[] = [
+  { spaceId: '1876001234567890001', spaceType: 'personal', ownerId: user.userId, spaceName: '我的草稿', quotaBytes: 107374182400, usedBytes: 2147483648, status: '0', permission: 'owner', description: '个人工作草稿' },
+  { spaceId: '1', spaceType: 'shared', ownerId: '0', spaceName: '公司资料', quotaBytes: 1099511627776, usedBytes: 48633159680, status: '0', permission: 'write', description: '制度、模板与全公司共用资料' },
+  { spaceId: '1876001234567890002', spaceType: 'department', ownerId: user.userId, deptId: '103', spaceName: '研发部文档', quotaBytes: 214748364800, usedBytes: 12884901888, status: '0', permission: 'manage', description: '技术规范、接口文档与研发交付资料' },
+  { spaceId: '1876001234567890003', spaceType: 'team', ownerId: user.userId, spaceName: '客户交付项目', quotaBytes: 107374182400, usedBytes: 5368709120, status: '0', permission: 'manage', description: '交付计划、会议记录与客户验收材料' },
+]
+let demoFileId = 1876001234567892000n
+const demoFile = (key: string, size: number, ago: number, uploader = '李丰', role = 'manage') => ({
+  key, name: key.replace(/\/$/, '').split('/').pop(), size, lastModified: iso(ago), createdAt: iso(ago + 200),
+  contentType: key.endsWith('.md') ? 'text/markdown' : '', previewKind: key.endsWith('.md') ? 'text' : 'unsupported',
+  fileId: String(demoFileId++), versionId: '1', uploadByName: uploader, effectiveRole: role,
+})
+const demoFiles: Record<string, any[]> = {
+  personal: cloudFiles,
+  shared: [demoFile('公司制度/', 0, 50), demoFile('常用模板/', 0, 80), demoFile('员工手册.md', 12288, 90), demoFile('报销与请假流程.md', 6144, 180, '赵敏')],
+  '1876001234567890002': [demoFile('技术规范/', 0, 500), demoFile('接口文档/', 0, 600), demoFile('交付归档/', 0, 900), demoFile('工作记录.md', 12288, 6, '赵敏'), demoFile('需求与交付清单.xlsx', 286720, 32), demoFile('接口设计说明.md', 58368, 46, '赵敏'), demoFile('本周研发例会.md', 20480, 75), demoFile('代码评审规范.pdf', 1048576, 140), demoFile('技术规范/命名约定.md', 8192, 500)],
+  '1876001234567890003': [demoFile('会议记录/', 0, 300), demoFile('验收材料/', 0, 500), demoFile('工作记录.md', 17408, 10), demoFile('交付计划.xlsx', 294912, 25, '赵敏'), demoFile('客户验收清单.md', 9728, 60)],
+}
+const demoMembers: Record<string, any[]> = Object.fromEntries(demoSpaces.filter(space => ['team', 'department'].includes(space.spaceType)).map(space => [space.spaceId, [
+  { memberType: 'user', memberId: user.userId, name: '李丰', permission: 'manage', source: 'owner' },
+  ...(space.deptId ? [{ memberType: 'dept', memberId: space.deptId, name: '研发部', permission: 'write', source: 'department' }] : []),
+  { memberType: 'user', memberId: '1876001234567890124', name: '赵敏', permission: 'write', source: 'explicit' },
+]]))
+const demoStars: Record<string, string[]> = { personal: ['Q4产品路线图.pdf'], '1876001234567890002': ['工作记录.md'] }
+const demoRecents: Record<string, string[]> = { personal: ['Q4产品路线图.pdf'], '1876001234567890002': ['工作记录.md', '接口设计说明.md'] }
+const demoRecycle: Record<string, any[]> = {}
+const storedCompanyDemo = JSON.parse(localStorage.getItem('company-demo') || 'null')
+if (storedCompanyDemo) {
+  demoSpaces.splice(0, demoSpaces.length, ...storedCompanyDemo.spaces)
+  Object.assign(demoFiles, storedCompanyDemo.files); Object.assign(demoMembers, storedCompanyDemo.members)
+  Object.assign(demoStars, storedCompanyDemo.stars); Object.assign(demoRecycle, storedCompanyDemo.recycle)
+  demoFileId = BigInt(storedCompanyDemo.nextId)
+}
+const persistCompanyDemo = () => localStorage.setItem('company-demo', JSON.stringify({ spaces: demoSpaces, files: demoFiles, members: demoMembers, stars: demoStars, recycle: demoRecycle, nextId: String(demoFileId) }))
+const clone = <T>(value: T): T => structuredClone(value)
+const changed = () => { persistCompanyDemo(); runtimeListeners.get('cloud:changed')?.forEach(callback => callback()) }
+const demoDelete = (space: string, key: string) => {
+  const rows = demoFiles[space] ?? []
+  const selected = rows.filter(file => key.endsWith('/') ? file.key.startsWith(key) : file.key === key)
+  demoRecycle[space] = [...(demoRecycle[space] ?? []), ...selected.map(file => ({ fileId: file.fileId, path: file.key, originPath: file.key, size: file.size, versionId: 1, deletedAt: iso(0), directory: file.key.endsWith('/') }))]
+  demoFiles[space] = rows.filter(file => !selected.includes(file)); changed(); return ok(undefined)
+}
+const demoMkdir = (space: string, directory: string, name: string) => {
+  const key = [directory, name].filter(Boolean).join('/') + '/'
+  demoFiles[space] ??= []; demoFiles[space].push(demoFile(key, 0, 0)); changed(); return ok(undefined)
+}
 const app: Record<string, (...args: any[]) => Promise<any>> = {
   MemberList: (keyword = '') => ok([
     { userId: '1876001234567890124', userName: 'chenmo', nickName: '陈默', deptName: '设计部', avatar: '' },
@@ -217,9 +265,40 @@ const app: Record<string, (...args: any[]) => Promise<any>> = {
   MeetingVoiceprintsGet: () => ok([{ name: '赵敏', sample_seconds: 35.1, updated_at: iso(1440) }]),
   MeetingLivePoints: () => ok([]),
   MeetingStreamWarm: noop,
-  MySpaces: () => ok([{ spaceId: 's1', spaceType: 'personal', ownerId: 'u1', spaceName: '李丰的个人空间', quotaBytes: 1099511627776, usedBytes: 489626271744, status: '0', permission: 'owner' }]),
+  MySpaces: () => ok(clone(demoSpaces.filter(space => space.status === '0'))),
+  RefreshAccountPermissions: () => ok(clone(user)),
   CloudList: () => ok(cloudFiles),
-  CloudListInSpace: () => ok(cloudFiles),
+  CloudListInSpace: (space = 'personal') => ok(clone(demoFiles[space] ?? [])),
+  CloudPreviewInSpace: (space, key) => ok({ key, name: key.split('/').pop(), kind: 'text', contentType: 'text/markdown', size: 12288, text: `# ${key.split('/').pop()}\n\n## 研发工作记录\n\n本周完成接口联调与交付清单核对。\n\n- 确认接口负责人\n- 记录变更与验收结果\n- 将可复用资料加入知识库` }),
+  CloudUploadInSpace: (space, dir) => { const key = [dir, '隔离上传样本.txt'].filter(Boolean).join('/'); demoFiles[space].push(demoFile(key, 1024, 0)); changed(); return ok('隔离上传样本.txt') },
+  CloudUploadFolderInSpace: (space, dir) => demoMkdir(space, dir, '隔离上传文件夹'),
+  CloudUploadPathsInSpace: (_space, _paths, _dir) => ok(undefined),
+  CloudMkdirInSpace: demoMkdir,
+  CloudDeleteInSpace: demoDelete,
+  CloudDownloadInSpace: noop, CloudDownloadAsInSpace: noop,
+  CloudRenameInSpace: (space, key, name) => { const file = demoFiles[space].find(file => file.key === key); if (!file) throw new Error('文件不存在'); file.key = key.includes('/') ? key.slice(0, key.lastIndexOf('/') + 1) + name : name; file.name = name; changed(); return ok(undefined) },
+  CloudMoveInSpace: (space, key, dir) => { const file = demoFiles[space].find(file => file.key === key); if (!file) throw new Error('文件不存在'); file.key = [dir, file.name].filter(Boolean).join('/'); changed(); return ok(undefined) },
+  CloudStarsInSpace: (space) => ok(clone(demoStars[space] ?? [])),
+  CloudStarInSpace: (space, key, value) => { demoStars[space] = (demoStars[space] ?? []).filter(path => path !== key); if (value) demoStars[space].push(key); return ok(undefined) },
+  CloudRecentsInSpace: (space) => ok(clone(demoRecents[space] ?? [])),
+  CloudTouchInSpace: (space, key) => { demoRecents[space] = [key, ...(demoRecents[space] ?? []).filter(path => path !== key)].slice(0, 50); return ok(undefined) },
+  CloudVersionsInSpace: () => ok([{ versionId: 1, fileSize: 12288, createdAt: iso(120), createdBy: 1 }]),
+  CloudRestoreVersionInSpace: noop,
+  CloudRecycleListInSpace: (space) => ok(clone(demoRecycle[space] ?? [])),
+  CloudRecycleRestoreInSpace: (space, id) => { const item = demoRecycle[space]?.find(item => item.fileId === id); if (item) { demoFiles[space].push(demoFile(item.originPath, item.size, 0)); demoRecycle[space] = demoRecycle[space].filter(item => item.fileId !== id); changed() } return ok(undefined) },
+  CloudRecyclePurgeInSpace: (space, id) => { demoRecycle[space] = demoRecycle[space].filter(item => item.fileId !== id); return ok(undefined) },
+  CollaborationMembers: (spaceId) => ok(clone(demoMembers[spaceId] ?? [])),
+  CollaborationCandidates: (_spaceId, keyword) => ok(clone(adminDirectoryRows.filter(row => row.status === '0' && `${row.nickName} ${row.userName}`.includes(keyword)).slice(0, 20).map(row => ({ memberType: 'user', memberId: row.userId, name: row.nickName, permission: '' })))),
+  CollaborationGrantMember: (spaceId, memberType, memberId, permission) => {
+    if (sessionStorage.getItem('company-fail-invite')) { sessionStorage.removeItem('company-fail-invite'); return Promise.reject(new Error('成员权限暂时无法保存，请重试')) }
+    const old = demoMembers[spaceId].find(member => member.memberType === memberType && member.memberId === memberId)
+    if (!permission) demoMembers[spaceId] = demoMembers[spaceId].filter(member => member !== old)
+    else if (old) old.permission = permission
+    else demoMembers[spaceId].push({ memberType, memberId, permission, name: adminDirectoryRows.find(row => row.userId === memberId)?.nickName || '受邀成员', source: 'explicit' })
+    persistCompanyDemo(); return ok(undefined)
+  },
+  CollaborationUpdateSpace: (spaceId, body) => { if (sessionStorage.getItem('company-fail-space')) { sessionStorage.removeItem('company-fail-space'); return Promise.reject(new Error('空间设置暂时无法保存，请重试')) }; const space = demoSpaces.find(space => space.spaceId === spaceId); for (const [key, value] of Object.entries(body)) if (value !== undefined && value !== null) space[key] = value; persistCompanyDemo(); return ok(undefined) },
+  AdminCreateCollaborationSpace: (body) => { const space = { ...body, spaceId: String(demoFileId++), ownerId: user.userId, usedBytes: 0, permission: 'manage', status: '0' }; demoSpaces.push(space); demoFiles[space.spaceId] = []; demoMembers[space.spaceId] = [{ memberType: 'user', memberId: user.userId, name: '李丰', permission: 'manage', source: 'owner' }]; persistCompanyDemo(); return ok(clone(space)) },
   CloudStars: () => ok(['Q4产品路线图.pdf']),
   CloudRecents: () => ok(['Q4产品路线图.pdf', '客户验收单.xlsx']),
   CloudRecycleList: () => ok([]),
@@ -240,11 +319,14 @@ const app: Record<string, (...args: any[]) => Promise<any>> = {
     const size = query.pageSize || 30, start = ((query.pageNum || 1) - 1) * size
     return ok({ total: matching.length, rows: matching.slice(start, start + size) })
   },
+  AdminSetUserDepartment: (userId, deptId) => {
+    if (sessionStorage.getItem('company-fail-department')) { sessionStorage.removeItem('company-fail-department'); return Promise.reject(new Error('部门暂时无法保存，请重试')) }
+    const row = adminDirectoryRows.find(member => member.userId === userId)
+    const deptName = ({ '101': '产品部', '102': '设计部', '103': '研发部' })[deptId] || ''
+    Object.assign(row, { deptId, deptName }); localStorage.setItem('company-member-dept:' + userId, JSON.stringify({ deptId, deptName })); return ok(undefined)
+  },
   AdminCapacity: () => ok({ enabled: true, usableBytes: 2199023255552, poolBytes: 2199023255552, reservedBytes: 0, committedBytes: 1099511627776, usedBytes: 489626271744, unlimitedCount: 0 }),
-  AdminListSpaces: () => ok([
-    { spaceId: 's1', spaceType: 'personal', ownerId: 'u1', spaceName: '李丰的个人空间', quotaBytes: 1099511627776, usedBytes: 489626271744, status: '0', permission: 'owner' },
-    { spaceId: 's2', spaceType: 'shared', ownerId: 'd1', spaceName: '产品部共享', quotaBytes: 2199023255552, usedBytes: 1125899906842, status: '0', permission: 'write' },
-  ]),
+  AdminListSpaces: () => ok(clone(demoSpaces)),
   AdminSharedMembers: () => ok([{ memberType: 'dept', memberId: '101', permission: 'write', name: '产品部' }]),
   AdminRegisterEnabled: () => ok(false),
   AdminAiConfigGet: () => ok({ llmBaseUrl: 'https://api.example.com/v1', llmModel: 'deepseek-chat', apiKeySet: true, apiKeyMasked: 'sk-••••••••3f2a', asrEnabled: true, asrSpeakerEnabled: true, pushed: true, pushError: '' }),
@@ -257,6 +339,7 @@ window.runtime = new Proxy({}, {
   get: (_t, key: string) => {
     if (key === 'EventsOnMultiple') return (name: string, callback: (...args: any[]) => void) => { if (!runtimeListeners.has(name)) runtimeListeners.set(name, new Set()); runtimeListeners.get(name)!.add(callback); return () => runtimeListeners.get(name)?.delete(callback) }
     if (key === 'EventsOff') return (name: string) => runtimeListeners.delete(name)
+    if (key === 'EventsEmit') return (name: string, ...args: any[]) => runtimeListeners.get(name)?.forEach(callback => callback(...args))
     if (key === 'WindowIsMaximised') return () => Promise.resolve(false)
     if (key === 'Environment') return () => Promise.resolve({ platform: 'windows', buildType: 'dev' })
     return () => undefined

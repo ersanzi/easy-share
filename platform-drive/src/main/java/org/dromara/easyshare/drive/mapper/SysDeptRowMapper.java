@@ -9,6 +9,13 @@ import org.dromara.easyshare.drive.domain.SysDeptRow;
  * @author EasyShare
  */
 public interface SysDeptRowMapper extends BaseMapperPlus<SysDeptRow, SysDeptRow> {
+    @org.apache.ibatis.annotations.Select("""
+        SELECT dept_id, parent_id, dept_name, status, del_flag FROM sys_dept
+        WHERE status='0' AND del_flag='0' AND POSITION(LOWER(#{keyword}) IN LOWER(dept_name)) > 0
+        ORDER BY dept_id LIMIT #{limit}
+        """)
+    java.util.List<SysDeptRow> searchOrganizationCandidates(@org.apache.ibatis.annotations.Param("keyword") String keyword,
+        @org.apache.ibatis.annotations.Param("limit") int limit);
     /** 搜索共享空间显式授权的有效部门，不列举全公司组织树。 */
     @org.apache.ibatis.annotations.Select("""
         SELECT d.dept_id, d.parent_id, d.dept_name, d.status, d.del_flag FROM sys_dept d

@@ -57,6 +57,10 @@ public class KnowledgeAclService {
             if (key.startsWith("shared/")) {
                 prefix = "shared/";
                 query.eq("space_type", "shared").eq("owner_id", 0L);
+            } else if (key.matches("spaces/[1-9][0-9]{0,18}/.+")) {
+                String id = key.split("/", 3)[1];
+                prefix = "spaces/" + id + "/";
+                query.eq("space_type", "shared").eq("owner_id", parseId(id));
             } else if (key.matches("users/[1-9][0-9]{0,18}/.+")) {
                 String owner = key.split("/", 3)[1];
                 prefix = "users/" + owner + "/";
@@ -79,7 +83,7 @@ public class KnowledgeAclService {
         String key = keyOf(row);
         if (body.objectKey() != null && !body.objectKey().equals(key))
             throw new ServiceException("来源登记不匹配");
-        String prefix = EsFile.TYPE_SHARED.equals(row.getSpaceType()) ? DriveKeys.sharedPrefix() : DriveKeys.userPrefix(row.getOwnerId());
+        String prefix = DriveScope.prefix(row.getSpaceType(), row.getOwnerId());
         var metadata = storage.metadataAt(prefix, row.getFilePath());
         if (metadata == null) throw new ServiceException("网盘原件不存在");
         String hash = storage.sha256At(prefix, row.getFilePath());
@@ -110,16 +114,17 @@ public class KnowledgeAclService {
             return Objects.equals(userId, row.getOwnerId()) && personal != null && "0".equals(personal.getStatus())
                 && personal.getQuotaBytes() != null && personal.getQuotaBytes() != 0 ? FileRoleService.ROLE_MANAGE : null;
         }
-        if (!EsFile.TYPE_SHARED.equals(row.getSpaceType()) || !Objects.equals(row.getOwnerId(), 0L)
-            || !features.sharedFeatureEnabled(userId) || spaces.sharedPermissionOf(userId) == null) return null;
-        EsSpace shared = spaces.findShared();
+        if (!EsFile.TYPE_SHARED.equals(row.getSpaceType()) || row.getOwnerId() == null || row.getOwnerId() < 0
+            || !features.sharedFeatureEnabled(userId)) return null;
+        String permission = row.getOwnerId() > 0 ? spaces.fileScopePermission(row.getOwnerId(), userId) : spaces.sharedPermissionOf(userId);
+        if (permission == null) return null;
+        EsSpace shared = row.getOwnerId() > 0 ? spaces.collaboration(row.getOwnerId()) : spaces.findShared();
         if (shared == null || !"0".equals(shared.getStatus()) || shared.getQuotaBytes() == null || shared.getQuotaBytes() == 0) return null;
         return roles.effective(row, userId);
     }
 
     private static String keyOf(EsFile row) {
-        return DriveKeys.keyAt(EsFile.TYPE_SHARED.equals(row.getSpaceType()) ? DriveKeys.sharedPrefix()
-            : DriveKeys.userPrefix(row.getOwnerId()), DriveKeys.requireUserPath(row.getFilePath()));
+        return DriveKeys.keyAt(DriveScope.prefix(row.getSpaceType(), row.getOwnerId()), DriveKeys.requireUserPath(row.getFilePath()));
     }
     private static Long parseId(String id) {
         try {

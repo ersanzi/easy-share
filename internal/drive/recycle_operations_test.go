@@ -117,6 +117,27 @@ func TestDeleteOperationMayOmitPathButNeverIdentity(t *testing.T) {
 	}
 }
 
+// 能力探测支持新空间 ID，恢复请求不能降级成个人或公司共享。
+func TestRestoreCollaborationOperationPreservesSpaceSelector(t *testing.T) {
+	const spaceID = "1876001234567890003"
+	client := newRecycleOperationTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Space string `json:"space"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Error(err)
+			return
+		}
+		if r.URL.Path != "/easyshare/drive/recycle/restore" || body.Space != spaceID {
+			t.Error("协同恢复改变了请求空间")
+		}
+		writeRecycleTestResult(t, w, recycleTestResult("restored"))
+	})
+	if _, err := client.RestoreOperation(context.Background(), "operation-token", spaceID, recycleTestFileID); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestDeleteOperationValidatesResponseBeforeConfirmation(t *testing.T) {
 	for _, tt := range []struct {
 		name   string

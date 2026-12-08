@@ -170,6 +170,66 @@ export namespace account {
 	        this.unlimitedCount = source["unlimitedCount"];
 	    }
 	}
+	export class CollaborationCreate {
+	    spaceType: string;
+	    spaceName: string;
+	    description: string;
+	    deptId?: string;
+	    ownerId?: string;
+	    quotaBytes: number;
+
+	    static createFrom(source: any = {}) {
+	        return new CollaborationCreate(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.spaceType = source["spaceType"];
+	        this.spaceName = source["spaceName"];
+	        this.description = source["description"];
+	        this.deptId = source["deptId"];
+	        this.ownerId = source["ownerId"];
+	        this.quotaBytes = source["quotaBytes"];
+	    }
+	}
+	export class CollaborationMember {
+	    memberType: string;
+	    memberId: string;
+	    permission: string;
+	    name: string;
+	    source: string;
+
+	    static createFrom(source: any = {}) {
+	        return new CollaborationMember(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.memberType = source["memberType"];
+	        this.memberId = source["memberId"];
+	        this.permission = source["permission"];
+	        this.name = source["name"];
+	        this.source = source["source"];
+	    }
+	}
+	export class CollaborationUpdate {
+	    spaceName: string;
+	    description: string;
+	    quotaBytes?: number;
+	    status?: string;
+
+	    static createFrom(source: any = {}) {
+	        return new CollaborationUpdate(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.spaceName = source["spaceName"];
+	        this.description = source["description"];
+	        this.quotaBytes = source["quotaBytes"];
+	        this.status = source["status"];
+	    }
+	}
 	export class FeatureFlags {
 	    userId?: string;
 	    knowledge: boolean;
@@ -196,6 +256,7 @@ export namespace account {
 	    userId: string;
 	    userName: string;
 	    nickName: string;
+	    deptId: string;
 	    deptName: string;
 	    status: string;
 	    createTime: string;
@@ -210,6 +271,7 @@ export namespace account {
 	        this.userId = source["userId"];
 	        this.userName = source["userName"];
 	        this.nickName = source["nickName"];
+	        this.deptId = source["deptId"];
 	        this.deptName = source["deptName"];
 	        this.status = source["status"];
 	        this.createTime = source["createTime"];
@@ -499,11 +561,31 @@ export namespace account {
 		}
 	}
 
+	export class SharedMember {
+	    memberType: string;
+	    memberId: string;
+	    permission: string;
+	    name: string;
+
+	    static createFrom(source: any = {}) {
+	        return new SharedMember(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.memberType = source["memberType"];
+	        this.memberId = source["memberId"];
+	        this.permission = source["permission"];
+	        this.name = source["name"];
+	    }
+	}
 	export class Space {
 	    spaceId: string;
 	    spaceType: string;
 	    ownerId: string;
 	    spaceName: string;
+	    deptId: string;
+	    description: string;
 	    quotaBytes: number;
 	    usedBytes: number;
 	    status: string;
@@ -519,6 +601,8 @@ export namespace account {
 	        this.spaceType = source["spaceType"];
 	        this.ownerId = source["ownerId"];
 	        this.spaceName = source["spaceName"];
+	        this.deptId = source["deptId"];
+	        this.description = source["description"];
 	        this.quotaBytes = source["quotaBytes"];
 	        this.usedBytes = source["usedBytes"];
 	        this.status = source["status"];
@@ -1145,7 +1229,7 @@ export namespace drive {
 	    contentMd5?: string;
 	    // Go type: time
 	    createdAt?: any;
-	    createdBy?: number;
+	    createdBy?: string;
 
 	    static createFrom(source: any = {}) {
 	        return new VersionEntry(source);

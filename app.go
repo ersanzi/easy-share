@@ -887,7 +887,7 @@ func (a *App) notifyAccountChanged() {
 	a.publishTrayUser()
 	go a.refreshNativeSpaceLabel()
 	if a.ctx != nil {
-		runtime.EventsEmit(a.ctx, "auth:user-updated")
+		runtime.EventsEmit(a.ctx, "auth:user-updated", a.CurrentUser())
 	}
 }
 
@@ -1867,10 +1867,7 @@ func (a *App) CloudListInSpace(space string) ([]DriveFileVo, error) {
 
 // validateDriveSpace 只接受明确空间，不能把拼错空间默默当个人盘。
 func validateDriveSpace(space string) error {
-	if space != drive.SpacePersonal && space != drive.SpaceShared {
-		return errors.New("未知空间类型")
-	}
-	return nil
+	return drive.ValidateSpace(space)
 }
 
 func (a *App) CloudList() ([]cloud.File, error) {
@@ -1933,6 +1930,14 @@ func (a *App) SharedFileList() ([]SharedFileVo, error) {
 // 图片/PDF 交给 WebView2 直接加载控制面签发的预签名 URL；文本内容由本进程限量读入后内联。
 // SVG 等可含主动内容的类型在 DetectPreviewKind 里已归为 unsupported，不会拿到 URL。
 func (a *App) CloudPreview(key string) (cloud.Preview, error) {
+	return a.CloudPreviewInSpace(drive.SpacePersonal, key)
+}
+
+// CloudPreviewInSpace 预览始终读取明确空间，不能借用个人文件路径。
+func (a *App) CloudPreviewInSpace(space, key string) (cloud.Preview, error) {
+	if err := validateDriveSpace(space); err != nil {
+		return cloud.Preview{}, err
+	}
 	client, token, err := a.driveClient()
 	if err != nil {
 		return cloud.Preview{}, err
@@ -1947,17 +1952,17 @@ func (a *App) CloudPreview(key string) (cloud.Preview, error) {
 
 	switch preview.Kind {
 	case cloud.PreviewImage, cloud.PreviewPDF:
-		url, presignErr := client.PresignGet(a.ctx, token, drive.SpacePersonal, key)
+		url, presignErr := client.PresignGet(a.ctx, token, space, key)
 		if presignErr != nil {
 			a.reportError("cloud preview", presignErr)
 			return cloud.Preview{}, presignErr
 		}
 		preview.ContentURL = url
-		if size, sizeErr := a.driveObjectSize(client, token, key); sizeErr == nil {
+		if size, sizeErr := a.driveObjectSize(client, token, space, key); sizeErr == nil {
 			preview.Size = size
 		}
 	case cloud.PreviewText:
-		body, size, openErr := client.Open(a.ctx, token, drive.SpacePersonal, key)
+		body, size, openErr := client.Open(a.ctx, token, space, key)
 		if openErr != nil {
 			a.reportError("cloud preview", openErr)
 			return cloud.Preview{}, openErr
@@ -1971,7 +1976,7 @@ func (a *App) CloudPreview(key string) (cloud.Preview, error) {
 			return cloud.Preview{}, fillErr
 		}
 	default:
-		if size, sizeErr := a.driveObjectSize(client, token, key); sizeErr == nil {
+		if size, sizeErr := a.driveObjectSize(client, token, space, key); sizeErr == nil {
 			preview.Size = size
 		}
 	}
@@ -1980,8 +1985,8 @@ func (a *App) CloudPreview(key string) (cloud.Preview, error) {
 
 // driveObjectSize 从控制面列举结果里取对象大小。
 // 预签名 URL 不暴露元数据，而控制面暂无单对象 stat 接口，故按列举匹配。
-func (a *App) driveObjectSize(client *drive.Client, token, key string) (int64, error) {
-	objects, err := client.Objects(a.ctx, token, drive.SpacePersonal)
+func (a *App) driveObjectSize(client *drive.Client, token, space, key string) (int64, error) {
+	objects, err := client.Objects(a.ctx, token, space)
 	if err != nil {
 		return 0, err
 	}
@@ -2146,6 +2151,14 @@ func fileContentMD5(path string) (string, error) {
 
 // CloudUpload 选择单个文件上传到网盘（targetDir 非空时落到该目录下）。
 func (a *App) CloudUpload(targetDir string) (string, error) {
+	return a.CloudUploadInSpace(drive.SpacePersonal, targetDir)
+}
+
+// CloudUploadInSpace 选择文件后进入同一持久传输队列，目标绑定空间身份。
+func (a *App) CloudUploadInSpace(space, targetDir string) (string, error) {
+	if err := validateDriveSpace(space); err != nil {
+		return "", err
+	}
 	path, err := runtime.OpenFileDialog(a.ctx, runtime.OpenDialogOptions{Title: "选择要上传到网盘的文件"})
 	if err != nil || path == "" {
 		return "", err
@@ -2158,7 +2171,7 @@ func (a *App) CloudUpload(targetDir string) (string, error) {
 		return "", err
 	}
 	objectKey := joinObjectKey(targetDir, filepath.Base(path))
-	go a.uploadSingleFile(core, driveClient, token, drive.SpacePersonal, path, objectKey)
+	go a.uploadSingleFile(core, driveClient, token, space, path, objectKey)
 	return filepath.Base(path), nil
 }
 
@@ -2238,6 +2251,14 @@ func (a *App) uploadDir(core *desktop.Client, driveClient *drive.Client, token, 
 // 非空时整棵文件夹落到该目录下）。对象键格式为 "文件夹名/相对路径"
 // （如 "photos/2024/img.jpg"）。
 func (a *App) CloudUploadFolder(targetDir string) (string, error) {
+	return a.CloudUploadFolderInSpace(drive.SpacePersonal, targetDir)
+}
+
+// CloudUploadFolderInSpace 上传文件夹时保留目录结构与所选协同空间。
+func (a *App) CloudUploadFolderInSpace(space, targetDir string) (string, error) {
+	if err := validateDriveSpace(space); err != nil {
+		return "", err
+	}
 	dir, err := runtime.OpenDirectoryDialog(a.ctx, runtime.OpenDialogOptions{Title: "选择要上传到网盘的文件夹"})
 	if err != nil || dir == "" {
 		return "", err
@@ -2246,7 +2267,7 @@ func (a *App) CloudUploadFolder(targetDir string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	go a.uploadDir(core, driveClient, token, drive.SpacePersonal, dir, targetDir)
+	go a.uploadDir(core, driveClient, token, space, dir, targetDir)
 	return filepath.Base(dir), nil
 }
 
@@ -2261,6 +2282,14 @@ func (a *App) CloudUploadFolder(targetDir string) (string, error) {
 // name 只接受单段名：与 CloudRename 同款校验，拒绝分隔符与 ..
 // （新建不该顺手把目录建到别处去）。
 func (a *App) CloudMkdir(targetDir, name string) error {
+	return a.CloudMkdirInSpace(drive.SpacePersonal, targetDir, name)
+}
+
+// CloudMkdirInSpace 各空间共用服务端持久目录与同名冲突校验。
+func (a *App) CloudMkdirInSpace(space, targetDir, name string) error {
+	if err := validateDriveSpace(space); err != nil {
+		return err
+	}
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return errors.New("文件夹名不能为空")
@@ -2283,7 +2312,7 @@ func (a *App) CloudMkdir(targetDir, name string) error {
 	if err != nil {
 		return err
 	}
-	if _, err := client.CreateDirectory(a.ctx, token, drive.SpacePersonal, target); err != nil {
+	if _, err := client.CreateDirectory(a.ctx, token, space, target); err != nil {
 		a.reportError("cloud mkdir", err)
 		return err
 	}
@@ -2573,7 +2602,15 @@ func (a *App) CloudDeleteInSpace(space, key string) error {
 		return a.CloudDelete(key)
 	}
 	if strings.HasSuffix(key, "/") {
-		return errors.New("共享目录请逐文件管理")
+		client, token, err := a.driveClient()
+		if err != nil {
+			return err
+		}
+		if err = client.DeleteTree(a.ctx, token, space, key); err != nil {
+			return err
+		}
+		a.cloudMutationChanged()
+		return nil
 	}
 	client, token, err := a.driveClient()
 	if err != nil {

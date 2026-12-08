@@ -2,6 +2,7 @@ package account
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -25,6 +26,40 @@ func TestQueryUsersKeepsUnicodeFiltersPaginationAndStringIdentity(t *testing.T) 
 	page, err := New(server.URL).QueryUsers(context.Background(), "test-token", UserQuery{PageNum: 2, PageSize: 30, Keyword: " 王_强 & 技术 ", Status: "0"})
 	if err != nil || page.Total != 61 || len(page.Rows) != 1 || page.Rows[0].UserID != "1876001234567890123" {
 		t.Fatalf("目录分页或成员标识错误：%+v / %v", page, err)
+	}
+}
+
+func TestSetUserDepartmentPreservesLargeIDsAndSupportsUnassigned(t *testing.T) {
+	requested := []string{}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPut || r.URL.Path != "/easyshare/admin/users/1876001234567890123/department" || r.Header.Get("Authorization") != "Bearer proof" {
+			t.Errorf("部门设置请求错误：%s %s", r.Method, r.URL.Path)
+		}
+		var body map[string]string
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Fatal(err)
+		}
+		requested = append(requested, body["deptId"])
+		_, _ = w.Write([]byte(`{"code":200,"msg":"操作成功"}`))
+	}))
+	defer server.Close()
+	for _, deptID := range []string{"1876001234567890999", ""} {
+		if err := New(server.URL).SetUserDepartment(context.Background(), "proof", "1876001234567890123", deptID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(requested) != 2 || requested[0] != "1876001234567890999" || requested[1] != "" {
+		t.Fatalf("部门标识被转换：%v", requested)
+	}
+}
+
+func TestSetUserDepartmentRejectsMalformedIDsBeforeRequest(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { t.Error("非法部门设置仍发出请求") }))
+	defer server.Close()
+	for _, ids := range [][2]string{{"", ""}, {"42", "0"}, {"042", "103"}, {"42", "../103"}, {"42", "9223372036854775808"}} {
+		if err := New(server.URL).SetUserDepartment(context.Background(), "proof", ids[0], ids[1]); err == nil {
+			t.Errorf("非法标识未拒绝：%v", ids)
+		}
 	}
 }
 

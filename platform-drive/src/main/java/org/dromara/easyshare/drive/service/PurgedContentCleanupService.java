@@ -28,6 +28,7 @@ import java.util.Set;
 @Service
 @RequiredArgsConstructor
 public class PurgedContentCleanupService {
+    @org.springframework.beans.factory.annotation.Autowired private SpaceService spaces;
     private final EsPurgedContentMapper mapper;
     private final EsPermissionWriteMapper permissionLocks;
     private final DriveStorage storage;
@@ -119,11 +120,14 @@ public class PurgedContentCleanupService {
         if (storage.metadataAt(prefix, key) != null) throw new ServiceException("对象仍存在，正文清理待重试");
     }
 
-    private static String prefix(EsFile row) {
+    private String prefix(EsFile row) {
         if (EsFile.TYPE_PERSONAL.equals(row.getSpaceType()) && row.getOwnerId() != null && row.getOwnerId() > 0)
             return DriveKeys.userPrefix(row.getOwnerId());
-        if (EsFile.TYPE_SHARED.equals(row.getSpaceType()) && Long.valueOf(0).equals(row.getOwnerId()))
-            return DriveKeys.sharedPrefix();
+        if (EsFile.TYPE_SHARED.equals(row.getSpaceType()) && row.getOwnerId() != null && row.getOwnerId() >= 0) {
+            if (row.getOwnerId() > 0 && (spaces == null || spaces.collaboration(row.getOwnerId()) == null))
+                throw new ServiceException("清理对象协同空间不存在");
+            return org.dromara.easyshare.drive.DriveScope.prefix(row.getSpaceType(), row.getOwnerId());
+        }
         throw new ServiceException("清理对象空间归属无效");
     }
 }

@@ -94,11 +94,9 @@ public class DriveController {
         DriveKeys.requireUserPath(body.path());
         Long userId = LoginHelper.getUserId();
         String space = body.space() == null || body.space().isBlank() ? EsSpace.TYPE_PERSONAL : body.space();
-        if (!EsSpace.TYPE_PERSONAL.equals(space) && !EsSpace.TYPE_SHARED.equals(space)) {
-            throw new org.dromara.common.core.exception.ServiceException("未知空间类型");
-        }
-        String prefix = EsSpace.TYPE_SHARED.equals(space)
-            ? spaceService.checkSharedWritable(userId, 0L)
+        DriveScope.selector(space);
+        String prefix = DriveScope.collaborative(space)
+            ? writablePrefix(space, userId, 0L)
             : spaceService.checkPersonalWritable(userId, 0L);
         Long ownerId = ownerIdOf(space, userId);
         // 先补账存量对象，避免把实际文件误认为可用目录路径。
@@ -145,9 +143,9 @@ public class DriveController {
         List<DriveObject> objects = listing.objects();
         // 文档级可见性（片 2 数据面）：共享列表按用户部门过滤（上传者本人恒可见）；
         // 过滤在唯一列举出口做，网盘页/挂载盘/快搜文件路全部自动生效
-        if (EsSpace.TYPE_SHARED.equals(space)) {
-            objects = fileService.filterSharedVisible(objects,
-                listing.activeByPath(), userId);
+        if (DriveScope.collaborative(space)) {
+            objects = ownerId > 0 ? fileService.filterSharedVisible(objects, listing.activeByPath(), userId, ownerId)
+                : fileService.filterSharedVisible(objects, listing.activeByPath(), userId);
         }
         // 上传者昵称一次 IN 查询批量取（不在流里逐行查库）。
         // 行不存在（未登记的存量对象）时 createdAt / uploadByName 均为 null，
@@ -244,7 +242,7 @@ public class DriveController {
         Long userId = LoginHelper.getUserId();
         String prefix = readablePrefix(space);
         Long ownerId = ownerIdOf(space, userId);
-        if (sinceVersion != null && EsSpace.TYPE_SHARED.equals(space)) {
+        if (sinceVersion != null && DriveScope.collaborative(space)) {
             return resetChanges(sinceVersion, "共享空间权限需要重新核验");
         }
         long newest = changeLogService.currentVersion(space, ownerId);
@@ -255,9 +253,9 @@ public class DriveController {
                         .startsWith(org.dromara.easyshare.drive.domain.EsFileVersion.STORAGE_DIR))
                     .toList());
             List<DriveObject> objects = listing.objects();
-            if (EsSpace.TYPE_SHARED.equals(space)) {
-                objects = fileService.filterSharedVisible(objects,
-                    listing.activeByPath(), userId);
+            if (DriveScope.collaborative(space)) {
+                objects = ownerId > 0 ? fileService.filterSharedVisible(objects, listing.activeByPath(), userId, ownerId)
+                    : fileService.filterSharedVisible(objects, listing.activeByPath(), userId);
             }
             Map<String, EsFile> activeRows = listing.activeByPath();
             Map<Long, String> uploaderNames = uploaderNamesOf(activeRows);
@@ -365,7 +363,7 @@ public class DriveController {
     public R<org.dromara.easyshare.drive.service.DriveRecycleService.Result> delete(@Validated @RequestBody PathBo body) {
         Long userId = LoginHelper.getUserId();
         String space = body.space() == null || body.space().isBlank() ? EsSpace.TYPE_PERSONAL : body.space();
-        if (EsSpace.TYPE_SHARED.equals(space)) { spaceService.checkSharedWritable(userId, 0L); }
+        if (DriveScope.collaborative(space)) { writablePrefix(space, userId, 0L); }
         Long ownerId = ownerIdOf(space, userId);
         // 列表惰性接入旧marker；新删除必须先有真实稳定身份，不能将无行对象直接真删。
         String prefix = readablePrefix(space);
@@ -407,9 +405,9 @@ public class DriveController {
     @PostMapping("/move")
     public R<MoveVo> move(@Validated @RequestBody MoveBo body) {
         Long userId = LoginHelper.getUserId();
-        boolean shared = EsSpace.TYPE_SHARED.equals(body.space());
+        boolean shared = DriveScope.collaborative(body.space());
         String prefix = shared
-            ? spaceService.checkSharedWritable(userId, 0L)
+            ? writablePrefix(body.space(), userId, 0L)
             : DriveKeys.userPrefix(userId);
         Long ownerId = ownerIdOf(body.space(), userId);
         String from = DriveKeys.requireUserPath(body.from());
@@ -479,7 +477,7 @@ public class DriveController {
         Long userId = LoginHelper.getUserId();
         String space = body.space() == null || body.space().isBlank() ? EsSpace.TYPE_PERSONAL : body.space();
         readablePrefix(space);
-        if (EsSpace.TYPE_SHARED.equals(space)) { spaceService.checkSharedWritable(userId, 0L); }
+        if (DriveScope.collaborative(space)) { writablePrefix(space, userId, 0L); }
         return R.ok(recycleService.restore(space, ownerIdOf(space, userId), userId, body.fileId()));
     }
 
@@ -491,7 +489,7 @@ public class DriveController {
         Long userId = LoginHelper.getUserId();
         String space = body.space() == null || body.space().isBlank() ? EsSpace.TYPE_PERSONAL : body.space();
         readablePrefix(space);
-        if (EsSpace.TYPE_SHARED.equals(space)) { spaceService.checkSharedWritable(userId, 0L); }
+        if (DriveScope.collaborative(space)) { writablePrefix(space, userId, 0L); }
         return R.ok(recycleService.purge(space, ownerIdOf(space, userId), userId, body.fileId()));
     }
 
@@ -515,7 +513,7 @@ public class DriveController {
      * 目录层的空间归属键：个人空间 = 用户本人，共享空间 = 0（全局单例）。
      */
     private Long ownerIdOf(String space, Long userId) {
-        return EsSpace.TYPE_SHARED.equals(space) ? EsFile.SHARED_OWNER : userId;
+        return DriveScope.owner(space, userId);
     }
 
     // ── Upload Session（Multipart 断点续传，2026-09-06）──────────────────
@@ -536,7 +534,7 @@ public class DriveController {
         String space = body.space() == null || body.space().isBlank() ? EsSpace.TYPE_PERSONAL : body.space();
         Long ownerId = ownerIdOf(space, userId);
         // 与 presignPut 同口径：覆盖已有文件 = 「上传新版」动作，共享空间按文档级角色拦
-        if (EsSpace.TYPE_SHARED.equals(space)) {
+        if (DriveScope.collaborative(space)) {
             fileRoleService.assertEditable(
                 fileService.selectActiveByPath(space, ownerId,
                     DriveKeys.normalizeRelative(body.path())), userId);
@@ -607,6 +605,7 @@ public class DriveController {
      */
     @GetMapping("/stars")
     public R<Set<String>> stars(@RequestParam(defaultValue = EsSpace.TYPE_PERSONAL) String space) {
+        readablePrefix(space);
         return R.ok(markService.starredPaths(LoginHelper.getUserId(), space));
     }
 
@@ -621,6 +620,8 @@ public class DriveController {
         Long userId = LoginHelper.getUserId();
         String space = body.space() == null || body.space().isBlank()
             ? EsSpace.TYPE_PERSONAL : body.space();
+        readablePrefix(space);
+        DriveKeys.requireUserPath(body.path());
         return R.ok(markService.setStar(userId, space, body.path(), body.starred()));
     }
 
@@ -640,6 +641,8 @@ public class DriveController {
         Long userId = LoginHelper.getUserId();
         String space = body.space() == null || body.space().isBlank()
             ? EsSpace.TYPE_PERSONAL : body.space();
+        readablePrefix(space);
+        DriveKeys.requireUserPath(body.path());
         markService.touch(userId, space, body.path());
         return R.ok();
     }
@@ -655,6 +658,7 @@ public class DriveController {
     public R<List<String>> recents(
         @RequestParam(defaultValue = EsSpace.TYPE_PERSONAL) String space,
         @RequestParam(defaultValue = "30") int limit) {
+        readablePrefix(space);
         return R.ok(markService.recentPaths(LoginHelper.getUserId(), space, limit));
     }
 
@@ -673,6 +677,9 @@ public class DriveController {
         Long userId = LoginHelper.getUserId();
         String space = body.space() == null || body.space().isBlank()
             ? EsSpace.TYPE_PERSONAL : body.space();
+        DriveScope.selector(space);
+        if (!EsSpace.TYPE_PERSONAL.equals(space) && !EsSpace.TYPE_SHARED.equals(space))
+            throw new org.dromara.common.core.exception.ServiceException("协同空间请使用发送给成员，暂不支持公开外链");
         var share = shareService.create(userId, space, body.path(), body.expiresHours());
         return R.ok(toShareVo(share, request));
     }
@@ -763,10 +770,18 @@ public class DriveController {
     /** 取可读空间的前缀。个人空间无需授权（自己的），共享空间要有成员行。
      */
     private String readablePrefix(String space) {
+        space = DriveScope.selector(space);
         Long userId = LoginHelper.getUserId();
-        return EsSpace.TYPE_SHARED.equals(space)
-            ? spaceService.checkSharedReadable(userId)
-            : DriveKeys.userPrefix(userId);
+        if (EsSpace.TYPE_SHARED.equals(space)) return spaceService.checkSharedReadable(userId);
+        if (EsSpace.TYPE_PERSONAL.equals(space)) return DriveKeys.userPrefix(userId);
+        return spaceService.checkReadableSelector(userId, space);
+    }
+
+    private String writablePrefix(String space, Long userId, long size) {
+        space = DriveScope.selector(space);
+        if (EsSpace.TYPE_SHARED.equals(space)) return spaceService.checkSharedWritable(userId, size);
+        if (EsSpace.TYPE_PERSONAL.equals(space)) return spaceService.checkPersonalWritable(userId, size);
+        return spaceService.checkWritableSelector(userId, space, size);
     }
 
     /**

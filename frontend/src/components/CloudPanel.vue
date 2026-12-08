@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { presenceMotion, vContentMotion } from '../directives/contentMotion'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import type { CloudFile, CloudPreview as CloudPreviewData, ShareLink, VersionEntry, AuthUser, Space, SpaceType } from '../types/core'
-import SharedDrivePanel from './SharedDrivePanel.vue'
+import type { CloudFile, CloudPreview as CloudPreviewData, ShareLink, VersionEntry, AuthUser, Space, SpaceSelector } from '../types/core'
+import CollaborationMembersDialog from './CollaborationMembersDialog.vue'
+import FileMemberEditor from './FileMemberEditor.vue'
+import { spaceSelector, spaceTypeLabel } from '../types/core'
 import CloudPreviewView from './CloudPreview.vue'
 import RecyclePanel from './RecyclePanel.vue'
 import { buildDriveView, relativeDir } from '../utils/driveFolder'
@@ -11,11 +13,41 @@ import { core } from '../services/core'
 import { EventsOn } from '../../wailsjs/runtime/runtime'
 
 
-const props = defineProps<{ enabled: boolean; user?: AuthUser; spaces?: Space[]; selectedSpace?: SpaceType }>()
-const sharedRef = ref<InstanceType<typeof SharedDrivePanel> | null>(null)
-const sharedAvailable = computed(() => props.user?.features.drive && props.user?.features.shared && props.spaces?.some(space => space.spaceType === 'shared' && space.permission))
-const sharedSelected = computed(() => props.selectedSpace === 'shared' && sharedAvailable.value)
-const emit = defineEmits<{ upload: [targetDir: string]; uploadFolder: [targetDir: string]; download: [key: string]; downloadAs: [key: string]; delete: [key: string, subCount?: number, subDirCount?: number]; share: [key: string]; memberSend: [file: CloudFile] }>()
+const props = defineProps<{ enabled: boolean; user?: AuthUser; spaces?: Space[]; selectedSpace?: SpaceSelector; spacesLoading?: boolean; spacesError?: string }>()
+const emit = defineEmits<{ upload: [targetDir: string]; uploadFolder: [targetDir: string]; download: [key: string]; downloadAs: [key: string]; delete: [key: string, subCount?: number, subDirCount?: number]; share: [key: string]; memberSend: [file: CloudFile]; directoryChange: [path: string]; refreshSpaces: [] }>()
+
+const selectedSpace = computed(() => props.selectedSpace ?? 'personal')
+const activeSpace = computed(() => props.spaces?.find(space => spaceSelector(space) === selectedSpace.value))
+const spaceAccessible = computed(() => props.enabled && (props.spaces === undefined || !!activeSpace.value?.permission && activeSpace.value.status === '0'))
+const personalSelected = computed(() => selectedSpace.value === 'personal')
+const spaceTitle = computed(() => activeSpace.value?.spaceType === 'personal' ? '我的草稿'
+  : activeSpace.value?.spaceType === 'shared' && activeSpace.value.spaceName === '共享空间' ? '公司资料' : activeSpace.value?.spaceName || '协同网盘')
+const spaceCaption = computed(() => activeSpace.value ? spaceTypeLabel(activeSpace.value.spaceType) : '文件工作区')
+const canWrite = computed(() => spaceAccessible.value && (!activeSpace.value || activeSpace.value.quotaBytes !== 0 && ['owner', 'manage', 'write'].includes(activeSpace.value.permission ?? '')))
+const canManageSpace = computed(() => !!activeSpace.value && ['department', 'team'].includes(activeSpace.value.spaceType) && activeSpace.value.permission === 'manage')
+const managingSpace = ref<Space | null>(null)
+const fileMembersOpen = ref(false)
+const fileMembersBusy = ref(false)
+let spaceGeneration = 0, starsRequest = 0, recentRequest = 0
+const currentSpaceRequest = (generation: number) => !disposed && generation === spaceGeneration
+const roleRank = (file: CloudFile) => personalSelected.value ? 4 : ({ manage: 4, edit: 3, download: 2, read: 1 }[file.effectiveRole ?? 'read'] ?? 0)
+const canDownload = (file: CloudFile) => spaceAccessible.value && roleRank(file) >= 2
+const canEdit = (file: CloudFile) => canWrite.value && roleRank(file) >= 3
+const canDelete = (file: CloudFile) => canWrite.value && roleRank(file) >= 4
+const roleLabel = (file: CloudFile) => ({ manage: '可管理', edit: '可编辑', download: '可查看下载', read: '仅可查看' }[file.effectiveRole ?? (personalSelected.value ? 'manage' : 'read')])
+// 个人别名保留旧 API 兼容；协同空间每一个动作都显式传递空间身份。
+const spaceApi = {
+  rename: (key: string, name: string) => personalSelected.value ? core.cloudRename(key, name) : core.cloudRenameInSpace(selectedSpace.value, key, name),
+  move: (key: string, dir: string) => personalSelected.value ? core.cloudMove(key, dir) : core.cloudMoveInSpace(selectedSpace.value, key, dir),
+  mkdir: (dir: string, name: string) => personalSelected.value ? core.cloudMkdir(dir, name) : core.cloudMkdirInSpace(selectedSpace.value, dir, name),
+  delete: (key: string) => personalSelected.value ? core.cloudDelete(key) : core.cloudDeleteInSpace(selectedSpace.value, key),
+  star: (key: string, starred: boolean) => personalSelected.value ? core.cloudStar(key, starred) : core.cloudStarInSpace(selectedSpace.value, key, starred),
+  stars: () => personalSelected.value ? core.cloudStars() : core.cloudStarsInSpace(selectedSpace.value),
+  touch: (key: string) => personalSelected.value ? core.cloudTouch(key) : core.cloudTouchInSpace(selectedSpace.value, key),
+  preview: (key: string) => personalSelected.value ? core.cloudPreview(key) : core.cloudPreviewInSpace(selectedSpace.value, key),
+  versions: (key: string) => personalSelected.value ? core.cloudVersions(key) : core.cloudVersionsInSpace(selectedSpace.value, key),
+  restoreVersion: (key: string, version: number) => personalSelected.value ? core.cloudRestoreVersion(key, version) : core.cloudRestoreVersionInSpace(selectedSpace.value, key, version),
+}
 
 const files = ref<CloudFile[]>([])
 const loading = ref(false)
@@ -47,7 +79,7 @@ const loadSpaceUsage = async () => {
   try {
     const spaces = await core.mySpaces()
     if (disposed || request !== usageRequest) return
-    const personal = spaces.find((s) => s.spaceType === 'personal')
+    const personal = spaces.find((s) => spaceSelector(s) === selectedSpace.value)
     if (personal) {
       spaceUsage.value = { usedBytes: personal.usedBytes, quotaBytes: personal.quotaBytes }
     }
@@ -73,8 +105,11 @@ const usageLabel = computed(() => {
 })
 
 const loadCfapiPath = async () => {
+  const generation = spaceGeneration
+  if (!personalSelected.value) { cfapiPath.value = ''; return }
   try {
-    cfapiPath.value = await core.cfapiMountPath()
+    const path = await core.cfapiMountPath()
+    if (currentSpaceRequest(generation) && personalSelected.value) cfapiPath.value = path
   } catch {
     cfapiPath.value = ''
   }
@@ -89,12 +124,14 @@ const openCfapiFolder = () => {
 // 目录导航状态：currentPath 为相对根的目录（'' = 根）；搜索跨当前目录全部后代
 const currentPath = ref('')
 const searchQuery = ref('')
+const onlyRecent = ref(false)
+const recentKeys = ref<string[]>([])
 const sortKey = ref<DriveSortKey>('lastModified')
 const sortDir = ref<DriveSortDir>('desc')
 
 const view = computed(() =>
   buildDriveView(files.value, {
-    path: currentPath.value,
+    path: onlyRecent.value || onlyStarred.value ? '' : currentPath.value,
     query: searchQuery.value,
     sortKey: sortKey.value,
     sortDir: sortDir.value,
@@ -104,13 +141,15 @@ const view = computed(() =>
 const loadFiles = async () => {
   if (disposed) return
   const request = ++filesRequest
+  if (!spaceAccessible.value) { files.value = []; loading.value = false; filesError.value = props.spacesError || '此空间暂不可用，请选择可访问的空间或刷新重试'; return }
   loading.value = true
   filesError.value = ''
   try {
-    const result = await core.cloudListInSpace('personal')
+    const result = await core.cloudListInSpace(selectedSpace.value)
     if (!disposed && request === filesRequest) files.value = result
   } catch (e) {
     if (disposed || request !== filesRequest) return
+    files.value = []; selectedFile.value = null; checkedKeys.value = new Set()
     filesError.value = e instanceof Error ? e.message : '文件列表加载失败，请重试'
   } finally {
     if (!disposed && request === filesRequest) loading.value = false
@@ -192,7 +231,7 @@ const renameError = ref('')
 const renameInput = ref<HTMLInputElement | null>(null)
 
 const startRename = () => {
-  if (!selectedFile.value) return
+  if (!selectedFile.value || !canEdit(selectedFile.value)) return
   renameDraft.value = selectedFile.value.name
   renameError.value = ''
   renaming.value = true
@@ -213,7 +252,8 @@ const cancelRename = () => {
 
 const commitRename = async () => {
   const current = selectedFile.value
-  if (!current || renameBusy.value) return
+  if (!current || renameBusy.value || !canEdit(current)) return
+  const generation = spaceGeneration
   const next = renameDraft.value.trim()
   // 没改动或清空 → 当作取消，不打扰服务端
   if (!next || next === current.name) {
@@ -222,15 +262,17 @@ const commitRename = async () => {
   }
   renameBusy.value = true
   try {
-    await core.cloudRename(current.key, next)
+    await spaceApi.rename(current.key, next)
+    if (!currentSpaceRequest(generation)) return
     await loadFiles()
+    if (!currentSpaceRequest(generation)) return
     // 路径变了，旧的 key 已失效：按新名字重新定位选中项
     selectedFile.value = files.value.find(f => f.name === next) ?? null
     renaming.value = false
   } catch (e) {
-    renameError.value = e instanceof Error ? e.message : String(e)
+    if (currentSpaceRequest(generation)) renameError.value = e instanceof Error ? e.message : String(e)
   } finally {
-    renameBusy.value = false
+    if (currentSpaceRequest(generation)) renameBusy.value = false
   }
 }
 
@@ -287,6 +329,7 @@ const mkdirBusy = ref(false)
 const mkdirInput = ref<HTMLInputElement | null>(null)
 
 const openMkdir = () => {
+  if (!canWrite.value) return
   mkdirName.value = ''
   mkdirOpen.value = true
   // 打开即聚焦输入框：这个对话框的唯一目的就是打字，少一次点击
@@ -294,7 +337,8 @@ const openMkdir = () => {
 }
 
 const commitMkdir = async () => {
-  if (mkdirBusy.value) return
+  if (mkdirBusy.value || !canWrite.value) return
+  const generation = spaceGeneration
   const name = mkdirName.value.trim()
   if (!name) {
     showNotice('文件夹名不能为空')
@@ -302,14 +346,15 @@ const commitMkdir = async () => {
   }
   mkdirBusy.value = true
   try {
-    await core.cloudMkdir(currentPath.value, name)
+    await spaceApi.mkdir(currentPath.value, name)
+    if (!currentSpaceRequest(generation)) return
     mkdirOpen.value = false
     await loadFiles()
   } catch (err) {
     // 服务端拒掉的路径（分隔符 / .. 等）原样透出，用户知道该怎么改
-    showNotice(err instanceof Error ? err.message : '新建文件夹失败')
+    if (currentSpaceRequest(generation)) showNotice(err instanceof Error ? err.message : '新建文件夹失败')
   } finally {
-    mkdirBusy.value = false
+    if (currentSpaceRequest(generation)) mkdirBusy.value = false
   }
 }
 
@@ -377,19 +422,22 @@ const showNotice = (message: string) => {
 
 const doBatchDelete = async () => {
   const keys = [...checkedKeys.value]
-  if (!keys.length || batchBusy.value) return
+  if (!keys.length || batchBusy.value || !canBatchDelete.value) return
+  const generation = spaceGeneration
   batchBusy.value = true
   batchConfirmOpen.value = false
   let done = 0
   // 逐个删：控制面没有批量接口，但单个失败不该中断整批——
   // 记录成败后照常刷新，用户能看到「哪些还在」。
   for (const key of keys) {
+    if (!currentSpaceRequest(generation)) return
     batchProgress.value = `${done + 1}/${keys.length}`
     try {
-      await core.cloudDelete(key)
+      await spaceApi.delete(key)
       done++
     } catch { /* 单条失败留给列表体现 */ }
   }
+  if (!currentSpaceRequest(generation)) return
   batchBusy.value = false
   batchProgress.value = ''
   if (done < keys.length) {
@@ -405,20 +453,27 @@ const doBatchDelete = async () => {
 // 同名文件删掉重建会换 fileId，但用户认知里星标的还是那个位置。
 const starredKeys = ref<Set<string>>(new Set())
 const onlyStarred = ref(false)
+const starBusy = ref<Set<string>>(new Set())
 
 const loadStars = async () => {
+  if (!spaceAccessible.value) return
+  const request = ++starsRequest
   try {
-    const paths = await core.cloudStars()
-    starredKeys.value = new Set(paths)
+    const paths = await spaceApi.stars()
+    if (!disposed && request === starsRequest) starredKeys.value = new Set(paths)
   } catch {
     // 星标拉不到不该拖垮主列表：降级为空集合，星标功能暂时不可见
-    starredKeys.value = new Set()
+    if (!disposed && request === starsRequest) starredKeys.value = new Set()
   }
 }
 
 const isStarred = (key: string) => starredKeys.value.has(key)
 
 const toggleStar = async (file: CloudFile) => {
+  if (!spaceAccessible.value || starBusy.value.has(file.key)) return
+  const generation = spaceGeneration
+  ++starsRequest
+  starBusy.value = new Set([...starBusy.value, file.key])
   const next = !isStarred(file.key)
   // 先改本地再发请求：星星是即时反馈，等一个往返会让点击显得迟钝
   const optimistic = new Set(starredKeys.value)
@@ -426,25 +481,38 @@ const toggleStar = async (file: CloudFile) => {
   else optimistic.delete(file.key)
   starredKeys.value = optimistic
   try {
-    await core.cloudStar(file.key, next)
+    await spaceApi.star(file.key, next)
   } catch {
+    if (!currentSpaceRequest(generation)) return
     // 写失败就回滚，不能让界面停在一个没存下来的状态
     const rollback = new Set(starredKeys.value)
     if (next) rollback.delete(file.key)
     else rollback.add(file.key)
     starredKeys.value = rollback
     showNotice('星标保存失败，请稍后重试')
+  } finally {
+    if (currentSpaceRequest(generation)) { const next = new Set(starBusy.value); next.delete(file.key); starBusy.value = next }
   }
 }
 
 // 「只看星标」时文件夹一并隐藏：文件夹没有星标概念，留着会让筛选结果自相矛盾
 const displayedFiles = computed(() =>
-  onlyStarred.value ? view.value.files.filter(f => isStarred(f.key)) : view.value.files)
-const displayedFolders = computed(() => (onlyStarred.value ? [] : view.value.folders))
+  onlyStarred.value ? view.value.files.filter(f => isStarred(f.key)) : onlyRecent.value ? view.value.files.filter(f => recentKeys.value.includes(f.key)) : view.value.files)
+const displayedFolders = computed(() => (onlyStarred.value || onlyRecent.value ? [] : view.value.folders))
 const visibleCount = computed(() => displayedFolders.value.length + displayedFiles.value.length)
+const loadRecents = async () => {
+  const request = ++recentRequest
+  try {
+    const paths = await (personalSelected.value ? core.cloudRecents(50) : core.cloudRecentsInSpace(selectedSpace.value, 50))
+    if (!disposed && request === recentRequest) recentKeys.value = paths ?? []
+  } catch (e) { if (!disposed && request === recentRequest) showNotice(e instanceof Error ? e.message : '最近访问读取失败') }
+}
+const showRecent = () => { onlyStarred.value = false; onlyRecent.value = !onlyRecent.value; if (onlyRecent.value) void loadRecents() }
+const canBatchEdit = computed(() => [...checkedKeys.value].every(key => { const file = files.value.find(file => file.key === key); return !!file && canEdit(file) }))
+const canBatchDelete = computed(() => [...checkedKeys.value].every(key => { const file = files.value.find(file => file.key === key); return !!file && canDelete(file) }))
 
 // 最近访问埋点：失败静默，记录「最近」不该阻断用户正在做的事
-const touchRecent = (key: string) => { void core.cloudTouch(key) }
+const touchRecent = (key: string) => { void spaceApi.touch(key) }
 
 // ─── 打开文件（双击 / Enter）───
 // 可预览的直接开预览；其余类型不做隐式下载——下载会弹保存对话框，
@@ -453,6 +521,7 @@ const openFile = (file: CloudFile) => {
   // 双击前浏览器会先触发两次 click，而 selectFile 是「同 key 反选」——
   // 第二次点击已经把它取消了，这里纠回选中态，否则打开后详情面板会莫名收起。
   selectedFile.value = file
+  if (!canDownload(file)) { showNotice('当前权限仅可查看文档信息，可在知识库阅读已入库的内容'); return }
   touchRecent(file.key)
   if (file.previewKind !== 'unsupported') {
     openPreview(file)
@@ -465,10 +534,13 @@ const openFile = (file: CloudFile) => {
 // Web 应用的操作靠悬停浮出的按钮，桌面用户的第一反应却是右键。
 // 菜单里的动作与行尾按钮同源，只是入口不同。
 const ctxMenu = ref<{ x: number; y: number; file: CloudFile } | null>(null)
+const folderMenu = ref<{ x: number; y: number; folder: { path: string; name: string } } | null>(null)
+let menuTrigger: HTMLElement | null = null
 
 const openCtxMenu = (event: MouseEvent, file: CloudFile) => {
   event.preventDefault()
   event.stopPropagation()
+  folderMenu.value = null
   // 右键即选中：菜单里的操作都针对「我刚点的那一个」
   selectedFile.value = file
   // 贴边翻转，避免菜单被窗口边缘裁掉
@@ -480,7 +552,29 @@ const openCtxMenu = (event: MouseEvent, file: CloudFile) => {
     file,
   }
 }
-const closeCtxMenu = () => { ctxMenu.value = null }
+const closeCtxMenu = () => { ctxMenu.value = null; folderMenu.value = null }
+const openFileMenu = async (event: MouseEvent, file: CloudFile) => {
+  menuTrigger = event.currentTarget as HTMLElement
+  const target = (event.currentTarget as HTMLElement).getBoundingClientRect()
+  openCtxMenu({ clientX: target.right - 180, clientY: target.bottom + 4, preventDefault() {}, stopPropagation() {} } as MouseEvent, file)
+  await nextTick(); document.querySelector<HTMLButtonElement>('.ctx-menu button')?.focus()
+}
+const openFolderMenu = async (event: MouseEvent, folder: { path: string; name: string }) => {
+  event.preventDefault(); event.stopPropagation(); ctxMenu.value = null
+  menuTrigger = event.currentTarget as HTMLElement
+  const rect = menuTrigger.getBoundingClientRect()
+  folderMenu.value = { x: Math.min(rect.right - 180, window.innerWidth - 192), y: Math.min(rect.bottom + 4, window.innerHeight - 100), folder }
+  await nextTick(); document.querySelector<HTMLButtonElement>('.ctx-menu button')?.focus()
+}
+const menuKey = (event: KeyboardEvent) => {
+  if (!['ArrowDown', 'ArrowUp', 'Home', 'End', 'Escape'].includes(event.key)) return
+  event.preventDefault(); event.stopPropagation()
+  if (event.key === 'Escape') { closeCtxMenu(); menuTrigger?.focus(); return }
+  const buttons = Array.from((event.currentTarget as HTMLElement).querySelectorAll<HTMLButtonElement>('button:not(:disabled)'))
+  const index = buttons.indexOf(document.activeElement as HTMLButtonElement)
+  const next = event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1 : (index + (event.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length
+  buttons[next]?.focus()
+}
 // 菜单动作统一从「当前右键对象」取，避免模板里到处写非空断言
 const runCtx = (action: (file: CloudFile) => void) => {
   const file = ctxMenu.value?.file
@@ -491,19 +585,23 @@ const runCtx = (action: (file: CloudFile) => void) => {
 const knowledgeBusy = ref(false)
 // 个人文件同样显式入库；只接受Go下发的字符串身份，不把已舍入数字转回字符串。
 const processKnowledge = async (file: CloudFile) => {
-  if (knowledgeBusy.value || typeof file.fileId !== 'string' || typeof file.versionId !== 'string') return
+  if (knowledgeBusy.value || !canDownload(file) || typeof file.fileId !== 'string' || typeof file.versionId !== 'string') return
+  const generation = spaceGeneration
   knowledgeBusy.value = true
   try {
     await core.knowledgeProcessDriveFile(file.fileId, file.versionId)
+    if (!currentSpaceRequest(generation)) return
     showNotice('已提交加入知识库，可在「知识 → 文档」查看处理进度')
-  } catch (e) { showNotice(e instanceof Error ? e.message : String(e)) }
-  finally { knowledgeBusy.value = false }
+  } catch (e) { if (currentSpaceRequest(generation)) showNotice(e instanceof Error ? e.message : String(e)) }
+  finally { if (currentSpaceRequest(generation)) knowledgeBusy.value = false }
 }
 const ctxKnowledge = () => runCtx(file => { void processKnowledge(file) })
 
 const ctxPreview = () => runCtx(file => openFile(file))
 // 下载走应用内任务：默认落接收目录，进度出现在「活动」；另存为只换落点。
 const requestDownload = (key: string) => {
+  const file = files.value.find(file => file.key === key)
+  if (!file || !canDownload(file)) return
   emit('download', key)
   showNotice('已开始下载，可在「活动」中查看进度')
 }
@@ -545,7 +643,7 @@ const ctxFreeUpSpace = () =>
 // ─── 键盘导航 ───
 // 只遍历文件：文件夹没有详情面板，选中它没有可展示的内容。
 const selectByOffset = (delta: number) => {
-  const list = view.value.files
+  const list = displayedFiles.value
   if (!list.length) return
   const current = list.findIndex(f => f.key === selectedFile.value?.key)
   const start = current < 0 ? (delta > 0 ? -1 : list.length) : current
@@ -557,8 +655,9 @@ const selectByOffset = (delta: number) => {
 }
 
 const onGlobalKeydown = (event: KeyboardEvent) => {
-  if (sharedSelected.value) return
+  if (event.defaultPrevented) return
   const target = event.target as HTMLElement | null
+  if (target?.closest('dialog[open], [role="dialog"]') || fileMembersBusy.value || fileMembersOpen.value) return
   // 输入框 / 可编辑区内的按键不归列表管
   if (target && (/^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName) || target.isContentEditable)) return
   // 有浮层时让浮层优先
@@ -602,7 +701,7 @@ const onGlobalKeydown = (event: KeyboardEvent) => {
       break
     case 'Delete': {
       const file = selectedFile.value
-      if (!file) return
+      if (!file || !canDelete(file)) return
       event.preventDefault()
       emit('delete', file.key)
       break
@@ -618,10 +717,12 @@ const onGlobalKeydown = (event: KeyboardEvent) => {
 
 const commitMove = async () => {
   if (moveBusy.value) return
+  const generation = spaceGeneration
   const keys = moveMode.value === 'batch'
     ? [...checkedKeys.value]
     : (selectedFile.value ? [selectedFile.value.key] : [])
   if (!keys.length) return
+  if (!keys.every(key => { const file = files.value.find(file => file.key === key); return !!file && canEdit(file) })) return
   // 单条时「目标 = 源目录」直接收场；批量下各文件源目录不同，这个判断不成立
   if (moveMode.value === 'single' && moveTarget.value === detailDir.value) {
     moveOpen.value = false
@@ -631,13 +732,15 @@ const commitMove = async () => {
   let failed = 0
   try {
     for (const key of keys) {
+      if (!currentSpaceRequest(generation)) return
       try {
-        await core.cloudMove(key, moveTarget.value)
+        await spaceApi.move(key, moveTarget.value)
       } catch {
         // 单条失败不中断整批：部分成功的也要如实反映到列表上
         failed++
       }
     }
+    if (!currentSpaceRequest(generation)) return
     await loadFiles()
     // 无论成败都收场：成功的已经搬走，勾选与选中态都失效；
     // 失败数用顶部提示告知，而不是把弹窗留着让用户以为整批没动
@@ -648,7 +751,7 @@ const commitMove = async () => {
       showNotice(`${failed} / ${keys.length} 个文件移动失败`)
     }
   } finally {
-    moveBusy.value = false
+    if (currentSpaceRequest(generation)) moveBusy.value = false
   }
 }
 // 切目录 / 刷新后原选中项可能已不在当前列表里，避免面板挂着过期对象
@@ -660,16 +763,19 @@ watch([() => currentPath.value, files], () => {
 
 
 const requestShare = async (key: string) => {
+  if (!personalSelected.value) return
+  const generation = spaceGeneration
   try {
     // 走长效分享（落库、可撤销），不是 10 分钟的预签名地址——
     // 后者发出去就收不回，只适合「马上下一份」的场景
     const link = await core.cloudShareLink(key, 24 * 7)
+    if (!currentSpaceRequest(generation)) return
     shareUrl.value = link.url
     shareExpires.value = link.expiresAt ?? ''
     shareId.value = link.shareId
     shareKey.value = key
   } catch {
-    shareUrl.value = ''
+    if (currentSpaceRequest(generation)) shareUrl.value = ''
   }
 }
 
@@ -759,7 +865,7 @@ const openVersions = async () => {
   versionsLoading.value = true
   versions.value = []
   try {
-    const result = await core.cloudVersions(file.key)
+    const result = await spaceApi.versions(file.key)
     if (!disposed && request === versionsRequest) versions.value = result
   } catch {
     if (disposed || request !== versionsRequest) return
@@ -772,15 +878,17 @@ const openVersions = async () => {
 
 const restoreVersion = async (version: VersionEntry) => {
   const file = selectedFile.value
-  if (!file) return
+  if (!file || !canEdit(file)) return
+  const generation = spaceGeneration
   try {
-    await core.cloudRestoreVersion(file.key, version.versionId)
+    await spaceApi.restoreVersion(file.key, version.versionId)
+    if (!currentSpaceRequest(generation)) return
     versionsOpen.value = false
     await loadFiles()
     showNotice(`已恢复到 v${version.versionId}`)
   } catch (e) {
     // 控制面的说明更具体（并发冲突 / 版本不存在），直接透出
-    showNotice(e instanceof Error ? e.message : '恢复失败')
+    if (currentSpaceRequest(generation)) showNotice(e instanceof Error ? e.message : '恢复失败')
   }
 }
 watch(() => selectedFile.value?.key, () => {
@@ -803,6 +911,7 @@ const closePreview = () => {
 }
 
 const openPreview = async (file: CloudFile) => {
+  if (!canDownload(file)) return
   const request = ++previewRequest
   // 预览也算一次访问：从行内按钮进来时不经过 openFile，这里补埋点
   touchRecent(file.key)
@@ -811,7 +920,7 @@ const openPreview = async (file: CloudFile) => {
   previewError.value = ''
   previewData.value = null
   try {
-    const result = await core.cloudPreview(file.key)
+    const result = await spaceApi.preview(file.key)
     if (disposed || request !== previewRequest) return
     previewData.value = result
     if (result.kind === 'unsupported') {
@@ -855,6 +964,19 @@ const enterFolder = (path: string) => {
   searchQuery.value = ''
 }
 
+watch(currentPath, value => emit('directoryChange', value))
+watch(() => `${props.user?.userId ?? ''}:${selectedSpace.value}:${spaceAccessible.value}:${activeSpace.value?.permission ?? ''}`, () => {
+  ++spaceGeneration; ++filesRequest; ++previewRequest; ++versionsRequest; ++starsRequest; ++usageRequest; ++recentRequest
+  files.value = []; currentPath.value = ''; searchQuery.value = ''; selectedFile.value = null; checkedKeys.value = new Set(); starredKeys.value = new Set(); recentKeys.value = []; onlyStarred.value = false; onlyRecent.value = false
+  closeCtxMenu(); previewOpen.value = false; previewData.value = null; versionsOpen.value = false; recycleOpen.value = false; sharesOpen.value = false
+  mkdirOpen.value = false; moveOpen.value = false; batchConfirmOpen.value = false; renaming.value = false; fileMembersOpen.value = false; fileMembersBusy.value = false
+  managingSpace.value = null; cfapiPath.value = ''; notice.value = ''; shareUrl.value = ''; shareId.value = ''; spaceUsage.value = null
+  renameBusy.value = false; mkdirBusy.value = false; moveBusy.value = false; batchBusy.value = false; knowledgeBusy.value = false; starBusy.value = new Set()
+  emit('directoryChange', '')
+  if (spaceAccessible.value) { void loadFiles(); void loadStars(); void loadSpaceUsage(); void loadCfapiPath() }
+  else { loading.value = false; filesError.value = props.spacesError || '当前空间访问权限已变更，请选择其它空间或刷新重试' }
+})
+
 let stopCloudChanged: (() => void) | undefined
 onMounted(() => {
   stopCloudChanged = EventsOn('cloud:changed', () => { void loadFiles(); void loadSpaceUsage() })
@@ -862,6 +984,7 @@ onMounted(() => {
   loadCfapiPath()
   loadSpaceUsage()
   loadStars()
+  emit('directoryChange', '')
   document.addEventListener('keydown', onGlobalKeydown)
   document.addEventListener('click', closeCtxMenu)
   window.addEventListener('resize', closeCtxMenu)
@@ -879,25 +1002,25 @@ onBeforeUnmount(() => {
   window.removeEventListener('scroll', closeCtxMenu, true)
 })
 // openRecycle：供外壳的「网盘」面板当一等入口（状态仍是本组件的 recycleOpen，不复制一份）
-defineExpose({ refresh: () => sharedSelected.value ? sharedRef.value?.refresh() : loadFiles(), openRecycle: () => { if (!sharedSelected.value) recycleOpen.value = true } })
+defineExpose({ refresh: loadFiles, openRecycle: () => { if (spaceAccessible.value) recycleOpen.value = true } })
 </script>
 
 <template>
-  <SharedDrivePanel v-if="sharedSelected" ref="sharedRef" :operator-id="user?.userId ?? ''" :knowledge-enabled="user?.features.knowledge" />
-  <section v-show="!sharedSelected" class="card cloud-panel" :class="{ 'detail-open': detailOpen }">
+  <section class="card cloud-panel collaboration-workspace" :class="{ 'detail-open': detailOpen }">
     <!-- 左栏：工具条 + 列表。详情面板展开时本列收窄，列表仍吃满剩余宽度 -->
     <div v-content-motion="!enabled ? 'disabled' : loading ? 'loading' : filesError ? 'error' : currentPath + ':' + onlyStarred + ':' + (visibleCount ? 'ready' : 'empty')" :aria-busy="loading" class="cloud-browser">
     <header class="card-header">
-      <div>
-        <span class="section-label">云端</span>
-        <h2>网盘</h2>
+      <div class="collaboration-title">
+        <span class="collaboration-space-icon" :class="activeSpace?.spaceType" aria-hidden="true"><svg viewBox="0 0 24 24"><path v-if="activeSpace?.spaceType === 'department'" d="M4 21V3h12v18M16 9h4v12M8 7h4M8 11h4M8 15h4"/><path v-else d="M3 6h7l2 2h9v12H3zM9 13h6M12 10v6"/></svg></span>
+        <div><span class="section-label">{{ spaceCaption }}</span><h1>{{ spaceTitle }}</h1><p v-if="activeSpace?.description">{{ activeSpace.description }}</p></div>
       </div>
       <div class="header-actions">
+        <span v-if="activeSpace" class="collaboration-permission">{{ canWrite ? '可共同维护' : '可查看下载' }}</span>
+        <button v-if="canManageSpace" class="secondary-button compact" type="button" @click="managingSpace = activeSpace ?? null">成员与设置</button>
         <button v-if="enabled && cfapiPath" class="text-button" type="button" title="在资源管理器中打开按需占位符目录（文件不占磁盘，打开时才下载）" @click="openCfapiFolder">本地挂载</button>
-        <button v-if="enabled" class="text-button" type="button" @click="openShares">我的分享</button>
+        <button v-if="enabled && personalSelected" class="text-button" type="button" @click="openShares">我的分享</button>
         <button v-if="enabled" class="text-button" type="button" @click="recycleOpen = true">回收站</button>
         <button class="text-button" type="button" @click="loadFiles">刷新</button>
-        <span class="count-badge">{{ view.folderCount }} 个文件夹 · {{ view.fileCount }} 个文件</span>
       </div>
     </header>
 
@@ -905,9 +1028,12 @@ defineExpose({ refresh: () => sharedSelected.value ? sharedRef.value?.refresh() 
       <span class="empty-illustration cloud-off">
         <svg viewBox="0 0 24 24"><path d="M6 19a4 4 0 0 1-.78-7.93A7 7 0 0 1 18.78 11 4 4 0 0 1 18 19H6z"/><path d="M3 3l18 18"/></svg>
       </span>
-      <strong>网盘未启用</strong>
-      <p>云端服务暂不可用，请确认后台服务已正常启动。</p>
+      <strong>文件服务暂不可用</strong>
+      <p>连接恢复后可以继续使用公司文件空间。</p>
     </div>
+
+    <div v-else-if="spacesLoading && !spaceAccessible" class="empty-state"><strong>正在读取文件空间…</strong></div>
+    <div v-else-if="!spaceAccessible" class="empty-state"><strong>还没有可访问的文档空间</strong><p>{{ spacesError || '请从左侧选择空间，或联系管理员开通部门与团队文档。' }}</p><button class="secondary-button compact" type="button" @click="emit('refreshSpaces')">刷新空间</button></div>
 
     <template v-else>
       <!-- 批量条：有选中项时顶掉常规工具条，避免两套操作同时占着顶部 -->
@@ -919,39 +1045,42 @@ defineExpose({ refresh: () => sharedSelected.value ? sharedRef.value?.refresh() 
         <span class="batch-count">已选 <b>{{ checkedCount }}</b> 项</span>
         <span v-if="batchProgress" class="batch-progress">{{ batchProgress }}</span>
         <span class="batch-spacer"></span>
-        <button class="secondary-button compact" type="button" :disabled="batchBusy" @click="openBatchMove">移动</button>
-        <button class="secondary-button compact destructive-text" type="button" :disabled="batchBusy" @click="batchConfirmOpen = true">删除</button>
+        <button class="secondary-button compact" type="button" :disabled="batchBusy || !canBatchEdit" @click="openBatchMove">移动</button>
+        <button class="secondary-button compact destructive-text" type="button" :disabled="batchBusy || !canBatchDelete" @click="batchConfirmOpen = true">删除</button>
       </div>
 
       <div v-else class="cloud-toolbar">
-        <button class="primary-button compact" type="button" @click="$emit('upload', currentPath)">
+        <button class="primary-button compact" type="button" :disabled="!canWrite || loading" @click="$emit('upload', currentPath)">
           <svg viewBox="0 0 24 24"><path d="M12 16V4m0 0L8 8m4-4 4 4M5 14v5h14v-5"/></svg>
           上传文件
         </button>
-        <button class="secondary-button compact" type="button" @click="$emit('uploadFolder', currentPath)">
+        <button class="secondary-button compact" type="button" :disabled="!canWrite || loading" @click="$emit('uploadFolder', currentPath)">
           <svg viewBox="0 0 24 24"><path d="M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
           上传文件夹
         </button>
-        <button class="secondary-button compact" type="button" @click="openMkdir">
+        <button class="secondary-button compact" type="button" :disabled="!canWrite || loading" @click="openMkdir">
           <svg viewBox="0 0 24 24"><path d="M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M12 11v5m-2.5-2.5h5"/></svg>
           新建文件夹
         </button>
         <div class="cloud-nav-tools">
+          <button class="star-filter" type="button" :class="{ on: onlyRecent }" :aria-pressed="onlyRecent" @click="showRecent"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>最近</button>
           <button
             class="star-filter"
             type="button"
             :class="{ on: onlyStarred }"
+            :aria-pressed="onlyStarred"
             :title="onlyStarred ? '显示全部文件' : '只看已星标'"
-            @click="onlyStarred = !onlyStarred"
+            @click="onlyRecent = false; onlyStarred = !onlyStarred"
           >
             <svg viewBox="0 0 24 24"><path d="m12 3.5 2.6 5.4 5.9.8-4.3 4.2 1 5.9-5.2-2.8-5.2 2.8 1-5.9-4.3-4.2 5.9-.8Z"/></svg>
-            星标
+            收藏
           </button>
           <div class="cloud-search">
             <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
             <input
               :value="searchQuery"
-              type="text"
+              type="search"
+              :aria-label="'搜索' + spaceTitle"
               placeholder="在当前目录搜索（含子文件夹）"
               autocomplete="off"
               spellcheck="false"
@@ -966,36 +1095,6 @@ defineExpose({ refresh: () => sharedSelected.value ? sharedRef.value?.refresh() 
       <div v-if="notice" class="cloud-notice">{{ notice }}</div>
       </Transition>
 
-      <!-- 列头：与列表行共用同一套 grid 模板，点哪列按哪列排。
-           排序做成列头而不是工具栏下拉框——用户视线在文件列表上，操作就在视线上。 -->
-      <div v-if="!loading" class="cloud-view-bar">
-        <button
-          class="view-check"
-          type="button"
-          :class="{ on: allChecked }"
-          :title="allChecked ? '取消全选' : '全选当前目录的文件'"
-          @click="toggleCheckAll"
-        ><i></i></button>
-        <button
-          class="view-col view-name"
-          type="button"
-          :class="{ on: sortKey === 'name' }"
-          @click="sortBy('name')"
-        >名称{{ sortKey === 'name' ? (sortDir === 'asc' ? ' ↑' : ' ↓') : '' }}</button>
-        <button
-          class="view-col"
-          type="button"
-          :class="{ on: sortKey === 'lastModified' }"
-          @click="sortBy('lastModified')"
-        >最后修改{{ sortKey === 'lastModified' ? (sortDir === 'asc' ? ' ↑' : ' ↓') : '' }}</button>
-        <button
-          class="view-col col-size"
-          type="button"
-          :class="{ on: sortKey === 'size' }"
-          @click="sortBy('size')"
-        >大小{{ sortKey === 'size' ? (sortDir === 'asc' ? ' ↑' : ' ↓') : '' }}</button>
-      </div>
-
       <div class="cloud-crumbs">
         <template v-for="(crumb, index) in view.breadcrumbs" :key="crumb.path || '__root__'">
           <span v-if="index > 0" class="crumb-sep">/</span>
@@ -1004,7 +1103,7 @@ defineExpose({ refresh: () => sharedSelected.value ? sharedRef.value?.refresh() 
             type="button"
             :class="{ on: index === view.breadcrumbs.length - 1 }"
             @click="enterFolder(crumb.path)"
-          >{{ crumb.name }}</button>
+          >{{ index === 0 ? spaceTitle : crumb.name }}</button>
         </template>
         <!-- 项数与总大小合到一处：列头让位给真正的三列，这里做上下文摘要 -->
         <span class="crumb-size">
@@ -1038,68 +1137,40 @@ defineExpose({ refresh: () => sharedSelected.value ? sharedRef.value?.refresh() 
         <p v-else>{{ view.searching ? '换个关键词，或回到上级目录再试。' : '点击上方"上传文件"将文件存储到云端。' }}</p>
       </div>
 
-      <div v-else class="cloud-list">
-        <article v-for="folder in displayedFolders" :key="folder.path" class="cloud-row folder-row" role="button" tabindex="0" @click="enterFolder(folder.path)" @keydown.enter="enterFolder(folder.path)">
-          <div class="cloud-icon folder-icon" aria-hidden="true">
-            <svg viewBox="0 0 24 24"><path d="M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
-          </div>
-          <div class="cloud-info">
-            <strong>{{ folder.name }}</strong>
-            <span>文件夹</span>
-          </div>
-          <!-- 文件夹没有可比的修改时间与大小，两列留空占位（grid 需要） -->
-          <div class="cloud-modified"></div>
-          <div class="cloud-size"></div>
-          <div class="cloud-actions">
-            <button class="secondary-button compact" type="button" title="打开" @click.stop="enterFolder(folder.path)">打开</button>
-            <button class="secondary-button compact destructive-text" type="button" title="删除文件夹及其中的文件" @click.stop="requestDeleteFolder(folder)">删除</button>
-          </div>
-        </article>
-
-        <article
-          v-for="file in displayedFiles"
-          :key="file.key"
-          class="cloud-row has-check"
-          :class="{ on: selectedFile?.key === file.key, checked: checkedHas(file.key) }"
-          @click="selectFile(file)"
-          @contextmenu.prevent="openCtxMenu($event, file)"
-          @dblclick="openFile(file)"
-        >
-          <!-- 勾选框复用图标位置：悬停时图标淡出、方框淡入，不额外占一列宽度 -->
-          <div class="cloud-icon" :class="`ftype-${fileKind(file.name)}`">
-            <svg class="icon-glyph" aria-hidden="true" viewBox="0 0 24 24"><path d="M6 2h8l5 5v15H6z"/><path d="M14 2v6h6"/></svg>
-            <button
-              class="row-check"
-              type="button"
-              :title="checkedHas(file.key) ? '取消选择' : '选择'"
-              @click.stop="toggleCheck(file.key)"
-            ><i></i></button>
-            <!-- 星标徽章钉在图标右上角：不进任何一列，三列对齐不会被它破坏 -->
-            <Transition v-bind="presenceMotion" name="es-fade">
-            <svg v-if="isStarred(file.key)" class="star-badge" aria-hidden="true" viewBox="0 0 24 24"><path d="m12 3.5 2.6 5.4 5.9.8-4.3 4.2 1 5.9-5.2-2.8-5.2 2.8 1-5.9-4.3-4.2 5.9-.8Z"/></svg>
-            </Transition>
-          </div>
-          <div class="cloud-info">
-            <strong>{{ file.name }}</strong>
-            <!-- 平时只有文件名（时间和大小各有专列）；搜索命中时才补一行相对目录，
-                 否则同名文件散落在不同目录里根本分不清 -->
-            <span v-if="view.searching && relativeDir(file, currentPath)">{{ relativeDir(file, currentPath) }}/</span>
-          </div>
-          <div class="cloud-modified">{{ formatDate(file.lastModified) }}</div>
-          <div class="cloud-size">{{ formatSize(file.size) }}</div>
-          <div class="cloud-actions">
-            <button v-if="file.previewKind !== 'unsupported'" class="secondary-button compact preview-action" type="button" title="预览" @click.stop="openPreview(file)">预览</button>
-            <button class="secondary-button compact" type="button" title="下载到接收目录，可在「活动」中查看进度" @click.stop="requestDownload(file.key)">下载</button>
-            <button class="secondary-button compact" type="button" title="分享链接" @click.stop="requestShare(file.key)">分享</button>
-            <button class="secondary-button compact destructive-text" type="button" title="删除" @click.stop="$emit('delete', file.key)">删除</button>
-          </div>
-        </article>
-
-        <!-- 列表终止标记（对标 WPS 的「没有更多了」）：
-             明确告诉用户列表到底了，而不是让他怀疑「是不是还有没加载的」 -->
-        <div class="cloud-list-end">{{ view.searching ? '搜索完毕' : '没有更多了' }}</div>
+      <div v-else class="collaboration-file-scroll" tabindex="0" role="region" :aria-label="spaceTitle + '文件列表'">
+        <table class="collaboration-file-table">
+          <caption class="visually-hidden">{{ spaceTitle }}文件列表</caption>
+          <thead><tr>
+            <th scope="col" class="file-col-icon"><button class="view-check" type="button" role="checkbox" :aria-checked="allChecked" :aria-label="allChecked ? '取消全选文件' : '全选文件'" :class="{ on: allChecked }" @click="toggleCheckAll"><i></i></button></th>
+            <th scope="col" :aria-sort="sortKey === 'name' ? sortDir === 'asc' ? 'ascending' : 'descending' : 'none'"><button class="file-sort" type="button" @click="sortBy('name')">名称<span v-if="sortKey === 'name'" aria-hidden="true">{{ sortDir === 'asc' ? '↑' : '↓' }}</span></button></th>
+            <th scope="col" class="file-col-uploader">上传者</th>
+            <th scope="col" class="file-col-modified" :aria-sort="sortKey === 'lastModified' ? sortDir === 'asc' ? 'ascending' : 'descending' : 'none'"><button class="file-sort" type="button" @click="sortBy('lastModified')">最近修改<span v-if="sortKey === 'lastModified'" aria-hidden="true">{{ sortDir === 'asc' ? '↑' : '↓' }}</span></button></th>
+            <th scope="col" class="file-col-size" :aria-sort="sortKey === 'size' ? sortDir === 'asc' ? 'ascending' : 'descending' : 'none'"><button class="file-sort" type="button" @click="sortBy('size')">大小<span v-if="sortKey === 'size'" aria-hidden="true">{{ sortDir === 'asc' ? '↑' : '↓' }}</span></button></th>
+            <th scope="col" class="file-col-actions"><span class="visually-hidden">操作</span></th>
+          </tr></thead>
+          <tbody>
+            <tr v-for="folder in displayedFolders" :key="folder.path" class="cloud-row folder" @click="enterFolder(folder.path)" @contextmenu="openFolderMenu($event, folder)">
+              <td><div class="cloud-icon folder-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></div></td>
+              <td class="cloud-info"><button class="file-name-button" type="button" @click.stop="enterFolder(folder.path)">{{ folder.name }}</button><small>文件夹</small></td>
+              <td class="file-col-uploader"></td><td class="file-col-modified"></td><td class="file-col-size"></td>
+              <td><button class="file-more-button" type="button" :aria-label="'更多操作：' + folder.name" @click.stop="openFolderMenu($event, folder)"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg></button></td>
+            </tr>
+            <tr v-for="file in displayedFiles" :key="file.key" class="cloud-row has-check" :class="{ on: selectedFile?.key === file.key, checked: checkedHas(file.key) }" @click="selectFile(file)" @contextmenu.prevent="openCtxMenu($event, file)" @dblclick="openFile(file)">
+              <td><div class="cloud-icon" :class="'ftype-' + fileKind(file.name)">
+                <svg class="icon-glyph" aria-hidden="true" viewBox="0 0 24 24"><path d="M6 2h8l5 5v15H6z"/><path d="M14 2v6h6"/></svg>
+                <button class="row-check" type="button" role="checkbox" :aria-checked="checkedHas(file.key)" :aria-label="(checkedHas(file.key) ? '取消选择' : '选择') + file.name" @click.stop="toggleCheck(file.key)"><i></i></button>
+                <svg v-if="isStarred(file.key)" class="star-badge" aria-hidden="true" viewBox="0 0 24 24"><path d="m12 3.5 2.6 5.4 5.9.8-4.3 4.2 1 5.9-5.2-2.8-5.2 2.8 1-5.9-4.3-4.2 5.9-.8Z"/></svg>
+              </div></td>
+              <td class="cloud-info"><button class="file-name-button" type="button" :title="file.name" @click.stop="selectFile(file)" @dblclick.stop="openFile(file)" @keydown.enter.stop.prevent="openFile(file)">{{ file.name }}</button><small v-if="view.searching && relativeDir(file, currentPath)">{{ relativeDir(file, currentPath) }}/</small><small v-else-if="!personalSelected && roleRank(file) < 3">{{ roleLabel(file) }}</small></td>
+              <td class="file-col-uploader"><span v-if="file.uploadByName" class="file-uploader">{{ file.uploadByName }}</span></td>
+              <td class="file-col-modified">{{ formatDate(file.lastModified) }}</td>
+              <td class="file-col-size">{{ formatSize(file.size) }}</td>
+              <td><button class="file-more-button" type="button" :aria-label="'更多操作：' + file.name" @click.stop="openFileMenu($event, file)"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg></button></td>
+            </tr>
+          </tbody>
+        </table>
+        <div class="cloud-list-end">{{ view.searching ? '搜索完毕' : '已显示全部文件' }}</div>
       </div>
-
       <Transition v-bind="presenceMotion" name="es-disclosure">
       <div v-if="shareUrl" class="share-bar">
         <span class="share-label">{{ shareKey }} 分享链接（{{ shareExpiryLabel }} 有效，可撤销）：</span>
@@ -1117,7 +1188,7 @@ defineExpose({ refresh: () => sharedSelected.value ? sharedRef.value?.refresh() 
     <aside v-content-motion="selectedFile?.key" v-if="detailOpen" class="cloud-detail">
       <header class="detail-head">
         <b>文件详情</b>
-        <button type="button" title="关闭" @click="closeDetail">
+        <button type="button" title="关闭" aria-label="关闭文件详情" @click="closeDetail">
           <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg>
         </button>
       </header>
@@ -1137,7 +1208,7 @@ defineExpose({ refresh: () => sharedSelected.value ? sharedRef.value?.refresh() 
               :title="isStarred(detail.key) ? '取消星标' : '添加星标'"
               @click="toggleStar(detail)"
             ><svg viewBox="0 0 24 24"><path d="m12 3.5 2.6 5.4 5.9.8-4.3 4.2 1 5.9-5.2-2.8-5.2 2.8 1-5.9-4.3-4.2 5.9-.8Z"/></svg></button>
-            <button class="detail-rename" type="button" title="重命名" @click="startRename">
+            <button v-if="canEdit(detail)" class="detail-rename" type="button" title="重命名" @click="startRename">
               <svg viewBox="0 0 24 24"><path d="M4 19.5h4L19 8.5a2.1 2.1 0 0 0-3-3L5 16.5Z"/></svg>
             </button>
           </template>
@@ -1159,16 +1230,20 @@ defineExpose({ refresh: () => sharedSelected.value ? sharedRef.value?.refresh() 
         <p class="detail-sub">{{ fileTypeLabel(detail.name) }} · {{ formatSize(detail.size) }}</p>
 
         <div class="detail-actions">
-          <button v-if="detail.previewKind !== 'unsupported'" class="secondary-button compact" type="button" @click="openPreview(detail)">预览</button>
-          <button class="secondary-button compact" type="button" title="下载到接收目录，可在「活动」中查看进度" @click="requestDownload(detail.key)">下载</button>
-          <button class="secondary-button compact" type="button" @click="requestShare(detail.key)">分享</button>
-          <button v-if="typeof detail.fileId === 'string'" class="secondary-button compact" type="button" @click="emit('memberSend', detail)">发送给成员</button>
-          <button v-if="user?.features.knowledge" class="secondary-button compact" type="button" :disabled="knowledgeBusy" @click="processKnowledge(detail)">加入知识库</button>
-          <button class="secondary-button compact" type="button" @click="openMove">移动</button>
+          <button v-if="detail.previewKind !== 'unsupported' && canDownload(detail)" class="secondary-button compact" type="button" @click="openPreview(detail)">预览</button>
+          <button v-if="canDownload(detail)" class="secondary-button compact" type="button" title="下载到接收目录，可在「活动」中查看进度" @click="requestDownload(detail.key)">下载</button>
+          <button v-if="personalSelected" class="secondary-button compact" type="button" @click="requestShare(detail.key)">分享</button>
+          <button v-if="typeof detail.fileId === 'string' && canDownload(detail)" class="secondary-button compact" type="button" @click="emit('memberSend', detail)">发送给成员</button>
+          <button v-if="user?.features.knowledge && canDownload(detail)" class="secondary-button compact" type="button" :disabled="knowledgeBusy" @click="processKnowledge(detail)">加入知识库</button>
+          <button v-if="canEdit(detail)" class="secondary-button compact" type="button" @click="openMove">移动</button>
+          <button v-if="!personalSelected && roleRank(detail) >= 4 && typeof detail.fileId === 'string'" class="secondary-button compact" type="button" :disabled="fileMembersBusy" @click="fileMembersOpen = !fileMembersOpen">文件成员权限</button>
         </div>
+        <FileMemberEditor v-if="fileMembersOpen && typeof detail.fileId === 'string'" :file-id="detail.fileId" :file-name="detail.name" :operator-id="user?.userId ?? ''" @busy-change="fileMembersBusy = $event" @saved="showNotice('文件成员权限已保存'); loadFiles()" />
 
         <dl class="detail-meta">
           <div><dt>类型</dt><dd>{{ fileTypeLabel(detail.name) }}</dd></div>
+          <div><dt>空间</dt><dd>{{ spaceTitle }}</dd></div>
+          <div v-if="!personalSelected"><dt>我的权限</dt><dd>{{ roleLabel(detail) }}</dd></div>
           <div><dt>大小</dt><dd>{{ formatSize(detail.size) }}</dd></div>
           <div><dt>位置</dt><dd :title="detailDir || '根目录'">{{ detailDir || '根目录' }}</dd></div>
           <div><dt>修改时间</dt><dd>{{ formatDateTime(detail.lastModified) }}</dd></div>
@@ -1177,7 +1252,7 @@ defineExpose({ refresh: () => sharedSelected.value ? sharedRef.value?.refresh() 
           <div v-if="detail.versionId"><dt>版本</dt><dd>v{{ detail.versionId }}<button class="link-button" type="button" @click="openVersions">历史</button></dd></div>
         </dl>
 
-        <button class="detail-danger" type="button" @click="$emit('delete', detail.key)">删除此文件</button>
+        <button v-if="canDelete(detail)" class="detail-danger" type="button" @click="$emit('delete', detail.key)">删除此文件</button>
       </div>
     </aside>
     </Transition>
@@ -1188,31 +1263,37 @@ defineExpose({ refresh: () => sharedSelected.value ? sharedRef.value?.refresh() 
   <div
     v-if="ctxMenu"
     class="ctx-menu"
+    role="menu" aria-label="文件操作" @keydown="menuKey"
     :style="{ left: `${ctxMenu.x}px`, top: `${ctxMenu.y}px` }"
     @contextmenu.prevent
     @click.stop
   >
-    <button v-if="ctxMenu.file.previewKind !== 'unsupported'" class="ctx-item" type="button" @click="ctxPreview">预览</button>
-    <button class="ctx-item" type="button" @click="ctxDownload">下载到接收目录</button>
-    <button class="ctx-item" type="button" @click="ctxDownloadAs">另存为…</button>
-    <button v-if="user?.features.knowledge" class="ctx-item" type="button" :disabled="knowledgeBusy" @click="ctxKnowledge">加入知识库</button>
-    <button class="ctx-item" type="button" @click="ctxShare">分享链接</button>
-    <button v-if="typeof ctxMenu.file.fileId === 'string'" class="ctx-item" type="button" @click="ctxMemberSend">发送给成员</button>
-    <button class="ctx-item" type="button" @click="ctxStar">{{ ctxMenu.file && isStarred(ctxMenu.file.key) ? '取消星标' : '添加星标' }}</button>
+    <button v-if="ctxMenu.file.previewKind !== 'unsupported' && canDownload(ctxMenu.file)" class="ctx-item" role="menuitem" type="button" @click="ctxPreview">预览</button>
+    <button v-if="canDownload(ctxMenu.file)" class="ctx-item" role="menuitem" type="button" @click="ctxDownload">下载到接收目录</button>
+    <button v-if="canDownload(ctxMenu.file)" class="ctx-item" role="menuitem" type="button" @click="ctxDownloadAs">另存为…</button>
+    <button v-if="user?.features.knowledge && canDownload(ctxMenu.file)" class="ctx-item" role="menuitem" type="button" :disabled="knowledgeBusy" @click="ctxKnowledge">加入知识库</button>
+    <button v-if="personalSelected" class="ctx-item" role="menuitem" type="button" @click="ctxShare">分享链接</button>
+    <button v-if="typeof ctxMenu.file.fileId === 'string' && canDownload(ctxMenu.file)" class="ctx-item" role="menuitem" type="button" @click="ctxMemberSend">发送给成员</button>
+    <button v-if="!personalSelected && roleRank(ctxMenu.file) >= 4" class="ctx-item" role="menuitem" type="button" @click="runCtx(() => { fileMembersOpen = true })">文件成员权限</button>
+    <button class="ctx-item" role="menuitem" type="button" :disabled="starBusy.has(ctxMenu.file.key)" @click="ctxStar">{{ ctxMenu.file && isStarred(ctxMenu.file.key) ? '取消收藏' : '收藏' }}</button>
     <div class="ctx-sep"></div>
-    <button class="ctx-item" type="button" @click="ctxRename">重命名</button>
-    <button class="ctx-item" type="button" @click="ctxMove">移动到…</button>
+    <button v-if="canEdit(ctxMenu.file)" class="ctx-item" role="menuitem" type="button" @click="ctxRename">重命名</button>
+    <button v-if="canEdit(ctxMenu.file)" class="ctx-item" role="menuitem" type="button" @click="ctxMove">移动到…</button>
     <div class="ctx-sep"></div>
     <template v-if="cfapiPath">
       <button class="ctx-item" type="button" title="占位符会下载并留在本机，之后断网也能打开" @click="ctxKeepOnDevice">始终保留在这台电脑上</button>
       <button class="ctx-item" type="button" title="只退回本地内容，云上的文件不受影响" @click="ctxFreeUpSpace">释放空间</button>
       <div class="ctx-sep"></div>
     </template>
-    <button class="ctx-item danger" type="button" @click="ctxDelete">删除</button>
+    <button v-if="canDelete(ctxMenu.file)" class="ctx-item danger" role="menuitem" type="button" @click="ctxDelete">删除</button>
   </div>
   </Transition>
 
   <!-- 版本历史：留档发生在 presign-put，只有被覆盖过的文件才有记录 -->
+  <div v-if="folderMenu" class="ctx-menu" role="menu" aria-label="文件夹操作" :style="{ left: `${folderMenu.x}px`, top: `${folderMenu.y}px` }" @keydown="menuKey" @click.stop>
+    <button class="ctx-item" role="menuitem" type="button" @click="() => { const folder = folderMenu?.folder; closeCtxMenu(); if (folder) enterFolder(folder.path) }">打开文件夹</button>
+    <button v-if="canWrite" class="ctx-item danger" role="menuitem" type="button" @click="() => { const folder = folderMenu?.folder; closeCtxMenu(); if (folder) requestDeleteFolder(folder) }">删除文件夹</button>
+  </div>
   <Transition v-bind="presenceMotion" name="es-dialog">
   <div v-if="versionsOpen" class="move-overlay" @click.self="versionsOpen = false">
     <div class="share-dialog" role="dialog" aria-label="历史版本">
@@ -1387,6 +1468,7 @@ defineExpose({ refresh: () => sharedSelected.value ? sharedRef.value?.refresh() 
   </Transition>
   <!-- 回收站覆盖网盘区；返回时刷新主列表确认还原落点 -->
   <Transition v-bind="presenceMotion" name="es-content">
-  <RecyclePanel v-if="recycleOpen" class="recycle-overlay" @back="recycleOpen = false; loadFiles()" />
+  <RecyclePanel v-if="recycleOpen" class="recycle-overlay" :space="selectedSpace" :space-name="spaceTitle" @back="recycleOpen = false; loadFiles()" />
   </Transition>
+  <CollaborationMembersDialog :space="managingSpace ? (spaces?.find(space => space.spaceId === managingSpace?.spaceId) ?? managingSpace) : null" :operator-id="user?.userId ?? ''" :is-super="user?.isAdmin" @close="managingSpace = null" @saved="emit('refreshSpaces'); loadSpaceUsage()" />
 </template>

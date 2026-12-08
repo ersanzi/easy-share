@@ -53,6 +53,16 @@ class PermissionAuditServiceTest {
         verifyNoInteractions(mapper);
     }
 
+    @Test void collaborationAndDepartmentEventsCanBeFilteredBySuperAdministrator() {
+        login.when(() -> LoginHelper.isSuperAdmin(7L)).thenReturn(true);
+        when(roles.reviewRange(7L)).thenReturn(new PermissionRoleService.MemberRange(true, Set.of()));
+        for (String action : List.of("space.create", "space.update", "member.department")) {
+            var q = new PermissionAuditQuery(); q.setAction(action);
+            when(mapper.selectPage(eq(q), any(), eq(51))).thenReturn(List.of(row(11L, 7L, action)));
+            assertEquals(action, service.page(q).items().getFirst().action());
+        }
+    }
+
     @Test void scopeIsPassedBeforeBoundedPaginationAndForeignActorsAreHidden() {
         var q = new PermissionAuditQuery(); q.setLimit(1);
         var row = row(11L, 999L, "feature.save");

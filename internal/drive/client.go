@@ -497,6 +497,26 @@ func normalizeSpace(space string) string {
 	return space
 }
 
+// ValidateSpace 只允许旧别名与正整数协同空间 ID，未知空间不会降级到个人盘。
+func ValidateSpace(space string) error {
+	if space == SpacePersonal || space == SpaceShared {
+		return nil
+	}
+	if len(space) == 0 || len(space) > 19 || space[0] == '0' {
+		return fmt.Errorf("空间标识无效")
+	}
+	for _, char := range space {
+		if char < '0' || char > '9' {
+			return fmt.Errorf("空间标识无效")
+		}
+	}
+	id, err := strconv.ParseInt(space, 10, 64)
+	if err != nil || id <= 1 {
+		return fmt.Errorf("空间标识无效")
+	}
+	return nil
+}
+
 // Upload 换取预签名 URL 后把内容直传对象存储。size 为负表示长度未知。
 //
 // 未指定调用方版本时，由服务端捕获签发时的身份/版本；指定已读版本使用 UploadIfVersion。
