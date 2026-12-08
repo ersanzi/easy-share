@@ -105,7 +105,7 @@ Stop-Process -Name explorer -Force; Start-Sleep 2; Start-Process explorer
 - `internal/drive/service.go`、`cloud_service.go`：去 Digest 认证，构造函数不再收凭据。
 - `internal/api/server.go`：移除 `DriveMapped`、`driveMapper`、`/api/drive/map`、`/api/drive/unmap`；新增 `StartLANDrive()`。
 - `cmd/core/main.go`：`ConfigureDrive(drive.NewService(root))`，启动后 `StartLANDrive()`。
-- `app.go`：`registerNamespace()` 按端口注册；移除 `MapDrive`/`UnmapDrive`/`cleanStaleMapping`；`SaveSettings` 去掉盘符参数。
+- `internal/desktopapp/app.go`：`registerNamespace()` 按端口注册；移除 `MapDrive`/`UnmapDrive`/`cleanStaleMapping`；`SaveSettings` 去掉盘符参数。
 - `internal/config/config.go`：移除 `DriveLetter` 字段及校验（旧 config.json 仍可加载，Go 忽略未知字段）。
 - 前端：`core.ts`/`useEasyShare.ts`/`DrivePanel.vue`/`SettingsPanel.vue`/`App.vue` 去除盘符与映射相关状态、按钮、表单项。
 - 删除死代码：`internal/drive/digest.go`、`mapper_windows.go` 及其测试。

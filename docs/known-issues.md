@@ -54,7 +54,7 @@
 
 **修复方向**　Core 侧对存储做一次轻量探活（如 `HeadBucket`）并把结果并入状态；状态应区分「未配置」与「已配置但不可达」，而不是单一布尔。探活需带超时且不可阻塞 Core 启动。
 
-**已修复（P2）**　修法与上述方向不同，因为前提变了：P2 之后 Core 不再直连对象存储，探活无从做起。个人云盘归控制面管，故该字段改由桌面端在 `app.go` 的 `GetSnapshot` 里按「配了 `PlatformBaseURL` + 已登录且持有 token」覆盖（`cloudAvailable()`）。`api.Status.CloudEnabled` 的注释已注明该字段由桌面端覆盖。仍是单一布尔——「已配置但控制面不可达」尚未区分，留待需要时细化。
+**已修复（P2）**　修法与上述方向不同，因为前提变了：P2 之后 Core 不再直连对象存储，探活无从做起。个人云盘归控制面管，故该字段改由桌面端在 `internal/desktopapp/app.go` 的 `GetSnapshot` 里按「配了 `PlatformBaseURL` + 已登录且持有 token」覆盖（`cloudAvailable()`）。`api.Status.CloudEnabled` 的注释已注明该字段由桌面端覆盖。仍是单一布尔——「已配置但控制面不可达」尚未区分，留待需要时细化。
 
 **关联**　[`architecture.md`](architecture.md) 第 8 节；[ADR-0006](adr/0006-rustfs-self-hosted-object-storage.md)；[P2 迭代记录](iterations/2026-08-29-account-p2-storage-isolation.md)。
 
@@ -917,7 +917,7 @@ KI-12（同属「能力已具备但代码没跟上」）。
 
 ## KI-14：「只读」占位符实际可写，用户改动会静默丢失
 
-**状态**　**已修复（2026-10-16）**。**这是接入 `app.go` 前拦下的缺陷**——
+**状态**　**已修复（2026-10-16）**。**这是接入 `internal/desktopapp/app.go` 前拦下的缺陷**——
 换言之，若直接按路线图把 cfmount 挂上去，用户第一天就会撞上它。
 
 **现象**　`internal/cfapi` 与 `internal/cfmount` 的全部文档与代码注释都把切片 5 描述为
@@ -1359,7 +1359,7 @@ if err != nil {
 
 | 调用方 | 拿到 false 会做什么 |
 | --- | --- |
-| `EnsureCore`（`app.go` 启动、watchdog 重启） | **拉起一个新 Core 进程** |
+| `EnsureCore`（`internal/desktopapp/app.go` 启动、watchdog 重启） | **拉起一个新 Core 进程** |
 | `cmd/core` 启动时 | 认为「没有兼容的 Core」，继续走到绑端口 |
 | `cmd/core` 端口冲突后 | 判断「不是竞争失败」→ `log.Fatal` |
 | watchdog | 累计失败，够 3 次就重启 |
@@ -1421,7 +1421,7 @@ const (
 
 **关联**　[`known-issues.md`](known-issues.md) KI-15（同一套判定规矩）；
 `internal/desktop/process.go`（三态与预算的注释）；
-`app.go`（watchdog）与 `cmd/core/main.go`（重复进程的两条路径）。
+`internal/desktopapp/app.go`（watchdog）与 `cmd/core/main.go`（重复进程的两条路径）。
 
 
 ---

@@ -847,7 +847,7 @@ export const spaceTypeLabel = (type: SpaceType) => ({ personal: '个人草稿', 
 // 配额哨兵值，与 Go/Java 侧保持一致。
 export const QUOTA_UNSET = 0
 export const QUOTA_UNLIMITED = -1
-// ─── 在线升级（appupdate.go / internal/update）───
+// ─── 在线升级（internal/desktopapp/app_update.go / internal/update）───
 
 // 一个可下载资产（安装包/DMG/zip）。URL 不在清单里，下载前现取。
 export interface UpdateAssetInfo {
@@ -879,7 +879,7 @@ export interface UpdateProgress {
   speed: number
 }
 
-// ─── 插件系统（appplugin.go / internal/plugin）───
+// ─── 插件系统（internal/desktopapp/app_plugin.go / internal/plugin）───
 
 // 一个已安装插件的信息（含内置/禁用状态与授权权限）。
 export interface PluginInfo {

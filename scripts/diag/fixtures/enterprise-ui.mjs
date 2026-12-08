@@ -61,7 +61,7 @@ export function installEnterpriseFixture() {
   const permissions = { knowledge: false, meeting: false, drive: false, shared: false, plugin: false }
   const audit = id => ({ auditId: id, actorId: accounts.A.userId, targetUserId: accounts.B.userId, targetId: accounts.B.userId, action: 'feature.save', beforePermissions: permissions, afterPermissions: { ...permissions, drive: true }, createTime: '2026-11-26 08:00:00' })
   fixture.auditLastPage = { items: [audit('9001')], hasMore: false, nextBeforeId: null }
-  const api = window.go.main.App
+  const api = window.go.desktopapp.App
   api.CurrentUser = immediate('CurrentUser', () => accounts[fixture.account])
   api.Login = api.CurrentUser
   api.GetSnapshot = immediate('GetSnapshot', () => ({ status: { core: true, discovery: true, receiver: true, webdav: true, cloudEnabled: true }, peers: [], tasks: fixture.tasks }))

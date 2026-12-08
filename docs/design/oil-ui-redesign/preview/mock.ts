@@ -334,7 +334,7 @@ const app: Record<string, (...args: any[]) => Promise<any>> = {
   AdminListDepts: () => ok([{ deptId: '101', deptName: '产品部' }, { deptId: '102', deptName: '设计部' }, { deptId: '103', deptName: '研发部' }]),
 }
 
-window.go = { main: { App: new Proxy(app, { get: (target, key: string) => target[key] ?? noop }) } }
+window.go = { desktopapp: { App: new Proxy(app, { get: (target, key: string) => target[key] ?? noop }) } }
 window.runtime = new Proxy({}, {
   get: (_t, key: string) => {
     if (key === 'EventsOnMultiple') return (name: string, callback: (...args: any[]) => void) => { if (!runtimeListeners.has(name)) runtimeListeners.set(name, new Set()); runtimeListeners.get(name)!.add(callback); return () => runtimeListeners.get(name)?.delete(callback) }

@@ -1,4 +1,4 @@
-﻿> [!WARNING]
+> [!WARNING]
 > 这是项目初始化阶段的概念草案，仅用于保留历史背景。目录结构、Basic Auth、云盘等描述不代表当前实现；开发时请以 `README.md` 和 `docs/README.md` 为准。
 ### 一、 架构设计：前后端分离
 
@@ -11,7 +11,7 @@
 
 ```
 EasyShare/
-├── app.go              # Wails 主入口，绑定 Go 方法给前端
+├── internal/desktopapp/app.go              # Wails 主入口，绑定 Go 方法给前端
 ├── main.go             # 程序启动入口
 ├── internal/
 │   ├── cloud/          # 云盘逻辑（上传、下载、断点续传）
@@ -58,7 +58,7 @@ EasyShare/
 要求：
 1. 前端使用 Vue 3 + TypeScript + Tailwind CSS。
 2. 后端 Go 版本要求 1.21 以上。
-3. 请给出完整的初始化命令，以及 app.go 的基础结构代码，包含一个名为 "App" 的结构体，绑定一个方法 `Greet(name string) string`。
+3. 请给出完整的初始化命令，以及 internal/desktopapp/app.go 的基础结构代码，包含一个名为 "App" 的结构体，绑定一个方法 `Greet(name string) string`。
 ```
 
 #### 指令 2：实现 WebDAV 服务核心

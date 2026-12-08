@@ -1,4 +1,4 @@
-﻿# 对标吸收清单 — WPS × 钉钉，学到什么 / 落地到哪 / 还有什么没用上
+# 对标吸收清单 — WPS × 钉钉，学到什么 / 落地到哪 / 还有什么没用上
 
 > 这份表是回答「让你学 WPS 和钉钉，你学的是点啥」的唯一交付物。
 > 它取代两份取证文档末尾的「差距清单」（`docs/intelligence/2026-10-15-dingpan-file-storage-reverse.md` §9、
@@ -25,9 +25,9 @@
 | 3 | 空间版本 + 变更流水做增量列举 | 钉盘 §4 | `platform-drive/src/main/java/org/dromara/easyshare/drive/service/DriveChangeLogService.java` · `record`；`internal/drive/changes_apply.go` · `ApplyChanges`；`internal/cfmount/cfmount_windows.go` · `ListState` | 已落地 | 两个消费方（挂载盘 + 占位符）都吃到；裁剪未按空间分别保留 |
 | 4 | 云端文件本地只留空壳，点开才下载 | 钉盘 §5；WPS §2、§9 | `internal/cfapi/mount_windows.go` · `MountSpace`；`internal/cfmount/writeback.go` · `NewWritebackEngine` | 已落地（Windows 个人根） | Windows 个人根支持写回；其他空间和平台原生一致性仍单独验收 |
 | 5 | 按需取数只下被读区间 | WPS §3.4；钉盘 §5 | `internal/httprange/range.go` · `NewFetcher`；`internal/cfmount/cfmount_windows.go` · `Open` | 已落地 | 活栈实测 3 MB 对象首/中/尾三段均 206 |
-| 6 | 「始终保留在这台电脑上」「释放空间」 | WPS §0b 第四步、§3.5 | `internal/cfapi/state_ops_windows.go` · `SetPinState`；`cfmount_app_windows.go` · `CloudFreeUpSpace` | 已落地 | 资源管理器自带菜单项是否出现未点验 |
+| 6 | 「始终保留在这台电脑上」「释放空间」 | WPS §0b 第四步、§3.5 | `internal/cfapi/state_ops_windows.go` · `SetPinState`；`internal/desktopapp/cfmount_app_windows.go` · `CloudFreeUpSpace` | 已落地 | 资源管理器自带菜单项是否出现未点验 |
 | 7 | 取数进度要回报给系统，否则大文件像卡死 | WPS §6 | `internal/cfapi/progress_windows.go` · `reportProviderProgress`；`internal/cfapi/mount_windows.go` · `readProgressively` | 已落地 | 单次区间 < 8 MiB 不回报（内核不弹框） |
-| 8 | 冲突规则写死在程序里，不弹窗问用户 | 钉盘 §6 | `app_cloud_transfer.go` · `conflictObjectKey`；`app_task_resume.go` · `resumeUpload` | 已落地 | 上传恢复执行器用冻结源摘要判定相同内容；2026-12-08 移除无调用的旧 MD5/helper 副本，无 `conflictStrategy` 协议字段 |
+| 8 | 冲突规则写死在程序里，不弹窗问用户 | 钉盘 §6 | `internal/desktopapp/app_cloud_transfer.go` · `conflictObjectKey`；`internal/desktopapp/app_task_resume.go` · `resumeUpload` | 已落地 | 上传恢复执行器用冻结源摘要判定相同内容；2026-12-08 移除无调用的旧 MD5/helper 副本，无 `conflictStrategy` 协议字段 |
 | 9 | 内容哈希 + 秒传 | 钉盘 §7；WPS §10（`fsha1`） | `platform-drive/src/main/java/org/dromara/easyshare/drive/service/DriveFileService.java` · `findByContentHash`；`deploy/ruoyi-db/easyshare-content-hash.sql` | 已落地 | 只有整文件 MD5，无分片级哈希与服务端代算 |
 | 10 | 删除是可还原状态，不是消失 | WPS 云盘对标 §4.2；钉盘 §9 行7 | `platform-drive/src/main/java/org/dromara/easyshare/drive/service/DriveFileService.java` · `markRecycled`；`platform-drive/src/main/java/org/dromara/easyshare/drive/service/RecycleJanitor.java` · `RETENTION_DAYS` | 已落地 | 远端软删齐；本地不进系统回收站 |
 | 11 | 删目录就是删整棵子树 | 钉盘 §9 行9；WPS §10 | `platform-drive/src/main/java/org/dromara/easyshare/drive/service/DriveFileService.java` · `recycleSubtree`；`platform-drive/src/main/java/org/dromara/easyshare/drive/DriveStorage.java` · `deleteDirectoryTree` | 已落地 | 逐行提交，无单事务边界 |
@@ -61,7 +61,7 @@
 | 33 | 外壳不叠大渐变与毛玻璃（Windows） | §5.2 病灶4 | `frontend/src/style.css` · `--bg-chrome` | 已落地 | macOS 按 AGENTS 要求保留毛玻璃，走 `--bg-glass-*` 单独一档 |
 | 34 | 组件里不写字面色值 | AGENTS 硬约束 | `frontend/src/__tests__/designTokens.test.ts` · `lintDesignTokens` | 部分 | 字面值 217 → 130；剩余含导出物皮肤 37 处与蓝/青两个待决色系 |
 | 35 | 三段式布局（窄 rail + 面板） | §3.1、§6 P2；落地记录 §22 | `frontend/src/App.vue` · `sectionMeta`；`frontend/src/style.css` · `.nav-rail` | 已落地 | 56px 轨 + 240px 面板；**此前误记为「判定不做」**——§9.3 否掉的是侧栏 130px，不是三段式。网盘域面板与工具条入口尚不对等 |
-| 36 | 按部门与项目组织公司文档 | 公司协同方向与本轮源码校准 | `app_collaboration.go` · `AdminCreateCollaborationSpace`；`platform-drive/src/main/java/org/dromara/easyshare/drive/service/SpaceService.java` · `createCollaboration` | 已落地（应用内） | 员工部门自动准入、项目邀请已有实现；新空间原生根与多终端仍待完成，不再沿用旧「单组织不需要团队」判断 |
+| 36 | 按部门与项目组织公司文档 | 公司协同方向与本轮源码校准 | `internal/desktopapp/app_collaboration.go` · `AdminCreateCollaborationSpace`；`platform-drive/src/main/java/org/dromara/easyshare/drive/service/SpaceService.java` · `createCollaboration` | 已落地（应用内） | 员工部门自动准入、项目邀请已有实现；新空间原生根与多终端仍待完成，不再沿用旧「单组织不需要团队」判断 |
 
 ## 三、会议听记（钉钉 AI 听记前端逆向）
 

@@ -23,10 +23,10 @@
   差异全部收拢在 spec；panelInstances 按 kind 寻址，stopPanel/stopSearchPanel
   互不误伤；两表面独立存活守卫。
 - 搜索表面不随插件启停（剪切板面板随插件在场；搜索是宿主自有表面，启动即注册）。
-- **host.\* 信封分支**（panel_surface.go）：`host.search / host.open / host.copy`
+- **host.\* 信封分支**（internal/desktopapp/panel_surface.go）：`host.search / host.open / host.copy`
   是面板表面专用宿主能力，不经插件权限体系——面板窗口本就是宿主表面
   （loopback + 本机边界），与剪切板面板同级信任；页面是 go:embed 自包含 HTML
-  （`/search` 路由，`search_page.html`），裸 postMessage 桥不走 SDK 插件身份。
+  （`/search` 路由，`internal/desktopapp/search_page.html`），裸 postMessage 桥不走 SDK 插件身份。
 - **搜索 RPC 异步化**：host.search 在 goroutine 执行、经独立的 `searchEmit`
   Eval 通道回投——知识检索+网盘列举是慢 IO，同步会卡死面板线程消息循环
   （检索期间窗口无法隐藏/重绘）。检索期间被收起则静默丢弃。
@@ -39,11 +39,11 @@
 
 | 位置 | 内容 |
 | --- | --- |
-| `search_surface.go` + `search_page.html`（新） | 搜索表面页（go:embed）+ host.search 异步聚合 + host.open/copy 动作 |
-| `panel_windows.go` | 多表面化：kind/spec/存活守卫分离/URL 与热键链按 kind/evalScript；startSearchPanel（Win 实现） |
-| `panel_darwin.go` / `panel_other.go` | darwin 暂 no-op（NSPanel 待真机批次），其余平台 no-op |
-| `panel_surface.go` | searchURL 装配、ensurePanelServer 共用、host.* 信封分支 |
-| `app.go` / `appplugin.go` | /search 路由注册、searchURL 字段、启动即拉起搜索面板 |
+| `internal/desktopapp/search_surface.go` + `internal/desktopapp/search_page.html`（新） | 搜索表面页（go:embed）+ host.search 异步聚合 + host.open/copy 动作 |
+| `internal/desktopapp/panel_windows.go` | 多表面化：kind/spec/存活守卫分离/URL 与热键链按 kind/evalScript；startSearchPanel（Win 实现） |
+| `internal/desktopapp/panel_darwin.go` / `internal/desktopapp/panel_other.go` | darwin 暂 no-op（NSPanel 待真机批次），其余平台 no-op |
+| `internal/desktopapp/panel_surface.go` | searchURL 装配、ensurePanelServer 共用、host.* 信封分支 |
+| `internal/desktopapp/app.go` / `internal/desktopapp/app_plugin.go` | /search 路由注册、searchURL 字段、启动即拉起搜索面板 |
 | `internal/knowledge/client.go` + `internal/api/knowledge.go` + `internal/desktop/client.go` | `mode=search` 全链路（仅检索，20s 短超时） |
 | `knowledge/app/api/schemas.py + routes.py` | QueryRequest.mode=search：跳过生成与生成日志 |
 

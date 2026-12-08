@@ -1044,6 +1044,287 @@ export namespace desktop {
 
 }
 
+export namespace desktopapp {
+
+	export class AdminDept {
+	    deptId: string;
+	    deptName: string;
+
+	    static createFrom(source: any = {}) {
+	        return new AdminDept(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.deptId = source["deptId"];
+	        this.deptName = source["deptName"];
+	    }
+	}
+	export class AdminSharedMember {
+	    memberType: string;
+	    memberId: string;
+	    permission: string;
+	    name: string;
+
+	    static createFrom(source: any = {}) {
+	        return new AdminSharedMember(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.memberType = source["memberType"];
+	        this.memberId = source["memberId"];
+	        this.permission = source["permission"];
+	        this.name = source["name"];
+	    }
+	}
+	export class AuthUser {
+	    loggedIn: boolean;
+	    userId: string;
+	    userName: string;
+	    nickName: string;
+	    avatar: string;
+	    isAdmin: boolean;
+	    adminScope: string;
+	    features: account.FeatureFlags;
+
+	    static createFrom(source: any = {}) {
+	        return new AuthUser(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.loggedIn = source["loggedIn"];
+	        this.userId = source["userId"];
+	        this.userName = source["userName"];
+	        this.nickName = source["nickName"];
+	        this.avatar = source["avatar"];
+	        this.isAdmin = source["isAdmin"];
+	        this.adminScope = source["adminScope"];
+	        this.features = this.convertValues(source["features"], account.FeatureFlags);
+	    }
+
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class DriveFileVo {
+	    key: string;
+	    name: string;
+	    size: number;
+	    // Go type: time
+	    lastModified: any;
+	    fileId: string;
+	    versionId: string;
+	    uploadByName: string;
+	    effectiveRole?: string;
+	    contentType: string;
+	    previewKind: string;
+	    // Go type: time
+	    createdAt?: any;
+
+	    static createFrom(source: any = {}) {
+	        return new DriveFileVo(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.key = source["key"];
+	        this.name = source["name"];
+	        this.size = source["size"];
+	        this.lastModified = this.convertValues(source["lastModified"], null);
+	        this.fileId = source["fileId"];
+	        this.versionId = source["versionId"];
+	        this.uploadByName = source["uploadByName"];
+	        this.effectiveRole = source["effectiveRole"];
+	        this.contentType = source["contentType"];
+	        this.previewKind = source["previewKind"];
+	        this.createdAt = this.convertValues(source["createdAt"], null);
+	    }
+
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class FilesDroppedEvent {
+	    files: string[];
+	    dirs: string[];
+
+	    static createFrom(source: any = {}) {
+	        return new FilesDroppedEvent(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.files = source["files"];
+	        this.dirs = source["dirs"];
+	    }
+	}
+	export class PluginInvokeResult {
+	    ok: boolean;
+	    data?: number[];
+	    error?: string;
+
+	    static createFrom(source: any = {}) {
+	        return new PluginInvokeResult(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.ok = source["ok"];
+	        this.data = source["data"];
+	        this.error = source["error"];
+	    }
+	}
+	export class ServiceEndpoints {
+	    knowledgeUrl: string;
+	    knowledgeUrlSource: string;
+	    knowledgeUrlAuthoritative: boolean;
+	    platformBaseUrl: string;
+
+	    static createFrom(source: any = {}) {
+	        return new ServiceEndpoints(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.knowledgeUrl = source["knowledgeUrl"];
+	        this.knowledgeUrlSource = source["knowledgeUrlSource"];
+	        this.knowledgeUrlAuthoritative = source["knowledgeUrlAuthoritative"];
+	        this.platformBaseUrl = source["platformBaseUrl"];
+	    }
+	}
+	export class Settings {
+	    deviceName: string;
+	    receiveDir: string;
+	    webdavRoot: string;
+
+	    static createFrom(source: any = {}) {
+	        return new Settings(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.deviceName = source["deviceName"];
+	        this.receiveDir = source["receiveDir"];
+	        this.webdavRoot = source["webdavRoot"];
+	    }
+	}
+	export class SharedFileVo {
+	    key: string;
+	    name: string;
+	    size: number;
+	    uploadByName: string;
+	    fileId: string;
+
+	    static createFrom(source: any = {}) {
+	        return new SharedFileVo(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.key = source["key"];
+	        this.name = source["name"];
+	        this.size = source["size"];
+	        this.uploadByName = source["uploadByName"];
+	        this.fileId = source["fileId"];
+	    }
+	}
+	export class UpdateAssetInfo {
+	    id: string;
+	    kind: string;
+	    filename: string;
+	    size: number;
+	    sha256: string;
+
+	    static createFrom(source: any = {}) {
+	        return new UpdateAssetInfo(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.kind = source["kind"];
+	        this.filename = source["filename"];
+	        this.size = source["size"];
+	        this.sha256 = source["sha256"];
+	    }
+	}
+	export class UpdateCheckResult {
+	    currentVersion: string;
+	    latestVersion: string;
+	    hasUpdate: boolean;
+	    notes: string;
+	    publishedAt: string;
+	    asset?: UpdateAssetInfo;
+	    installedMode: boolean;
+	    canAutoInstall: boolean;
+
+	    static createFrom(source: any = {}) {
+	        return new UpdateCheckResult(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.currentVersion = source["currentVersion"];
+	        this.latestVersion = source["latestVersion"];
+	        this.hasUpdate = source["hasUpdate"];
+	        this.notes = source["notes"];
+	        this.publishedAt = source["publishedAt"];
+	        this.asset = this.convertValues(source["asset"], UpdateAssetInfo);
+	        this.installedMode = source["installedMode"];
+	        this.canAutoInstall = source["canAutoInstall"];
+	    }
+
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+
+}
+
 export namespace discovery {
 
 	export class Peer {
@@ -2186,287 +2467,6 @@ export namespace knowledge {
 	        this.role = source["role"];
 	        this.mode = source["mode"];
 	    }
-	}
-
-}
-
-export namespace main {
-
-	export class AdminDept {
-	    deptId: string;
-	    deptName: string;
-
-	    static createFrom(source: any = {}) {
-	        return new AdminDept(source);
-	    }
-
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.deptId = source["deptId"];
-	        this.deptName = source["deptName"];
-	    }
-	}
-	export class AdminSharedMember {
-	    memberType: string;
-	    memberId: string;
-	    permission: string;
-	    name: string;
-
-	    static createFrom(source: any = {}) {
-	        return new AdminSharedMember(source);
-	    }
-
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.memberType = source["memberType"];
-	        this.memberId = source["memberId"];
-	        this.permission = source["permission"];
-	        this.name = source["name"];
-	    }
-	}
-	export class AuthUser {
-	    loggedIn: boolean;
-	    userId: string;
-	    userName: string;
-	    nickName: string;
-	    avatar: string;
-	    isAdmin: boolean;
-	    adminScope: string;
-	    features: account.FeatureFlags;
-
-	    static createFrom(source: any = {}) {
-	        return new AuthUser(source);
-	    }
-
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.loggedIn = source["loggedIn"];
-	        this.userId = source["userId"];
-	        this.userName = source["userName"];
-	        this.nickName = source["nickName"];
-	        this.avatar = source["avatar"];
-	        this.isAdmin = source["isAdmin"];
-	        this.adminScope = source["adminScope"];
-	        this.features = this.convertValues(source["features"], account.FeatureFlags);
-	    }
-
-		convertValues(a: any, classs: any, asMap: boolean = false): any {
-		    if (!a) {
-		        return a;
-		    }
-		    if (a.slice && a.map) {
-		        return (a as any[]).map(elem => this.convertValues(elem, classs));
-		    } else if ("object" === typeof a) {
-		        if (asMap) {
-		            for (const key of Object.keys(a)) {
-		                a[key] = new classs(a[key]);
-		            }
-		            return a;
-		        }
-		        return new classs(a);
-		    }
-		    return a;
-		}
-	}
-	export class DriveFileVo {
-	    key: string;
-	    name: string;
-	    size: number;
-	    // Go type: time
-	    lastModified: any;
-	    fileId: string;
-	    versionId: string;
-	    uploadByName: string;
-	    effectiveRole?: string;
-	    contentType: string;
-	    previewKind: string;
-	    // Go type: time
-	    createdAt?: any;
-
-	    static createFrom(source: any = {}) {
-	        return new DriveFileVo(source);
-	    }
-
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.key = source["key"];
-	        this.name = source["name"];
-	        this.size = source["size"];
-	        this.lastModified = this.convertValues(source["lastModified"], null);
-	        this.fileId = source["fileId"];
-	        this.versionId = source["versionId"];
-	        this.uploadByName = source["uploadByName"];
-	        this.effectiveRole = source["effectiveRole"];
-	        this.contentType = source["contentType"];
-	        this.previewKind = source["previewKind"];
-	        this.createdAt = this.convertValues(source["createdAt"], null);
-	    }
-
-		convertValues(a: any, classs: any, asMap: boolean = false): any {
-		    if (!a) {
-		        return a;
-		    }
-		    if (a.slice && a.map) {
-		        return (a as any[]).map(elem => this.convertValues(elem, classs));
-		    } else if ("object" === typeof a) {
-		        if (asMap) {
-		            for (const key of Object.keys(a)) {
-		                a[key] = new classs(a[key]);
-		            }
-		            return a;
-		        }
-		        return new classs(a);
-		    }
-		    return a;
-		}
-	}
-	export class FilesDroppedEvent {
-	    files: string[];
-	    dirs: string[];
-
-	    static createFrom(source: any = {}) {
-	        return new FilesDroppedEvent(source);
-	    }
-
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.files = source["files"];
-	        this.dirs = source["dirs"];
-	    }
-	}
-	export class PluginInvokeResult {
-	    ok: boolean;
-	    data?: number[];
-	    error?: string;
-
-	    static createFrom(source: any = {}) {
-	        return new PluginInvokeResult(source);
-	    }
-
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.ok = source["ok"];
-	        this.data = source["data"];
-	        this.error = source["error"];
-	    }
-	}
-	export class ServiceEndpoints {
-	    knowledgeUrl: string;
-	    knowledgeUrlSource: string;
-	    knowledgeUrlAuthoritative: boolean;
-	    platformBaseUrl: string;
-
-	    static createFrom(source: any = {}) {
-	        return new ServiceEndpoints(source);
-	    }
-
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.knowledgeUrl = source["knowledgeUrl"];
-	        this.knowledgeUrlSource = source["knowledgeUrlSource"];
-	        this.knowledgeUrlAuthoritative = source["knowledgeUrlAuthoritative"];
-	        this.platformBaseUrl = source["platformBaseUrl"];
-	    }
-	}
-	export class Settings {
-	    deviceName: string;
-	    receiveDir: string;
-	    webdavRoot: string;
-
-	    static createFrom(source: any = {}) {
-	        return new Settings(source);
-	    }
-
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.deviceName = source["deviceName"];
-	        this.receiveDir = source["receiveDir"];
-	        this.webdavRoot = source["webdavRoot"];
-	    }
-	}
-	export class SharedFileVo {
-	    key: string;
-	    name: string;
-	    size: number;
-	    uploadByName: string;
-	    fileId: string;
-
-	    static createFrom(source: any = {}) {
-	        return new SharedFileVo(source);
-	    }
-
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.key = source["key"];
-	        this.name = source["name"];
-	        this.size = source["size"];
-	        this.uploadByName = source["uploadByName"];
-	        this.fileId = source["fileId"];
-	    }
-	}
-	export class UpdateAssetInfo {
-	    id: string;
-	    kind: string;
-	    filename: string;
-	    size: number;
-	    sha256: string;
-
-	    static createFrom(source: any = {}) {
-	        return new UpdateAssetInfo(source);
-	    }
-
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.id = source["id"];
-	        this.kind = source["kind"];
-	        this.filename = source["filename"];
-	        this.size = source["size"];
-	        this.sha256 = source["sha256"];
-	    }
-	}
-	export class UpdateCheckResult {
-	    currentVersion: string;
-	    latestVersion: string;
-	    hasUpdate: boolean;
-	    notes: string;
-	    publishedAt: string;
-	    asset?: UpdateAssetInfo;
-	    installedMode: boolean;
-	    canAutoInstall: boolean;
-
-	    static createFrom(source: any = {}) {
-	        return new UpdateCheckResult(source);
-	    }
-
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.currentVersion = source["currentVersion"];
-	        this.latestVersion = source["latestVersion"];
-	        this.hasUpdate = source["hasUpdate"];
-	        this.notes = source["notes"];
-	        this.publishedAt = source["publishedAt"];
-	        this.asset = this.convertValues(source["asset"], UpdateAssetInfo);
-	        this.installedMode = source["installedMode"];
-	        this.canAutoInstall = source["canAutoInstall"];
-	    }
-
-		convertValues(a: any, classs: any, asMap: boolean = false): any {
-		    if (!a) {
-		        return a;
-		    }
-		    if (a.slice && a.map) {
-		        return (a as any[]).map(elem => this.convertValues(elem, classs));
-		    } else if ("object" === typeof a) {
-		        if (asMap) {
-		            for (const key of Object.keys(a)) {
-		                a[key] = new classs(a[key]);
-		            }
-		            return a;
-		        }
-		        return new classs(a);
-		    }
-		    return a;
-		}
 	}
 
 }

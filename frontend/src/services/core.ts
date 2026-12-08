@@ -167,7 +167,7 @@ import {
   StopDrive,
   UpdateNickName,
   UploadAvatar,
-} from '../../wailsjs/go/main/App'
+} from '../../wailsjs/go/desktopapp/App'
 import type {
   KnowledgeProcessingJob,
   PermissionBaseline,
@@ -484,15 +484,15 @@ export const core = {
   adminSetSharedQuota: AdminSetSharedQuota,
   // RuoYi 自带后台：仅本产品不复刻的运维动作（菜单/字典/定时任务）用得到
   openAdminConsole: OpenAdminConsole,
-  // 在线升级（appupdate.go）：检查 → 下载（进度经 update:progress 事件）→ 应用
+  // 在线升级（internal/desktopapp/app_update.go）：检查 → 下载（进度经 update:progress 事件）→ 应用
   appVersion: () => AppVersion() as Promise<string>,
   checkUpdate: () => CheckUpdate() as Promise<UpdateCheckResult>,
   startUpdateDownload: StartUpdateDownload,
   applyUpdate: ApplyUpdate,
   openUpdatesFolder: OpenUpdatesFolder,
-  // 插件系统（appplugin.go）：能力调用走动态通道，不随能力增减改绑定
+  // 插件系统（internal/desktopapp/app_plugin.go）：能力调用走动态通道，不随能力增减改绑定
   pluginList: () => PluginList() as Promise<PluginInfo[]>,
-  // 插件页 iframe 的静态资源源（loopback HTTP；见 appplugin.go PluginHostBase）
+  // 插件页 iframe 的静态资源源（loopback HTTP；见 internal/desktopapp/app_plugin.go PluginHostBase）
   pluginHostBase: () => PluginHostBase() as Promise<string>,
   pluginInvoke: (pluginId: string, api: string, args: unknown) =>
     PluginInvoke(pluginId, api, JSON.stringify(args ?? {})) as Promise<PluginInvokeResult>,

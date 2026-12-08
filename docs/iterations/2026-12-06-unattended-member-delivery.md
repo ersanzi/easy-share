@@ -71,7 +71,7 @@ Windows 功能实现、隔离验收与完整本地构建已完成。以下历史
 工作仍在进行中，未声明整项目标完成。桌面工具报告用户按下物理 Escape 停止 Computer Use；已停止电脑输入并关闭本任务原生验收进程。后续先继续不依赖桌面输入的工作，不能自动重新启动电脑操作。
 
 - 真实成员活栈通过：本任务独立控制面、PostgreSQL、Redis、RustFS 之间的定向上传下载、首次选择、双方历史、摘要核验、同名保护、越权拒绝、撤回及暂停接收。证据为 `internal/delivery/live_test.go` · `TestLiveMemberDelivery`，结果保存在 `build/diag/member-delivery-live/proof.json`。
-- 真实知识 SSO 通过：有效客户端票据直接接入开启鉴权的 FastAPI；真实 Core 进程重启、知识票据清空后可恢复受保护的文档读取，没有再次输入口令。证据为 `app_knowledge_live_test.go` · `TestLiveKnowledgeSSOSurvivesCoreRestart`，结果保存在 `build/diag/member-delivery-live/knowledge-proof.json`。
+- 真实知识 SSO 通过：有效客户端票据直接接入开启鉴权的 FastAPI；真实 Core 进程重启、知识票据清空后可恢复受保护的文档读取，没有再次输入口令。证据为 `internal/desktopapp/app_knowledge_live_test.go` · `TestLiveKnowledgeSSOSurvivesCoreRestart`，结果保存在 `build/diag/member-delivery-live/knowledge-proof.json`。
 - Vue 操作验收通过：管理分区、收发方向及关键词查询、成员投递反馈、网盘文件直投、首次选择与下载提醒、设置保存/刷新读回/失败重试、900×800 窗口。证据为 `scripts/diag/check-member-delivery-ui.mjs` · `capture`，截图与报告在 `build/diag/member-delivery-ui/acceptance/`。该环境使用隔离 Wails 替身，不能替代安装版。
 - 已补下载读流停滞取消、自动断线重试、Windows 独占移动落盘、终态合并、首次默认偏好只补缺失项、自动下载再次校验接收方式、云端文件持久发送队列，以及原生拖动的身份与成员快照。
 - Java 控制面已完成新契约的 clean test 与打包；Go 针对性回归及前端类型/构建通过。最终四层汇总、文档同步、完整生产流水线仍待执行。
@@ -98,11 +98,11 @@ Windows 功能实现、隔离验收与完整本地构建已完成。以下历史
 
 用户再次明确恢复电脑操作，仅限本任务隔离测试窗口。本轮只操作私有测试程序，没有操作用户安装版。用户同时明确微信文件接入太难可先不做：本轮暂缓聊天注入/监听，后续接入必须允许用户自选微信存储目录。
 
-- 知识地址遗留已修复。状态读取与对账共同核对控制面已登记地址，旧地址即使还持有效 SSO 票据也会迁移；真实服务验证旧地址迁移、Core 重启和知识票据清空后恢复受保护文档读取。证据：`app_knowledge_session_test.go` · `TestKnowledgeStatusMigratesValidSessionToRegisteredServer`、`app_knowledge_live_test.go` · `TestLiveKnowledgeSSOSurvivesCoreRestart`；结果在 `build/diag/member-delivery-live/knowledge-proof.json`。
-- 成员文件打开改为按投递 ID 定位当前账号的已保存文件，真实上传/下载/摘要校验和换号、任意路径拒绝均通过。证据：`app_delivery_live_test.go` · `TestLiveMemberLocalFileIdentity`；结果在 `build/diag/member-delivery-live/local-file-proof.json`。
-- 真实 Wails 窗口展示首次接收选择；保存自动下载偏好后，第二个文件无需再次选择即保存，两份正文核验通过。历史页与右下角完成提醒实际可见。证据：`member_receive_native_test.go` · `TestNativeMemberReceiveWindow`；结果在 `build/diag/member-delivery-live/native-receive-proof.json`。
+- 知识地址遗留已修复。状态读取与对账共同核对控制面已登记地址，旧地址即使还持有效 SSO 票据也会迁移；真实服务验证旧地址迁移、Core 重启和知识票据清空后恢复受保护文档读取。证据：`internal/desktopapp/app_knowledge_session_test.go` · `TestKnowledgeStatusMigratesValidSessionToRegisteredServer`、`internal/desktopapp/app_knowledge_live_test.go` · `TestLiveKnowledgeSSOSurvivesCoreRestart`；结果在 `build/diag/member-delivery-live/knowledge-proof.json`。
+- 成员文件打开改为按投递 ID 定位当前账号的已保存文件，真实上传/下载/摘要校验和换号、任意路径拒绝均通过。证据：`internal/desktopapp/app_delivery_live_test.go` · `TestLiveMemberLocalFileIdentity`；结果在 `build/diag/member-delivery-live/local-file-proof.json`。
+- 真实 Wails 窗口展示首次接收选择；保存自动下载偏好后，第二个文件无需再次选择即保存，两份正文核验通过。历史页与右下角完成提醒实际可见。证据：`internal/desktopapp/member_receive_native_test.go` · `TestNativeMemberReceiveWindow`；结果在 `build/diag/member-delivery-live/native-receive-proof.json`。
 - Windows 通知中心实际保留两份收件与两份完成通知，收件使用 IM 声音，完成静音；没有修改系统通知设置，也没有声称实际听到了声音。结果在 `build/diag/member-delivery-live/native-notification-proof.json`。Wails Startup 是普通 goroutine，通知初始化与推送已固定在同一常驻 MTA 线程；退出后不接受新推送。
-- 快速松手时浏览器外部拖放未形成 drop，现改为同步 OLE 接收。头像渲染确认后启用对应命中区，取消、分页、换号、续期和撤权均会拒绝旧目标。Windows 兼容清单启用子窗口透明能力；COM 原生头与 Go 状态分开保存，避免回调把整数地址还原为 Go 堆指针。实际 OLE 效果为 copy，真实指定成员投递、下载和 SHA256 一致。带 race/checkptr 的原生窗口同样通过。证据：`member_quicksend_native_test.go` · `TestNativeMemberRingFileDrop`、`member_drop_windows_test.go` · `TestMemberNativeTargetRejectsStaleIdentity`；结果在 `build/diag/member-delivery-live/native-proof.json`，检测版本日志在 `build/diag/member-delivery-native-ring-race-safe.log`。
+- 快速松手时浏览器外部拖放未形成 drop，现改为同步 OLE 接收。头像渲染确认后启用对应命中区，取消、分页、换号、续期和撤权均会拒绝旧目标。Windows 兼容清单启用子窗口透明能力；COM 原生头与 Go 状态分开保存，避免回调把整数地址还原为 Go 堆指针。实际 OLE 效果为 copy，真实指定成员投递、下载和 SHA256 一致。带 race/checkptr 的原生窗口同样通过。证据：`internal/desktopapp/member_quicksend_native_test.go` · `TestNativeMemberRingFileDrop`、`internal/desktopapp/member_drop_windows_test.go` · `TestMemberNativeTargetRejectsStaleIdentity`；结果在 `build/diag/member-delivery-live/native-proof.json`，检测版本日志在 `build/diag/member-delivery-native-ring-race-safe.log`。
 - 原生测试程序需要与产品相同的 Windows 清单。外部链接的独立测试 EXE 还需 `-w`，否则本机旧 MinGW 的调试节使程序不能启动；不能把这条推广为普通 go test 的要求。测试清单资源由 `scripts/diag/prepare-member-native-manifest.py` · `main` 生成，临时资源在编译完成后按摘要核验移除，不改写已经链接的 PE。
 - 最新 Vue 操作检查生成 10 张截图，无页面错误；补齐刷新/关闭图标按钮与辅助文字样式，保留表格标题和提示的可访问性。截图在 `build/diag/member-delivery-ui/complete/`，此环境使用独立 Wails 替身；原生收件与投递另有真实窗口证据。
 

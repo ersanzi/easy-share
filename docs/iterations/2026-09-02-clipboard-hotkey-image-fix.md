@@ -23,8 +23,8 @@
 | 位置 | 改动 |
 | --- | --- |
 | `internal/clipboard/listener_windows.go` | 24bpp 分支按对齐跨距取行：`stride := (w*3+3)&^3`；长度校验改为 `offset+stride*(h-1)+w*3`（末行不强制带填充，兼容省略尾部填充的生产者） |
-| `panel_windows.go` | 回退链重排：**Win+V → Win+Alt+V → Ctrl+Alt+V → Alt+Shift+V**（剔除实测被占的 Win+Shift+V 与高频冲突的 Ctrl+Shift+V/Alt+V）；回退发生时打明确告警日志；注册到的热键以 `&hk=` 参数随面板 URL 下发；全部失败也记日志 |
-| `panel_windows.go` | `Navigate` 从 `embedWebView` 挪到热键注册之后（URL 需带上热键参数；窗口初始在屏幕外，时序无感） |
+| `internal/desktopapp/panel_windows.go` | 回退链重排：**Win+V → Win+Alt+V → Ctrl+Alt+V → Alt+Shift+V**（剔除实测被占的 Win+Shift+V 与高频冲突的 Ctrl+Shift+V/Alt+V）；回退发生时打明确告警日志；注册到的热键以 `&hk=` 参数随面板 URL 下发；全部失败也记日志 |
+| `internal/desktopapp/panel_windows.go` | `Navigate` 从 `embedWebView` 挪到热键注册之后（URL 需带上热键参数；窗口初始在屏幕外，时序无感） |
 | `plugins/clipboard/index.html` `app.js` | 面板底部脚注新增「{hk} 唤起」提示（无参数时隐藏，纯浏览器调试不受影响） |
 | `plugins/clipboard/manifest.json` | 2.0.1 → 2.0.2，描述注明自动回退与面板底部展示 |
 

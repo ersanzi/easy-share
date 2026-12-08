@@ -24,7 +24,7 @@ AdminPanel 新增「概览」Tab（管理页首屏右上角切换；默认 Tab �
 
 - 知识服务 `GET /stats?days=`（days 1-90 截断；QueryLog.stats 既有聚合的透传 + 文档数）；
 - Core 网关 `GET /api/knowledge/stats`（登录态鉴权 + 令牌转发）；
-- `internal/knowledge` Stats 客户端 + `internal/desktop` KnowledgeStats + `app.go`
+- `internal/knowledge` Stats 客户端 + `internal/desktop` KnowledgeStats + `internal/desktopapp/app.go`
   AdminKnowledgeStats 绑定 + Wails 级联；
 - AdminPanel：概览 Tab + 卡片网格（暗色模式适配）；Tab 切换测试改为按文本找
   （新增 Tab 导致索引漂移的教训记入测试注释）。

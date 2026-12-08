@@ -99,21 +99,21 @@ try {
   await page.evaluate(() => window.runtime.EventsEmit('auth:user-updated'))
   assert.equal(await page.getByRole('tab', { name: '知识与 AI', exact: true }).getAttribute('aria-selected'), 'true')
   assert.equal(await page.locator('#aiLlmModel').inputValue(), '尚未保存的模型')
-  await page.evaluate(async () => window.runtime.EventsEmit('auth:restored', await window.go.main.App.CurrentUser()))
+  await page.evaluate(async () => window.runtime.EventsEmit('auth:restored', await window.go.desktopapp.App.CurrentUser()))
   await page.waitForTimeout(150)
   assert.equal(await page.locator('#aiLlmModel').inputValue(), '尚未保存的模型')
   report.checks.push('员工部门保存读回；同账号资料与恢复事件保留管理菜单和未保存草稿')
   await page.evaluate(async () => {
-    window.__companyUser = await window.go.main.App.CurrentUser()
-    window.go.main.App.CurrentUser = () => Promise.resolve({ ...window.__companyUser, isAdmin: false, adminScope: 'none', features: { drive: false, shared: false, knowledge: false, meeting: false, plugin: false } })
+    window.__companyUser = await window.go.desktopapp.App.CurrentUser()
+    window.go.desktopapp.App.CurrentUser = () => Promise.resolve({ ...window.__companyUser, isAdmin: false, adminScope: 'none', features: { drive: false, shared: false, knowledge: false, meeting: false, plugin: false } })
     window.runtime.EventsEmit('auth:user-updated')
   })
   await page.getByRole('heading', { name: '当前功能权限不可用', exact: true }).waitFor()
   assert.equal(await page.locator('.admin-panel').count(), 0)
   await capture('permission-unavailable.png')
   await page.evaluate(() => {
-    window.go.main.App.CurrentUser = () => Promise.resolve(window.__companyUser)
-    window.go.main.App.RefreshAccountPermissions = () => Promise.resolve(window.__companyUser)
+    window.go.desktopapp.App.CurrentUser = () => Promise.resolve(window.__companyUser)
+    window.go.desktopapp.App.RefreshAccountPermissions = () => Promise.resolve(window.__companyUser)
   })
   await page.getByRole('button', { name: '重新确认权限', exact: true }).click()
   await page.getByRole('tab', { name: '知识与 AI', exact: true }).waitFor()
@@ -135,9 +135,9 @@ try {
   report.checks.push('新项目开通后直接可管理并进入空工作区')
   await selectSpace('客户交付协作组')
   await page.evaluate(() => {
-    const original = window.go.main.App.CloudListInSpace
+    const original = window.go.desktopapp.App.CloudListInSpace
     window.__companyList = original
-    window.go.main.App.CloudListInSpace = space => space === '1876001234567890002'
+    window.go.desktopapp.App.CloudListInSpace = space => space === '1876001234567890002'
       ? new Promise(resolve => { window.__lateCompanyList = resolve }) : original(space)
   })
   await selectSpace('研发部文档')
@@ -146,12 +146,12 @@ try {
   await page.getByRole('button', { name: '工作记录.md', exact: true }).waitFor()
   await page.evaluate(() => {
     window.__lateCompanyList([{ key: '旧部门迟到文件.md', name: '旧部门迟到文件.md', size: 10, lastModified: new Date().toISOString(), previewKind: 'text', effectiveRole: 'manage' }])
-    window.go.main.App.CloudListInSpace = window.__companyList
+    window.go.desktopapp.App.CloudListInSpace = window.__companyList
   })
   await page.waitForTimeout(100)
   assert.equal(await page.getByText('旧部门迟到文件.md', { exact: true }).count(), 0)
   await page.evaluate(() => {
-    window.go.main.App.CloudListInSpace = () => { window.go.main.App.CloudListInSpace = window.__companyList; return Promise.reject(new Error('测试文件列表暂不可用')) }
+    window.go.desktopapp.App.CloudListInSpace = () => { window.go.desktopapp.App.CloudListInSpace = window.__companyList; return Promise.reject(new Error('测试文件列表暂不可用')) }
   })
   await page.locator('.cloud-browser .header-actions').getByRole('button', { name: '刷新文件', exact: true }).click()
   await page.getByRole('alert').filter({ hasText: '文件列表加载失败' }).waitFor()

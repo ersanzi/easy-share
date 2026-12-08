@@ -47,7 +47,7 @@
 
 - `internal/knowledge`：HTTP 客户端（登录/问答/健康探测，远端错误映射 `RemoteError`）+ `knowledge.json` 会话存储（原子写 0600，仅 Core 读写）+ Service 运行态（SignIn/SignOut/Status）
 - Core API 5 个端点（`internal/api/knowledge.go` + server.go 注册）：status（本地态秒回）/ login（15s 超时，成功落盘）/ logout / health（5s 探测）/ query（解除全局 30s 写期限，120s 上下文兜底；远端 401 自动清会话并返回 `knowledge_auth_expired`）
-- 链路级联：`cmd/core/main.go` 装配 → `desktop.Client` 5 个代理方法（问答走无客户端级超时 slowRequest）→ `app.go` 5 个 Wails 导出方法 → `wails generate module` 重生成绑定 → 前端 types/services 级联
+- 链路级联：`cmd/core/main.go` 装配 → `desktop.Client` 5 个代理方法（问答走无客户端级超时 slowRequest）→ `internal/desktopapp/app.go` 5 个 Wails 导出方法 → `wails generate module` 重生成绑定 → 前端 types/services 级联
 - 前端「知识」页：`KnowledgePanel.vue`（登录表单含服务器地址回填 / 会话式问答 / 引用折叠列表（文件名·相似度·入库时间·片段）/ 令牌失效自动回登录页）+ App.vue 导航与视图 + style.css 样式段
 - 测试：`internal/knowledge` 9 条（地址规范化/登录/问答/错误映射/健康/存储往返/服务生命周期）、`internal/api` 知识网关 3 条（全流程/参数校验/令牌失效清会话）；全量 `go test ./...` 通过、前端 vue-tsc+build+vitest 19 条通过、Python 120 passed（服务端零改动基线不变）
 - 顺手修复既有环境耦合测试：`internal/cloud/preview_test.go` 对 `.md` ContentType 硬编码 `text/plain`，在系统 mime 表映射为 `text/markdown` 的 Windows 上必挂；改为断言 `text/` 前缀（与本迭代无关，见日志）

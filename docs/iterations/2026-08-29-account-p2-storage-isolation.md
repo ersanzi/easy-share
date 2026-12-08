@@ -44,7 +44,7 @@ AWS SDK Java v2 需 `forcePathStyle(true)` 与 `RequestChecksumCalculation.WHEN_
 ### 桌面端（Go）
 
 - **新增 `internal/drive/`**：`client.go`（`Objects`/`PresignPut`/`PresignGet`/`Delete`/`Upload`/`Open`）+ `upload.go`（`UploadFile` 带进度）。控制面调用与字节传输分两个 `http.Client`（15s vs 30min）。RuoYi 把业务错误放在 HTTP 200 的 body 里，故 `call` 按 `code` 而非 HTTP 状态判失败。14 个单测。
-- **`app.go`**：新增 `driveClient()`（未配置控制面地址或未登录直接拒）与 `uploadClients()`（一次取齐 Core 与控制面两个客户端）。云盘六个方法全部改走控制面；**字节直传 RustFS，任务进度仍写 Core**（ADR-0007 不变量 3）。`CloudPreview` 里图片/PDF 交给 WebView2 直接加载预签名 URL，文本经新增的 `cloud.FillTextPreview` 限量内联。
+- **`internal/desktopapp/app.go`**：新增 `driveClient()`（未配置控制面地址或未登录直接拒）与 `uploadClients()`（一次取齐 Core 与控制面两个客户端）。云盘六个方法全部改走控制面；**字节直传 RustFS，任务进度仍写 Core**（ADR-0007 不变量 3）。`CloudPreview` 里图片/PDF 交给 WebView2 直接加载预签名 URL，文本经新增的 `cloud.FillTextPreview` 限量内联。
 - **删除 `internal/cloud/defaults.go`**，并从 `cmd/core/main.go` 摘掉 `s3store` 构造——Core 不再持有任何 RustFS 凭据。
 
 ### 19081 云盘挂载随之不可用（本轮的代价，非"顺手清理"）
@@ -121,7 +121,7 @@ go test ./internal/drive/ -run Live -v -count=1
 
 ## 回滚方式
 
-改动集中在新增 `platform-drive/`、`internal/drive/`，以及 `app.go` 云盘方法与 `cmd/core/main.go` 的删减。回滚需同时恢复 `internal/cloud/defaults.go` 与 `cmd/core/main.go` 的 `s3store` 构造——但那会把 KI-2 一并带回，不建议。控制面侧只需不加载 `easyshare-drive.yml`，`platform-drive` 模块即空转。
+改动集中在新增 `platform-drive/`、`internal/drive/`，以及 `internal/desktopapp/app.go` 云盘方法与 `cmd/core/main.go` 的删减。回滚需同时恢复 `internal/cloud/defaults.go` 与 `cmd/core/main.go` 的 `s3store` 构造——但那会把 KI-2 一并带回，不建议。控制面侧只需不加载 `easyshare-drive.yml`，`platform-drive` 模块即空转。
 
 ## 后续
 

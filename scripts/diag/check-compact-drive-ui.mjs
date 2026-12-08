@@ -134,8 +134,8 @@ try {
   await file('技术规范').click(); await file('命名约定.md').waitFor()
   await page.evaluate(() => {
     window.__compactUploads = []
-    const original = window.go.main.App.CloudUploadFolderInSpace
-    window.go.main.App.CloudUploadFolderInSpace = (space, directory) => { window.__compactUploads.push({ space, directory }); return original(space, directory) }
+    const original = window.go.desktopapp.App.CloudUploadFolderInSpace
+    window.go.desktopapp.App.CloudUploadFolderInSpace = (space, directory) => { window.__compactUploads.push({ space, directory }); return original(space, directory) }
   })
   await upload.click(); await uploadItem('上传文件夹').click()
   await file('隔离上传文件夹').waitFor()
@@ -200,8 +200,8 @@ try {
   assert(await page.evaluate(() => getComputedStyle(document.querySelector('.cloud-file-grid')).gridTemplateColumns.split(' ').length >= 2))
   const longName = '研发与客户交付项目联合评审会议记录及接口变更确认清单（最终归档版）.md'
   await page.evaluate(name => {
-    const original = window.go.main.App.CloudListInSpace
-    window.go.main.App.CloudListInSpace = async space => {
+    const original = window.go.desktopapp.App.CloudListInSpace
+    window.go.desktopapp.App.CloudListInSpace = async space => {
       const files = await original(space)
       return [...files, { ...files.find(file => file.key === '工作记录.md'), key: name, name, fileId: '1876001234567890999' }]
     }

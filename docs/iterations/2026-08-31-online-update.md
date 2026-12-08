@@ -63,8 +63,8 @@
 
 **客户端**
 - `internal/update/`：手写 semver 比较（v 前缀/缺段补零/预发布<正式）、流式下载器（.part 临时文件+边下边算 SHA256+大小校验+原子改名）、`apply_windows.go`（`/S /update` detached 启动）、`installed_windows.go`（注册表 InstallDir 比对判断安装版/绿色版）、非 Windows 桩
-- `appupdate.go`：绑定 `AppVersion/CheckUpdate/StartUpdateDownload/ApplyUpdate/OpenUpdatesFolder`；下载进度 200ms 节流 + 速度，经 `update:progress|downloaded|error` 事件推送；启动 24h 节流自动检查（`update-state.json`），命中发 `update:available`
-- `app.go`：退出链路重构（`beginQuit`/`quitAll`，托盘退出与升级应用共用；watchdog 竞态由既有 `isQuitting` 检查覆盖）
+- `internal/desktopapp/app_update.go`：绑定 `AppVersion/CheckUpdate/StartUpdateDownload/ApplyUpdate/OpenUpdatesFolder`；下载进度 200ms 节流 + 速度，经 `update:progress|downloaded|error` 事件推送；启动 24h 节流自动检查（`update-state.json`），命中发 `update:available`
+- `internal/desktopapp/app.go`：退出链路重构（`beginQuit`/`quitAll`，托盘退出与升级应用共用；watchdog 竞态由既有 `isQuitting` 检查覆盖）
 - NSIS `project.nsi`：安装区段开头 taskkill 双进程、`/update` 参数（GetOptions）安装完自动重启、开机自启 MessageBox 包 `${IfNot} ${Silent}`（静默模式下 MessageBox 返回默认按钮 IDYES 会误开自启）
 - 前端：设置页「关于与更新」卡片（版本/检查/进度条/重启并更新/打开下载目录）+ 设置入口红点；`types/core.ts`/`services/core.ts` 绑定级联完成
 - `scripts/publish-release.ps1`：登录→登记→预签名直传→发布→清单验证，版本号自动解析

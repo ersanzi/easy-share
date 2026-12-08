@@ -14,7 +14,7 @@
 2. 浮窗内容为单条标题栏：左上角项目图标 → 间隔 → 「私人云盘」文字 → 右上角设置图标 → 头像（占位）。
 3. 点击设置图标等效于双击 `easyshare.exe`：显示主窗口（进程已在运行时复用现有窗口，不重复启动）。
 4. 浮窗定位跟随通知区域图标的实际屏幕位置，支持任务栏在不同边缘和多显示器/高 DPI 场景。
-5. 保留现有托盘右键菜单的全部能力（打开主窗口、服务状态、退出）与 `app.go` 既有生命周期契约。
+5. 保留现有托盘右键菜单的全部能力（打开主窗口、服务状态、退出）与 `internal/desktopapp/app.go` 既有生命周期契约。
 6. 窗口与消息层结构按「后续要能固定、要能接收文件拖放」设计，避免切片 2/3 推翻重做。
 
 ### 非目标
@@ -38,7 +38,7 @@
 7. 「退出 EasyShare」→ 通知区域图标立即消失，浮窗销毁，Core 与桌面进程按既有顺序退出，无残留进程。
 8. 任务栏置于屏幕上/左/右边缘时，浮窗仍贴合图标且完全落在屏幕可见区域内。
 9. 150% 缩放下浮窗尺寸与文字比例正常，不模糊、不裁切。
-10. `go test ./...`、`npm --prefix frontend test`、`scripts/build.ps1` 全部通过；`tray_platform_test.go` 的两条架构守卫测试仍通过。
+10. `go test ./...`、`npm --prefix frontend test`、`scripts/build.ps1` 全部通过；`internal/desktopapp/tray_platform_test.go` 的两条架构守卫测试仍通过。
 
 ## 技术决策
 
@@ -54,7 +54,7 @@ Windows 为此场景提供了专门机制：把通知图标声明为 `NOTIFYICON
 
 ### 2. 保持 `startTray(app *App)` 签名不变
 
-`main.go:37` 是 `startTray` 的唯一调用点。新实现沿用相同签名，并继续使用 `app.trayOnce` 去重、`app.trayStatusCh` 接收状态、回调 `app.trayReady()` / `app.showWindow()` / `app.quitFromTray()`。因此 `main.go` 与 `app.go` **零改动**，替换范围收敛在 `tray_windows.go` 及新增文件内。
+`main.go`（当前窗口配置对应 `internal/desktopapp/run.go`） 是 `startTray` 的唯一调用点。新实现沿用相同签名，并继续使用 `app.trayOnce` 去重、`app.trayStatusCh` 接收状态、回调 `app.trayReady()` / `app.showWindow()` / `app.quitFromTray()`。因此 `main.go`（当前窗口配置对应 `internal/desktopapp/run.go`） 与 `internal/desktopapp/app.go` **零改动**，替换范围收敛在 `internal/desktopapp/tray_windows.go` 及新增文件内。
 
 ### 3. 浮窗用独立 Win32 窗口 + 嵌入 WebView2，不复用主窗口
 
@@ -88,13 +88,13 @@ WebView2 Runtime 缺失或环境创建失败时，浮窗创建失败不得影响
 
 | 路径 | 职责 |
 | --- | --- |
-| `tray_windows.go` | 重写：原生 `Shell_NotifyIcon` 托盘，注册 v4 版本、处理悬停/左键/右键、驱动菜单与状态更新 |
-| `tray_hover_windows.go` | 新增：浮窗窗口类注册、创建、显示/隐藏与定位；嵌入 WebView2；处理 JS → Go 消息 |
-| `tray_hover_asset_windows.go` | 新增：浮窗内联 HTML/CSS/SVG 常量 |
+| `internal/desktopapp/tray_windows.go` | 重写：原生 `Shell_NotifyIcon` 托盘，注册 v4 版本、处理悬停/左键/右键、驱动菜单与状态更新 |
+| `internal/desktopapp/tray_hover_windows.go` | 新增：浮窗窗口类注册、创建、显示/隐藏与定位；嵌入 WebView2；处理 JS → Go 消息 |
+| `internal/desktopapp/tray_hover_asset_windows.go` | 新增：浮窗内联 HTML/CSS/SVG 常量 |
 | `internal/winui/`（暂定） | 新增：`user32.dll` / `shell32.dll` 的 `LazyProc` 封装与相关常量、结构体，供上述文件复用 |
 | `go.mod` | `github.com/wailsapp/go-webview2` 由间接依赖提升为直接依赖；移除 `github.com/getlantern/systray` 直接依赖（macOS 侧本就不使用） |
-| `tray_darwin.go` | 不改动 |
-| `main.go`、`app.go` | 不改动（依赖 `startTray` 签名与既有回调保持不变） |
+| `internal/desktopapp/tray_darwin.go` | 不改动 |
+| `main.go`（当前窗口配置对应 `internal/desktopapp/run.go`）、`internal/desktopapp/app.go` | 不改动（依赖 `startTray` 签名与既有回调保持不变） |
 
 ## 测试计划
 
@@ -107,7 +107,7 @@ powershell -ExecutionPolicy Bypass -File scripts/build.ps1
 
 重点覆盖：
 
-- `tray_platform_test.go` 两条架构守卫必须继续通过：以 `GOOS=darwin` 解析包时不得导入 systray；`tray_native_darwin.m` 不得出现 `AppDelegate` / `setDelegate:` / `[NSApp run]`。
+- `internal/desktopapp/tray_platform_test.go` 两条架构守卫必须继续通过：以 `GOOS=darwin` 解析包时不得导入 systray；`internal/desktopapp/tray_native_darwin.m` 不得出现 `AppDelegate` / `setDelegate:` / `[NSApp run]`。
 - 新增 Win32 封装的纯函数部分（浮窗定位计算：给定图标矩形与工作区，输出浮窗坐标）应有单元测试，覆盖任务栏四个停靠边缘与靠屏幕角落时的钳制。
 - 构建前须退出正在运行的 `easyshare.exe`，否则 Windows 锁定可执行文件。
 
@@ -129,7 +129,7 @@ powershell -ExecutionPolicy Bypass -File scripts/build.ps1
 
 ## 回滚方式
 
-改动集中在 `tray_windows.go` 与三个新增文件，`main.go` / `app.go` / 前端不受影响。回滚只需恢复 `tray_windows.go` 的 systray 实现、删除新增文件、并在 `go.mod` 还原两项依赖的直接/间接状态，无配置迁移、无数据结构变更、无 API 变更。
+改动集中在 `internal/desktopapp/tray_windows.go` 与三个新增文件，`main.go`（当前窗口配置对应 `internal/desktopapp/run.go`） / `internal/desktopapp/app.go` / 前端不受影响。回滚只需恢复 `internal/desktopapp/tray_windows.go` 的 systray 实现、删除新增文件、并在 `go.mod` 还原两项依赖的直接/间接状态，无配置迁移、无数据结构变更、无 API 变更。
 
 ## 完成记录
 

@@ -71,11 +71,11 @@ $env:EASYSHARE_LIVE_PASS_A='<通过本机安全方式注入的口令>'
 $env:EASYSHARE_LIVE_CFAPI='1'
 $env:EASYSHARE_LIVE_DRIVE='1'
 $env:EASYSHARE_LIVE_CACHE='1'
-go test . -run '^TestLiveNativeCFAPICacheIsolated$' -count=1 -v -timeout=15m
+go test ./internal/desktopapp -run '^TestLiveNativeCFAPICacheIsolated$' -count=1 -v -timeout=15m
 
 # 真实鼠标：需保持已解锁交互桌面；测试期间不要争用鼠标/键盘
 $env:EASYSHARE_LIVE_CACHE_GUI='1'
-go test . -run '^TestLiveCacheThisPCIsolated$' -count=1 -v -timeout=15m
+go test ./internal/desktopapp -run '^TestLiveCacheThisPCIsolated$' -count=1 -v -timeout=15m
 ```
 
 安全运行器也可通过 `EASYSHARE_LIVE_TOKEN` 注入现有测试会话；测试用SessionInfo验证它，不自行读取AppData凭据，不在命令/日志写令牌。父测试重启子进程沿用内存环境中的会话，避免反复登录触发服务器会话限制。运行后清除本进程测试环境变量，不将凭据写进脚本或仓库。

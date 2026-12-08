@@ -38,8 +38,8 @@ TransferList.vue
 
 ## 代码影响
 
-- `app.go`：打开接收目录前重新加载当前配置，并保留统一错误记录。
-- `app_settings_test.go`：验证磁盘新配置优先于桌面端旧缓存，并验证当前配置损坏时不会调用系统打开动作。
+- `internal/desktopapp/app.go`：打开接收目录前重新加载当前配置，并保留统一错误记录。
+- `internal/desktopapp/app_settings_test.go`：验证磁盘新配置优先于桌面端旧缓存，并验证当前配置损坏时不会调用系统打开动作。
 - `docs/troubleshooting.md`：补充接收目录不一致时的配置与日志检查方法。
 
 ## 自动化回归测试
@@ -51,7 +51,7 @@ TransferList.vue
 
 ## 验证结果
 
-2026-07-27 锁定最新提交 `ed25e70`，并保留本次新增的 `app_settings_test.go` 后，在当前 Windows 工作区执行完整流水线：
+2026-07-27 锁定最新提交 `ed25e70`，并保留本次新增的 `internal/desktopapp/app_settings_test.go` 后，在当前 Windows 工作区执行完整流水线：
 
 | 验证命令 | 结果 |
 | --- | --- |

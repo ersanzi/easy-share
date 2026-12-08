@@ -105,7 +105,7 @@ WPS 的列头直接就是排序控件：
 
 ## 顺带确认：CfApi 挂载链路通了
 
-上一轮遗留的「`cfmount_app_windows.go` 应用层接线未验证」这次顺带确认：
+上一轮遗留的「`internal/desktopapp/cfmount_app_windows.go` 应用层接线未验证」这次顺带确认：
 
 ```
 13:39:43  space mount: 2 个空间已挂载

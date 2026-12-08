@@ -31,8 +31,8 @@
 ## Windows CI 的原生 Shell 文件身份误判（2026-12-08）
 
 - `SHParseDisplayName` / `CF_HDROP` 会把 8.3 短路径别名还原为长路径。GitHub Windows runner 的临时目录可含 `RUNNER~1`；把返回路径与输入字符串比较会误报，即使实际文件完全相同。用真实短路径临时目录运行两项原生测试，可稳定复现。
-- 两项测试先核对 CF_HDROP、文件数与错误，再对来源和返回路径执行 `os.Stat` / `os.SameFile`。不能以大小写折叠或文件名相同代替物理身份；错误对象仍被拒绝。回归：`member_drop_windows_test.go` · `TestMemberOleUsesRealShellFileIdentity`、`member_quicksend_ole_fixture_test.go` · `TestNativeShellSourceProvidesFileDrop`。
-- `member_quicksend_ole_fixture_test.go` · `nativeShellSourcePaths` 通过系统 API 取得同一文件的长路径和短别名，两种输入均走真实 Shell；每个来源单独释放 COM 数据和 STGMEDIUM，避免循环中的原生资源悬挂。
+- 两项测试先核对 CF_HDROP、文件数与错误，再对来源和返回路径执行 `os.Stat` / `os.SameFile`。不能以大小写折叠或文件名相同代替物理身份；错误对象仍被拒绝。回归：`internal/desktopapp/member_drop_windows_test.go` · `TestMemberOleUsesRealShellFileIdentity`、`internal/desktopapp/member_quicksend_ole_fixture_test.go` · `TestNativeShellSourceProvidesFileDrop`。
+- `internal/desktopapp/member_quicksend_ole_fixture_test.go` · `nativeShellSourcePaths` 通过系统 API 取得同一文件的长路径和短别名，两种输入均走真实 Shell；每个来源单独释放 COM 数据和 STGMEDIUM，避免循环中的原生资源悬挂。
 - v0.5.7 已推正式标签后发现该 CI 问题，保留标签并将不完整 Release 标为预发布，修复后升 v0.5.8；不重打旧标签或把新提交的安装资产混入旧标签。过程见[发行记录](iterations/2026-12-08-v0.5.8-release.md)。
 
 ## 网盘筛选、菜单焦点与窄屏验收（2026-12-08）
@@ -78,8 +78,8 @@
 - **Java 挂载包含证书、env 或访问日志泄露预签名**：控制面仅只读挂载 JAR、yml 与容量统计目录，不挂整个 control-plane。`deploy/server-linux/tls-proxy-nps.conf.example` · `log_format easyshare` 记录 `$uri`，不记录请求 query，避免把预签名写入访问日志。
 - **小配额仍允许先 PUT 大正文**：Complete 的大小检查发生在对象已写入之后。`platform-drive/src/main/java/org/dromara/easyshare/drive/DriveStorage.java` · `presignPutAt` 和 `platform-drive/src/main/java/org/dromara/easyshare/drive/DriveStorage.java` · `presignPartAt` 将准确 Content-Length 纳入签名，应用安装包与插件资产也传登记大小。现场验证必须查看签名的 `SignedHeaders`，以不匹配正文确认 403 且对象不存在；仅看到 Complete 拒绝不能证明传输额度受控。
 - **首次模型保存后查询或会议仍用旧模型**：`knowledge/app/services.py` · `reload_ai_components` 在模型、任务和索引锁内构造候选，落盘后统一切换检索、生成及会议组件。首次语义 Embedding 自动探测维度。非空索引或入库中拒绝不兼容空间切换；先完成重建，再切服务商或模型，不能直接复用旧向量。没有模型密钥时解析与关键词检索通过也不算语义验收。
-- **插件生成内容上传失败后无法 Retry**：系统临时目录不适合作为可恢复任务的源。`app_plugin_upload.go` · `createPluginUploadSource` 在宿主私有目录写入并 Sync，`app_plugin_upload.go` · `uploadPluginContent` 等待真实上传、封存、校验及完成回执。失败由任务保留正文；`app_plugin_upload.go` · `cleanupPluginUploadSource` 只删除受管随机源文件，拒绝链接，不清理普通文件。
-- **千文件开始上传前长时间无进展**：原逐条登记每个文件都序列化全部历史并 Sync。`internal/task/resume.go` · `CreateResumableMany` 全量验证后一次持久化，成功才提交整批；`internal/api/task_retry.go` · `createResumableTaskBatch` 限制 256 条和 1MiB，成功只发一条无正文失效通知。`app_task_resume_folder.go` · `uploadResumableFolder` 保留逐文件 SHA256/MD5 与版本校验，按实际 JSON 字节切块。后块失败只保留真实已提交前缀，不把部分失败显示为全部成功。
+- **插件生成内容上传失败后无法 Retry**：系统临时目录不适合作为可恢复任务的源。`internal/desktopapp/app_plugin_upload.go` · `createPluginUploadSource` 在宿主私有目录写入并 Sync，`internal/desktopapp/app_plugin_upload.go` · `uploadPluginContent` 等待真实上传、封存、校验及完成回执。失败由任务保留正文；`internal/desktopapp/app_plugin_upload.go` · `cleanupPluginUploadSource` 只删除受管随机源文件，拒绝链接，不清理普通文件。
+- **千文件开始上传前长时间无进展**：原逐条登记每个文件都序列化全部历史并 Sync。`internal/task/resume.go` · `CreateResumableMany` 全量验证后一次持久化，成功才提交整批；`internal/api/task_retry.go` · `createResumableTaskBatch` 限制 256 条和 1MiB，成功只发一条无正文失效通知。`internal/desktopapp/app_task_resume_folder.go` · `uploadResumableFolder` 保留逐文件 SHA256/MD5 与版本校验，按实际 JSON 字节切块。后块失败只保留真实已提交前缀，不把部分失败显示为全部成功。
 - **大批任务汇总栈溢出**：不要对全部时间或优先级参数展开调用 `Math.max` 或 `Math.min`。`frontend/src/utils/tasks.ts` · `summarizeBatchTasks` 一遍汇总，保留空集合和历史时间语义。准备阶段提速不证明渲染、传输或慢帧尾部已解决。
 - **Windows race 二进制在测试开始前退出 `0xc0000139`**：本机默认链接 PE 从 kernel32 导入不存在的 WaitOnAddress/WakeByAddress 符号。PATH 调整没有解决。使用已安装 MinGW，在当前进程设置 `CC`，并执行 `go test -race -ldflags=-linkmode=external -p 1 -count=1 -json ./internal/task ./internal/api ./internal/desktop .`，由同步 API 导入库解决加载问题。实际四包顶层 179 PASS、12 SKIP、0 FAIL，没有竞态报告；独立故意竞态程序退出 66 并报告竞态。该结果不是 645 项全仓 race，通过证据见 `build/evidence/nps-2026-12-04/go-race-final-20261205-summary.json` 与 `build/evidence/race-runtime-20261205/diagnosis.md`。
 
@@ -150,7 +150,7 @@ Windows 可按 `Win + R` 粘贴对应路径；macOS 可在 Finder 使用“前�
 
 ### 桌面宠物与状态列
 
-- 先确认实际运行的是包含 `desktop_pet_windows.go` 的配套双程序，不能只编出候选不切换就宣称用户桌面可见；宠物位置记忆可按当前显示器工作区恢复。
+- 先确认实际运行的是包含 `internal/desktopapp/desktop_pet_windows.go` 的配套双程序，不能只编出候选不切换就宣称用户桌面可见；宠物位置记忆可按当前显示器工作区恢复。
 - 状态图标列应为 `System.StorageProviderUIStatus`，不是“可用性状态”文字列；需要WinRT提供方展示与权威CFAPI状态，不能强写其BLOB合成值。
 - Windows Search禁用可令volatile Commit报 `0x80070422`；只能在批准范围受控启动并核对实际索引规则，不自动开启全盘/业务索引。
 - Explorer导航过程中成功HRESULT仍可能尚无当前view；应等待下一次采样，不能传空vtable，不用recover掩盖。
@@ -304,7 +304,7 @@ clang: error: linker command failed with exit code 1
 
 根因不是 Xcode Command Line Tools 未安装，也不是 Go 1.26 本身。Wails v2.13.0 的 macOS 后端和 `getlantern/systray` v1.2.2 的 Darwin 实现都定义全局 Objective-C 类 `AppDelegate`；后者还会设置 `NSApp.delegate` 并启动自己的事件循环。二者进入同一桌面二进制后必然冲突。
 
-当前实现中 systray 只允许进入 Windows 构建，macOS 使用 `tray_native_darwin.m` 创建 `NSStatusItem`。在 Mac 仓库根目录检查：
+当前实现中 systray 只允许进入 Windows 构建，macOS 使用 `internal/desktopapp/tray_native_darwin.m` 创建 `NSStatusItem`。在 Mac 仓库根目录检查：
 
 ```bash
 go list -deps . | grep getlantern/systray
@@ -496,9 +496,9 @@ knowledge/.venv/Scripts/python.exe -m pytest knowledge/tests/integration -q -m i
 6. **剪切板监听失效（复制无记录）**：`AddClipboardFormatListener` 需要窗口存活；若桌面端被 taskkill 强杀后残留窗口句柄失效（重启即恢复）。另外确认「暂停记录」开关没开（设置在剪切板插件页顶部，暂停时不记录但监听仍在）。
 7. **Windows 剪贴板的 32bpp 图片显示成透明黑块**：很多截图 32bpp 但 alpha 通道全 0，`dibToPNG` 已做「全零 alpha 视为不透明」兜底；新增解析路径时别丢这个兜底。
 8. **插件包装不上（zip 解压报错）**：安装器有三重上限（解压总量 120MB/文件数 2000/单文件 64MB）与 zip-slip 防护（拒绝绝对路径、`..`、盘符）。用 `scripts/diag/plugin-smoke`（一次性冒烟工具）可本地复现安装链路。
-9. **`wails dev` 下插件页白屏/插件中心正常但插件全打不开（生产版正常）**：`wails dev` 的前端由 Vite 提供，Vite 对未知路径回 200（SPA fallback），`/plugins/...` 永远轮不到 AssetServer 的 fallback `Handler`，插件 iframe 加载到的是前端应用本身。修复：`/plugins/`、`/clipboard-files/` 走 AssetServer `Middleware` 前置接管（`main.go` + `appplugin.go pluginAssetMiddleware`），dev 与生产行为统一。新增宿主静态前缀时记得同样加进 Middleware。
+9. **`wails dev` 下插件页白屏/插件中心正常但插件全打不开（生产版正常）**：`wails dev` 的前端由 Vite 提供，Vite 对未知路径回 200（SPA fallback），`/plugins/...` 永远轮不到 AssetServer 的 fallback `Handler`，插件 iframe 加载到的是前端应用本身。修复：`/plugins/`、`/clipboard-files/` 走 AssetServer `Middleware` 前置接管（`internal/desktopapp/run.go` + `internal/desktopapp/app_plugin.go pluginAssetMiddleware`），dev 与生产行为统一。新增宿主静态前缀时记得同样加进 Middleware。
 10. **插件页首开历史/待办为空，但触发一次复制事件后数据又出来了**：iframe 桥接竞态——`PluginHost.vue` 原来在 iframe `@load` 才登记 contentWindow，而 `@load` 在插件脚本执行完之后才触发，插件 app.js 初始化即发起的能力调用被 usePlugins 的来源校验静默丢弃（Promise 永不落地）。修复：登记提前到 iframe 元素插入时（contentWindow 是稳定 WindowProxy，导航后身份不变）。SDK（eshare.js）无握手协议，勿在插件里依赖「首帧调用必达」以外的时序假设前先确认宿主登记时机。
-11. **安装版启动后侧边栏没有插件入口、插件中心「已安装（0）」而商城正常**：启动竞态——前端在 Go `initPluginSystem` 完成前就调用 `PluginList`，Go 侧 manager 为 nil 时返回**空数组成功**（不是报错），前端「失败重试」不触发，且 pluginsLoaded 锁死后整个会话不再刷新。修复双管齐下：Go 侧 `PluginList` 等 `pluginReady` 闸（3 秒超时兜底，`appplugin.go`）；前端 `refreshPlugins` 失败退避重试（`usePlugins.ts`）。教训：绑定方法「返回空集合成功」与「报错」在前端语义完全不同，未就绪时应报错或等待，别静默回空。
+11. **安装版启动后侧边栏没有插件入口、插件中心「已安装（0）」而商城正常**：启动竞态——前端在 Go `initPluginSystem` 完成前就调用 `PluginList`，Go 侧 manager 为 nil 时返回**空数组成功**（不是报错），前端「失败重试」不触发，且 pluginsLoaded 锁死后整个会话不再刷新。修复双管齐下：Go 侧 `PluginList` 等 `pluginReady` 闸（3 秒超时兜底，`internal/desktopapp/app_plugin.go`）；前端 `refreshPlugins` 失败退避重试（`usePlugins.ts`）。教训：绑定方法「返回空集合成功」与「报错」在前端语义完全不同，未就绪时应报错或等待，别静默回空。
 12. **快捷面板热键"失效"（2026-09-02）**：先看 `desktop.log` 的 `panel: 全局热键 …` 行——Win+V 被占（Windows 剪贴板历史开着必然如此）时旧版静默回退到 Ctrl+Shift+V，用户不知情还按 Win+V。现行回退链：Win+V→Win+Alt+V→Ctrl+Alt+V→Alt+Shift+V，回退会打告警日志，且实际生效热键显示在面板底部脚注（URL `&hk=` 参数下发）。**回退链选键红线**：Ctrl+Shift+V（粘贴为纯文本）/Win+Shift+V（实测被占）/Alt+V（老式 View 菜单加速键）不许进链——全局 RegisterHotKey 是排他的，会把该组合从所有应用手里抢走。
 13. **剪切板记录的微信图片全是斜条纹+彩虹色+倾斜（2026-09-02）**：微信以 24bpp DIB 放剪贴板，DIB 每行按 4 字节对齐（行尾 1–3 字节填充），解析若按 `w*3` 紧凑取行则逐行漂移（宽度 825 时每行差 1 字节、累计 14° 斜纹）。修复在 `dibToPNG` 24bpp 分支（`stride := (w*3+3)&^3`），单测 `dib_windows_test.go` 防回退。32bpp 行天然 4 对齐无此坑——当时"截图正常、微信图坏"的分野即此。
 
@@ -568,10 +568,10 @@ Windows hosted runner 可能缺少 Cloud Files 查询能力，或返回 Shell �
 
 ## 成员投递与统一登录（2026-12-08）
 
-1. **知识票据有效却连到旧服务器**：仅核对登录和用户名不足以发现服务迁移；状态读取和对账必须共用控制面已登记地址规则。未登记地址的兼容不能覆盖已登记地址。证据：`app_knowledge_session.go` · `knowledgeTargetChanged`。
-2. **成员下载完成却打不开所在位置**：成员下载由桌面成员服务保存，不属于普通 Core 任务路径授权。前端传投递 ID，使用 `app_delivery.go` · `MemberOpenLocal` 核验当前账号、本机记录与已保存路径。
-3. **收件通知不能弹出或 COM 激活失败**：Wails Startup 在普通 goroutine 运行，直接调用 InitializeNotifications 没有线程归属保证。Windows 初始化、激活器注册与推送必须归属同一常驻 MTA 线程；go-toast 2.0.3 的 S_FALSE 只能在正文发送前继续一次，不能同时启用 PowerShell 回退造成重复声音。证据：`member_notifications_windows.go` · `startMemberToastThread`。
-4. **头像能识别拖入，快速松手却没有投递**：浏览器外部拖放依赖异步 dragover 确认。Windows 成员入口使用同步 IDropTarget/CF_HDROP，界面渲染确认后才启用对应命中区，不等待 JS 决定系统效果。原生对象按 COM 引用计数管理，回调地址只查表，不还原 Go 堆指针。证据：`member_drop_windows.go` · `memberOleDrop`、`releaseMemberOleTarget`。
+1. **知识票据有效却连到旧服务器**：仅核对登录和用户名不足以发现服务迁移；状态读取和对账必须共用控制面已登记地址规则。未登记地址的兼容不能覆盖已登记地址。证据：`internal/desktopapp/app_knowledge_session.go` · `knowledgeTargetChanged`。
+2. **成员下载完成却打不开所在位置**：成员下载由桌面成员服务保存，不属于普通 Core 任务路径授权。前端传投递 ID，使用 `internal/desktopapp/app_delivery.go` · `MemberOpenLocal` 核验当前账号、本机记录与已保存路径。
+3. **收件通知不能弹出或 COM 激活失败**：Wails Startup 在普通 goroutine 运行，直接调用 InitializeNotifications 没有线程归属保证。Windows 初始化、激活器注册与推送必须归属同一常驻 MTA 线程；go-toast 2.0.3 的 S_FALSE 只能在正文发送前继续一次，不能同时启用 PowerShell 回退造成重复声音。证据：`internal/desktopapp/member_notifications_windows.go` · `startMemberToastThread`。
+4. **头像能识别拖入，快速松手却没有投递**：浏览器外部拖放依赖异步 dragover 确认。Windows 成员入口使用同步 IDropTarget/CF_HDROP，界面渲染确认后才启用对应命中区，不等待 JS 决定系统效果。原生对象按 COM 引用计数管理，回调地址只查表，不还原 Go 堆指针。证据：`internal/desktopapp/member_drop_windows.go` · `memberOleDrop`、`releaseMemberOleTarget`。
 5. **透明子窗口 CreateWindowExW 报参数不正确**：缺少现代 Windows 兼容清单时会禁用分层子窗口；Windows 10/11 程序和原生测试均须嵌入相同兼容声明。不要靠修改系统兼容设置或改父窗口补救。独立外部链接的测试 EXE 在本机还需 `-w`；已链接 PE 不能用资源改写掩盖链接问题。
 6. **原生收件夹具一直等不到第二个文件**：私有活栈保留旧记录，重复文件名可能匹配前次收件人的投递。每次使用唯一名称，并核验当前投递 ID、接收成员及正文摘要。
 7. **管理空间页重复请求或成员目录报缺 tenant 列**：Vue 的原生 search 标签须在实际和预览 Vite 中识别为原生元素，提交函数命名避免与标签冲突。系统目录查询须匹配本项目实际单组织部署 schema，不能猜测上游表字段；仍由控制面验证超级管理员权限。

@@ -27,9 +27,9 @@ P0 把 RuoYi 控制面跑起来了，但桌面客户端还没接账号：打开�
 ### 落地内容
 - **Go 控制面客户端** `internal/account/client.go`：`Login`（POST /auth/login，pc clientId）+ 取用户信息（GET /system/user/getInfo）+ `Logout`。注意 RuoYi 把 Long 型 ID 序列化为字符串，`User.UserID` 用 string。
 - **配置** `internal/config/config.go`：新增 `PlatformBaseURL`（首个非 loopback 外部地址），默认 `http://localhost:8090`；**旧配置迁移**：加载时若该字段空则补默认值（老 config.json 无此字段）。
-- **app.go**：新增导出方法 `Login/Logout/CurrentUser`（返回 `AuthUser`，不含 token）；会话存桌面端进程（`accountSession` + 锁）；`trayUserCh` 把登录态推给悬浮窗（模式同 `trayStatusCh`）。
+- **internal/desktopapp/app.go**：新增导出方法 `Login/Logout/CurrentUser`（返回 `AuthUser`，不含 token）；会话存桌面端进程（`accountSession` + 锁）；`trayUserCh` 把登录态推给悬浮窗（模式同 `trayStatusCh`）。
 - **前端**：`LoginView.vue` 登录页（账号预填 admin、密码框自动聚焦、回车登录）；`App.vue` 登录门禁 + 右上角账号 chip（头像点击进设置 + 登出）；`useEasyShare` 加 `currentUser/login/logout`；`services/core.ts` + `types/core.ts` + Wails 绑定三件套级联。
-- **悬浮窗**：`tray_windows.go` 加 `watchUser` goroutine 读 `trayUserCh` → `hoverPopup.SetUser` → 跨线程消息 `hoverMsgSetUser` → `Eval(applyUser)`；`tray_hover_asset_windows.go` 头像加 id + `window.applyUser`。
+- **悬浮窗**：`internal/desktopapp/tray_windows.go` 加 `watchUser` goroutine 读 `trayUserCh` → `hoverPopup.SetUser` → 跨线程消息 `hoverMsgSetUser` → `Eval(applyUser)`；`internal/desktopapp/tray_hover_asset_windows.go` 头像加 id + `window.applyUser`。
 
 ### 验证结果
 ```text
@@ -56,7 +56,7 @@ go test ./internal/account ./internal/config .   通过
 - 手工交互验收：真实鼠标点头像跳设置、点登出、真实悬停托盘看头像。
 
 ## 回滚方式
-改动集中在新增 `internal/account/`、`LoginView.vue` 与 app.go/前端/悬浮窗的账号相关增量；`PlatformBaseURL` 缺失时走默认、旧配置兼容。移除登录门禁即回到无账号旧行为。
+改动集中在新增 `internal/account/`、`LoginView.vue` 与 internal/desktopapp/app.go/前端/悬浮窗的账号相关增量；`PlatformBaseURL` 缺失时走默认、旧配置兼容。移除登录门禁即回到无账号旧行为。
 
 ## 后续
 P2 存储隔离（object key 加用户前缀 + 控制面签发预签名 URL，修 KI-2/KI-3）→ P3 管理员+注册开关（含 plus-ui 后台、管理入口按角色显隐）→ 设置页账号资料（改昵称/头像）→ P4 悬浮窗滑动开关+共享盘。

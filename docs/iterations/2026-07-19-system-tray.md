@@ -80,8 +80,8 @@ EasyShare 0.1.0
 | --- | --- |
 | 已完成 | 添加 getlantern/systray 依赖 |
 | 已完成 | 创建 tray.go：托盘初始化、图标、菜单和事件循环 |
-| 已完成 | 修改 main.go：添加 OnBeforeClose 拦截 |
-| 已完成 | 修改 app.go：添加 quitting 标志、ShowWindow、QuitApp 方法 |
+| 已完成 | 修改 main.go（当前窗口配置对应 internal/desktopapp/run.go）：添加 OnBeforeClose 拦截 |
+| 已完成 | 修改 internal/desktopapp/app.go：添加 quitting 标志、ShowWindow、QuitApp 方法 |
 | 已完成 | 修改前端 useEasyShare.ts：visibility 感知轮询降频 |
 | 已完成 | 构建验证：go test + npm test + wails build --nsis 全部通过 |
 | 待完成 | 手工验收（托盘图标、隐藏/恢复、退出流程） |

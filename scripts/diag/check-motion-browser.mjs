@@ -17,7 +17,7 @@ page.on('console', message => { if (message.type() === 'error') errors.push(mess
 const fixture = String.raw`
 const features = { knowledge:true, meeting:true, drive:true, shared:true, plugin:true };
 const testUser = { ...user, userId:'1876001234567890123', adminScope:'all', features };
-const api = window.go.main.App;
+const api = window.go.desktopapp.App;
 api.CurrentUser = () => Promise.resolve(testUser);
 api.Login = () => Promise.resolve(testUser);
 api.AdminPermissionMembers = () => Promise.resolve([{userId:'1876001234567890124',userName:'test',nickName:'测试成员',deptId:'101',deptName:'产品部',status:'0',...features,roleIds:[],roleNames:[],adminScope:'none'}]);
@@ -103,10 +103,10 @@ try {
   await page.locator('.nav-item').filter({hasText:'任务中心'}).click()
   await page.locator('.transfer-panel').waitFor()
   await page.evaluate(async () => {
-    const original = await window.go.main.App.GetSnapshot()
+    const original = await window.go.desktopapp.App.GetSnapshot()
     const tasks = Array.from({length:1000}, (_,index)=>({...original.tasks[0],id:'perf-'+index,fileName:'企业文件-'+index+'.pdf',status:'running',totalBytes:1000000,transferredBytes:(index%99)*10000,updatedAt:'2026-11-25T00:00:00Z'}))
     window.__motionTasks=tasks
-    window.go.main.App.GetSnapshot=()=>Promise.resolve(structuredClone({...original,tasks}))
+    window.go.desktopapp.App.GetSnapshot=()=>Promise.resolve(structuredClone({...original,tasks}))
     window.__motionEmit('core-event', JSON.stringify({type:'status.changed'}))
   })
   await page.locator('[data-task-id="perf-999"]').waitFor({state:'attached'})

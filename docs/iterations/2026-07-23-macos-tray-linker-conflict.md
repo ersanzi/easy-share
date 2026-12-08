@@ -65,10 +65,10 @@ clang: error: linker command failed with exit code 1
 | 文件 | 实际变更 |
 | --- | --- |
 | `tray.go` | 删除无平台标签、会让 Darwin 导入 systray 的实现 |
-| `tray_windows.go` | 承载 Windows 图标及完整 systray 菜单逻辑，行为保持不变 |
-| `tray_darwin.go` | 承载 macOS cgo 回调、状态 channel 同步和 PNG 嵌入 |
-| `tray_native_darwin.h/.m` | 新增不接管 AppDelegate/事件循环的 AppKit 状态栏 bridge |
-| `tray_platform_test.go` | 防止 Darwin 再次导入 systray，禁止 bridge 接管应用 delegate |
+| `internal/desktopapp/tray_windows.go` | 承载 Windows 图标及完整 systray 菜单逻辑，行为保持不变 |
+| `internal/desktopapp/tray_darwin.go` | 承载 macOS cgo 回调、状态 channel 同步和 PNG 嵌入 |
+| `internal/desktopapp/tray_native_darwin.h/.m` | 新增不接管 AppDelegate/事件循环的 AppKit 状态栏 bridge |
+| `internal/desktopapp/tray_platform_test.go` | 防止 Darwin 再次导入 systray，禁止 bridge 接管应用 delegate |
 | `scripts/build-mac.sh` | 按目标平台构建 Core；universal 使用 `lipo` 合并双架构 |
 | `frontend/src/composables/__tests__/useEasyShare.test.ts` | 补齐既有拖放逻辑需要的 Wails `OnFileDrop`/`OnFileDropOff` 测试桩 |
 | `docs/macos-port.md`、`docs/troubleshooting.md` | 更新平台结构、构建诊断和排障说明 |
@@ -94,7 +94,7 @@ go build -o build/bin/easyshare-core.exe ./cmd/core
 额外静态/交叉验证已通过：
 
 - Darwin arm64 与 amd64 的依赖图均不包含 `github.com/getlantern/systray`；
-- 两个架构均选中 `tray_darwin.go` 和 `tray_native_darwin.m`；
+- 两个架构均选中 `internal/desktopapp/tray_darwin.go` 和 `internal/desktopapp/tray_native_darwin.m`；
 - Darwin arm64、amd64 Core 均可用 `CGO_ENABLED=0` 交叉编译；
 - cgo 代码生成可识别 Objective-C bridge 与 Go 导出回调；
 - `scripts/build-mac.sh` 通过 Bash 语法检查；

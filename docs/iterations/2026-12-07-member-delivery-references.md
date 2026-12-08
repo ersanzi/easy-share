@@ -16,7 +16,7 @@
 
 ## 原生文件接口
 
-Microsoft.Web.WebView2 `1.0.3296.44` 的官方 NuGet 包中 `WebView2.h` 声明 `ICoreWebView2File` IID 为 `f2c19559-6bc1-4583-a757-90021be9afec`。AdditionalObjects 返回 IUnknown，须 QueryInterface 后取得路径。对应实现与非同址接口用例：`member_file_windows.go` · `memberWebViewFilePath`、`member_file_windows_test.go` · `TestNativeFilePathQueriesTheFileInterface`。此检查不能代替真正的文件拖放验收。
+Microsoft.Web.WebView2 `1.0.3296.44` 的官方 NuGet 包中 `WebView2.h` 声明 `ICoreWebView2File` IID 为 `f2c19559-6bc1-4583-a757-90021be9afec`。AdditionalObjects 返回 IUnknown，须 QueryInterface 后取得路径。对应实现与非同址接口用例：`internal/desktopapp/member_file_windows.go` · `memberWebViewFilePath`、`internal/desktopapp/member_file_windows_test.go` · `TestNativeFilePathQueriesTheFileInterface`。此检查不能代替真正的文件拖放验收。
 
 ## 微信接收链路的当前证据
 

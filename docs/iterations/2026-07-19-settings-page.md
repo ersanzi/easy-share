@@ -40,7 +40,7 @@
 
 | 状态 | 任务 |
 | --- | --- |
-| 待完成 | Go：app.go 添加 GetSettings / SaveSettings / SelectReceiveDirectory |
+| 待完成 | Go：internal/desktopapp/app.go 添加 GetSettings / SaveSettings / SelectReceiveDirectory |
 | 待完成 | 前端：SettingsPanel.vue 组件 |
 | 待完成 | 前端：App.vue 导航与视图切换 |
 | 待完成 | 前端：core.ts 绑定适配 |

@@ -51,7 +51,7 @@
 - 内置插件源码迁入插件工程：`//go:embed all:plugins/clipboard` + `plugin.EnsureBuiltinFS(id, fsys)`（`EnsureBuiltin` 重构为逐目录复用同一逻辑）；`assets/builtin-plugins/` 删除——单一事实源，无同步拷贝。拆分计划补例外记录（见 plans 文档）
 - `internal/clipboard`：`AddOnChange` 多订阅（原 SetOnChange 单槽被面板占用会顶掉 Wails 事件）、`Stats()` 分类计数、新能力 `clipboard.stats`
 - `assets/sdk/eshare.js` 双通道：iframe（window.parent postMessage，原路径不变）+ 原生面板（WebView2 `chrome.webview.postMessage`，**必须发 JSON 字符串**——go-webview2 的 `TryGetWebMessageAsString` 不收对象，发对象直接 E_INVALIDARG；WKWebView script handler）；新增 `eshare.clipboard.stats`、`eshare.window.dismiss()/onShown()`
-- 快捷面板：`panel_surface.go`（消息协议解析/事件脚本/loopback 静态服务——复用 `a.AssetHandler()` mux 起 `127.0.0.1:0`，插件页绝对路径全部兼容）+ `panel_windows.go`（Win32+WebView2，独立线程同悬浮窗模型；热键在面板线程注册；Win+V → Win+Shift+V → Ctrl+Shift+V → Alt+V 回退链）+ `panel_darwin.go/.m/.h`（NSPanel+WKWebView，Carbon RegisterEventHotKey ⌘⇧V，dispatch 主队列模式同托盘）+ `panel_other.go`（no-op）
+- 快捷面板：`internal/desktopapp/panel_surface.go`（消息协议解析/事件脚本/loopback 静态服务——复用 `a.AssetHandler()` mux 起 `127.0.0.1:0`，插件页绝对路径全部兼容）+ `internal/desktopapp/panel_windows.go`（Win32+WebView2，独立线程同悬浮窗模型；热键在面板线程注册；Win+V → Win+Shift+V → Ctrl+Shift+V → Alt+V 回退链）+ `internal/desktopapp/panel_darwin.go/.m/.h`（NSPanel+WKWebView，Carbon RegisterEventHotKey ⌘⇧V，dispatch 主队列模式同托盘）+ `internal/desktopapp/panel_other.go`（no-op）
 - 自动粘贴：面板内成功 `clipboard.write` = 选中 → 收起 → 80ms 后 `SetForegroundWindow` 切回唤起前窗口 → **焦点确认切回才注入 Ctrl+V**（切不回宁可不粘）；目标为本进程窗口时跳过
 - macOS 剪切板监听（批次 3 项）：`listener_darwin.go` + `clipboard_darwin.m`——NSPasteboard changeCount 800ms 轮询、文件>图片>文本优先级与 Windows 对齐、TIFF→PNG、回写三类型；`listener_other.go` 收窄为非 win/darwin
 
@@ -67,7 +67,7 @@
 用户看到「内置功能，不可卸载」后明确：**插件的核心价值就是可安装可卸载**，剪切板不应例外——推翻了「内置永不消失」的旧约定（那是插件系统立项时的过桥决策）。同屏还抓到一个真 bug：有 6 条记录时空态仍然显示。
 
 - **改造**：`SeedPlugin`（`internal/plugin/install.go`）取代内置分发——首启把 embed 里的插件落成**普通插件**（登记 builtin=false），之后更新走商城（含权限确认）；`plugins-seeded.json` 记录种子标记，**卸载后不复活**（删掉标记里的 ID 可重新种子）。历史 builtin 登记自动降级迁移，迁移那一次若 embed 版本更新则原地重写（兑现老版本「随宿主分发即升级」的承诺，此后交还商城）
-- **随插件生死**：录制服务与快捷面板不再无条件启动——`syncClipboardSurface`（`panel_surface.go`）按插件在场+启用状态对齐：卸载/禁用 → 停录制、销毁面板、释放热键；安装/启用 → 反向恢复。剪切板服务 Start/Stop 重构为可重入（lifeMu+running，stopCh 在重启时复位）；面板 startPanel 幂等（panelAlive 原子标记）、stopPanel 三平台实现（win: PostMessage 销毁线程；darwin: easyshare_panel_stop 注销热键收窗）
+- **随插件生死**：录制服务与快捷面板不再无条件启动——`syncClipboardSurface`（`internal/desktopapp/panel_surface.go`）按插件在场+启用状态对齐：卸载/禁用 → 停录制、销毁面板、释放热键；安装/启用 → 反向恢复。剪切板服务 Start/Stop 重构为可重入（lifeMu+running，stopCh 在重启时复位）；面板 startPanel 幂等（panelAlive 原子标记）、stopPanel 三平台实现（win: PostMessage 销毁线程；darwin: easyshare_panel_stop 注销热键收窗）
 - **空态 bug**：`.empty { display:flex }` 压过 `hidden` 属性的 UA 默认 `display:none`，导致有记录时空态仍显示——补 `.empty[hidden] { display:none }`
 - **发布**：clipboard 2.0.1 已上架商城（publish-plugin.ps1，匿名清单验证通过）——「卸载 → 插件中心重装」全链路可走
 - 踩坑记录：Go map 值类型——`e = m.entries[id]` 改副本不写回，降级静默不落盘（首验 registry 仍 builtin=true 即此因）

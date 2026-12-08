@@ -46,9 +46,9 @@ try {
   report.checks.push('管理六区可到达，各区主操作可见')
   await page.getByRole('button', { name: '历史记录', exact: true }).click()
   await page.evaluate(() => {
-    const original = window.go.main.App.MemberHistory
+    const original = window.go.desktopapp.App.MemberHistory
     window.__memberQueryProof = []
-    window.go.main.App.MemberHistory = (...args) => { window.__memberQueryProof.push(args); return original(...args) }
+    window.go.desktopapp.App.MemberHistory = (...args) => { window.__memberQueryProof.push(args); return original(...args) }
   })
   await page.locator('.member-history-table').waitFor()
   await capture('history.png')

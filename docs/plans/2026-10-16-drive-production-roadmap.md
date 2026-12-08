@@ -98,7 +98,7 @@
 >
 > ### 生产路径已接入 CAS + 冲突副本（2026-10-16 晚）
 >
-> 上表“接口已支持”与“客户端已接线”之间的最后一段空档已补上：`app.go` 两处生产上传
+> 上表“接口已支持”与“客户端已接线”之间的最后一段空档已补上：`internal/desktopapp/app.go` 两处生产上传
 > （单文件/文件夹）与 `spacedav` 写路径全部改为**先取版本 → 上传带回版本**。
 > 版本冲突时按切片 3 的固定规则自动落 `原名 (冲突副本).ext`（占用则递增），**双方内容都保留**，
 > 不弹窗、不覆盖。配额/权限/网络错误不做改名重试，原样返回。
@@ -219,13 +219,13 @@
 
 ### 切片 3 进展（2026-10-17 收尾：四条规则全齐）
 
-- ✅ **本地改 + 远端改**：生产上传路径（`app.go` 与 `spacedav`）已全部接 CAS；
+- ✅ **本地改 + 远端改**：生产上传路径（`internal/desktopapp/app.go` 与 `spacedav`）已全部接 CAS；
   版本冲突自动落 `原名 (冲突副本).ext`，双方内容保留。
 - ✅ **移动/改名目标已存在**：`spacedav.Rename` 识别服务端的“目标位置已有同名文件”拒绝，
   重新列举后自动落到 `新名 (冲突副本).ext`，双方内容保留。
 - ✅ **远端新建 vs 本地已有、内容相同**（2026-10-17）：`sameContentOnRemote` 按内容 MD5 判等，
   命中即「认作同一文件」直接成功——消灭「两份逐字节相同的文件」现象。
-  三处落地（app.go 单文件/文件夹、spacedav PUT）；**存疑一律按冲突处理**
+  三处落地（internal/desktopapp/app.go 单文件/文件夹、spacedav PUT）；**存疑一律按冲突处理**
   （远端无哈希/本地读失败 → 建副本），代价不对称。
 - ✅ **内容不同**：保双方，落冲突副本（既有 `conflictObjectKey`）。
 - 哈希来源：`FileVo.contentMd5`（切片 6 的 `md5_reliable='client'` 整文件读算）。
@@ -296,7 +296,7 @@
 >
 > **进展（2026-10-16 晚）**：第 1–4 步**已全部落地并真机跑通**
 > （`internal/cfapi` + `internal/cfmount`，含 fetch 回调与按需拉取）。
-> **接入 `app.go` 前自查拦下一个数据丢失缺陷（KI-14）**：切片叫「只读占位符」，
+> **接入 `internal/desktopapp/app.go` 前自查拦下一个数据丢失缺陷（KI-14）**：切片叫「只读占位符」，
 > 但那个「只读」**没有任何执行层依托**——cfapi 只注册读回调，占位符又是
 > `FILE_ATTRIBUTE_NORMAL`。实测用户编辑**成功**、改动**不上传**、
 > 重建一旦正常跑就**被覆盖成 0 字节**。已修：占位符打 `FILE_ATTRIBUTE_READONLY`，
@@ -317,7 +317,7 @@
 
 > ### 切片 5 接入生产（2026-10-17）
 >
-> 上面这些机制此前**没有任何生产代码调用**。本轮接上：`cfmount_app_windows.go`
+> 上面这些机制此前**没有任何生产代码调用**。本轮接上：`internal/desktopapp/cfmount_app_windows.go`
 > 在登录后把 CfApi 同步根挂到 `数据根/cloud-drive/personal`，与 WebDAV 盘**并列共存**
 > （同一份内容两种呈现，不抢「此电脑」条目）。
 >
@@ -328,7 +328,7 @@
 > | 定期同步 | 5 分钟 `Mount.Sync`（可重复 + 幽灵清理） |
 > | 降级 | `cfapi.Available()` 假则跳过（Win10 1709 之前）；任何失败只记日志不拦登录 |
 > | 前端 | 网盘页「本地挂载」按钮 → `OpenCfapiFolder`；未挂载隐藏 |
-> | 非 Windows | `cfmount_app_other.go` 空壳 |
+> | 非 Windows | `internal/desktopapp/cfmount_app_other.go` 空壳 |
 >
 > **仍未做**：GUI 观察（资源管理器里的实际外观）、真实云端大文件端到端、
 > 第 7 步本地元数据表、pin/unpin 与释放空间、异步取数。
@@ -392,7 +392,7 @@
 
 > **已完成（2026-10-17）**：`internal/driveerr` 新增 10 个稳定业务码 +
 > `Classify`（从具体到一般：业务语义 → 传输层 → 本地 IO）；
-> `Task` 加 `ErrorCode` / `SystemCode`；`app.go` 的 `failTask` 统一写三件套
+> `Task` 加 `ErrorCode` / `SystemCode`；`internal/desktopapp/app.go` 的 `failTask` 统一写三件套
 > 替换 6 处裸失败；前端 `formatErrorDetail` 悬停透出两个码。
 > 详见 [`iterations/2026-10-17-快速开发-切片收尾.md`](../iterations/2026-10-17-快速开发-切片收尾.md)。
 

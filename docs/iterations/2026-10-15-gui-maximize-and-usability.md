@@ -11,7 +11,7 @@
 - 无边框窗口（Frameless）此前只有最小化/关闭，无最大化能力。
 - 标题栏新增「最大化/还原」按钮（`.window-controls`，最小化与关闭之间；macOS 沿用原生红绿灯自动隐藏），图标随 `WindowIsMaximised()` 状态切换。
 - 拖拽区（`.drag-region`）支持双击切换最大化/还原。
-- 仅改 `frontend/src/App.vue`，样式复用 `.win-btn`，main.go 窗口选项未动。
+- 仅改 `frontend/src/App.vue`，样式复用 `.win-btn`，main.go（当前窗口配置对应 internal/desktopapp/run.go） 窗口选项未动。
 
 ### 2. 统一确认对话框（替换原生 window.confirm）
 

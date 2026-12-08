@@ -172,7 +172,7 @@ WPS 的 `startpagerecent.xml` 同时存 `fileId` 与 `cloudPath`，`to_delete_fi
 
 `to_delete_files` 的字段是决定性的：`filePath` + `parentId` + `lastModify` + `fileSize` + `owner` 全部保留。这说明 WPS 的删除是**软删 + 原位置快照**，还原时直接按快照恢复，不需要推测路径。
 
-EasyShare 当前 `CloudDelete`（`app.go:1331`）调用 `client.Delete` 直删对象，`deploy/ruoyi-db/easyshare-file.sql` 注释也写明"回收站/版本态字段留待后续切片（届时加列，不本切片）"。
+EasyShare 当前 `CloudDelete`（`internal/desktopapp/app.go:1331`）调用 `client.Delete` 直删对象，`deploy/ruoyi-db/easyshare-file.sql` 注释也写明"回收站/版本态字段留待后续切片（届时加列，不本切片）"。
 
 **判断：这是当前最大的产品缺口，也是 P1 第一优先。** 与 Cloudreve 对标的 P1 结论（回收站/版本）完全一致，两份独立对标指向同一处——说明这不是某家产品的偏好，是文件产品的通识门槛。
 
@@ -190,7 +190,7 @@ EasyShare 当前完全没有这两者，且 `CloudFile`（`types/core.ts:59`）�
 
 `batch_upload_table`（一次性上传，有 `state` 状态机和 `errorInfo`）与 `sync_assistant_table`（同步，有 `syncParentTaskId` 父子层级 + `completeSize/fileSize` 进度 + `roamingLocalPath` 漫游路径）是**两张表两套模型**。
 
-EasyShare 当前 `CloudUpload(targetDir)` / `CloudUploadFolder(targetDir)` / `CloudUploadPaths(paths)`（`app.go:1150-1317`）三条入口最终都收敛到同一个 `Upload` 方法，Upload Session（`internal/drive/upload_session.go`）也只有一种会话形态。
+EasyShare 当前 `CloudUpload(targetDir)` / `CloudUploadFolder(targetDir)` / `CloudUploadPaths(paths)`（`internal/desktopapp/app.go:1150-1317`）三条入口最终都收敛到同一个 `Upload` 方法，Upload Session（`internal/drive/upload_session.go`）也只有一种会话形态。
 
 **判断：当前收敛是对的，不应现在拆开。** 消费级桌面阶段没有自动同步需求（阶段 5CfAPI 才是），过早引入父子任务树会让 UI 和持久化复杂化。**记录此差异，作为阶段 5 的输入。**
 
@@ -206,7 +206,7 @@ EasyShare 的 `es_file` 当前只有 `file_size`，无版本列；`Object` 结�
 
 `sync_assistant_table` 同时有 `errorCode`（业务码）+ `errorMsg`（人读文本）+ `winErrorCode`（系统码）；`recentfile.cloudfile_not_uploaded` 有 `errorCode` + `errorMsg`；`batch_upload_table` 有 `errorCode` + `errorInfo`。
 
-EasyShare 的任务错误目前通过 `a.reportError(ctx, err)`（`app.go` 各Cloud 方法）写日志，前端只看到失败/成功二元状态。
+EasyShare 的任务错误目前通过 `a.reportError(ctx, err)`（`internal/desktopapp/app.go` 各Cloud 方法）写日志，前端只看到失败/成功二元状态。
 
 **判断：低成本高回报。** Cloudreve 对标 §3.6 已提出统一任务模型，本篇补充了 WPS 的具体做法——错误三件套（业务码 + 人读文本 + 系统码）是最低标准，不需要等统一任务模型落地就能加。
 

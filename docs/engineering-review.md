@@ -12,9 +12,9 @@
 
 | 员工动作 | 唯一责任 | 当前入口与重要约束 |
 | --- | --- | --- |
-| 登录、刷新身份、调部门 | 控制面裁决，桌面保存当前会话 | app_account_session.go / app_account.go；迟到结果不能覆盖新账号 |
-| 部门/项目维护文档 | 空间准入＋文件角色＋稳定身份 | app_cloud.go / DriveScope / FileRoleService；文件授权不能绕过空间撤权 |
-| 拖入/下载/恢复文件 | 执行器＋耐久任务＋不可变正文发布 | app_cloud_transfer.go / app_task_resume.go / internal/task；完成必须有提交事实 |
+| 登录、刷新身份、调部门 | 控制面裁决，桌面保存当前会话 | internal/desktopapp/app_account_session.go / internal/desktopapp/app_account.go；迟到结果不能覆盖新账号 |
+| 部门/项目维护文档 | 空间准入＋文件角色＋稳定身份 | internal/desktopapp/app_cloud.go / DriveScope / FileRoleService；文件授权不能绕过空间撤权 |
+| 拖入/下载/恢复文件 | 执行器＋耐久任务＋不可变正文发布 | internal/desktopapp/app_cloud_transfer.go / internal/desktopapp/app_task_resume.go / internal/task；完成必须有提交事实 |
 | 此电脑打开和编辑 | Core/云盘能力的平台适配 | cfapi/cfmount/spacedav；保留文件身份、按需读取和受保护目录 |
 | 发给同事 | 成员投递或 LAN 的明确传输通道 | internal/delivery / internal/transfer；完整落位与失败可追踪 |
 | 知识问答、会议 | Python 管线与文本引擎 | knowledge / engine；向模型发送和返回正文前都检查当前权限 |

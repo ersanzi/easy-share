@@ -9,8 +9,8 @@
 ## 实现
 
 - `internal/account/display.go` · `DisplayName`：trim昵称优先，空昵称用账号名，稳定空间仍绑定UserID。
-- `app_account_refresh.go` · `commitAccountProfile`：资料世代及会话对象守卫，同账号更新不替换挂载授权会话；旧结果不能复活注销状态。
-- `cfmount_label_windows.go` · `refreshNativeSpaceLabel`：只重标原根，不重建CFAPI/NTFS/pending。
+- `internal/desktopapp/app_account_refresh.go` · `commitAccountProfile`：资料世代及会话对象守卫，同账号更新不替换挂载授权会话；旧结果不能复活注销状态。
+- `internal/desktopapp/cfmount_label_windows.go` · `refreshNativeSpaceLabel`：只重标原根，不重建CFAPI/NTFS/pending。
 - `internal/namespace/namespace_windows.go` · `Register`：MyComputer磁贴和Desktop同级导航共用同CLSID及原根，对称清理。
 - `internal/shellroot/register_windows.go` · `Register`：WinRT完整提供方展示登记；普通退出只disconnect，可见品牌入口撤销，禁止破坏性注销。
 - `internal/shellroot/navigation_windows.go` · `SuppressGeneratedNavigation`：只撤自动生成的重复节点，保留提供方登记。
@@ -19,8 +19,8 @@
 - `internal/shellstatus/property_windows.go` · `Apply`：独立COM线程写真实volatile传输活动/进度并通知Shell。
 - `internal/explorerview/watcher_windows.go` · `Start`：本云盘默认详细列表、同目录两入口布局恢复及独立首开窄高；用户其他目录不改。
 - `internal/explorerview/migration_windows.go` · `migrateDefaultStatusColumn`：只迁移本程序早期五列默认文字状态列，保留列宽/自定义布局。
-- `desktop_pet_windows.go` · `newDesktopPet`：常驻原生圆角96×64DIP宠物，位置记忆，悬停展开面板，双击固定的是面板而非位置。
-- `tray_hover_windows.go` · `handleDroppedObjects`：保留WebView附加File对象取得真实路径和原服务器上传链路，后台只投递快照，面板收起不取消任务。
+- `internal/desktopapp/desktop_pet_windows.go` · `newDesktopPet`：常驻原生圆角96×64DIP宠物，位置记忆，悬停展开面板，双击固定的是面板而非位置。
+- `internal/desktopapp/tray_hover_windows.go` · `handleDroppedObjects`：保留WebView附加File对象取得真实路径和原服务器上传链路，后台只投递快照，面板收起不取消任务。
 
 ## 根因与兼容
 
@@ -35,10 +35,10 @@
 ## 实际验证
 
 - 完整Go回归通过；相关go vet与差异格式通过，前端83用例/13文件、vue-tsc/Vite、Core及Wails候选构建通过。全局剪贴板旧unsafe.Pointer告警未改。
-- `desktop_pet_gui_windows_test.go` · `TestDesktopPetIsolatedGUI`：真实鼠标悬停/跨面板/离开收起/双击固定/固定后拖动/解除/正常销毁通过。
-- `cloud_state_gui_windows_test.go` · `TestCloudStateExplorerIsolatedGUI`：真实CFAPI占位、绿勾/云朵/未提交同步箭头与行内进度，两入口实际点击及同级层级通过；失败文件不刷绿。失败标志回读通过，独立红色错误图标在Server2022未单独保证。
-- `account_binding_live_windows_test.go` · `TestLiveAccountNicknameBinding`：两专用服务器账号A→B→A、改昵称前后根/会话/NTFS身份保持、旧回调拒绝、两处Explorer真实点击通过。专用账号已核实后删除，原管理员会话恢复。
-- `cfmount_cache_gui_windows_test.go` · `TestLiveCacheThisPCIsolated`：真实服务器隔离根新建/编辑/粘贴/拖入/导出/全文回读/两次独立提供方重启通过；测试项按身份清理。
+- `internal/desktopapp/desktop_pet_gui_windows_test.go` · `TestDesktopPetIsolatedGUI`：真实鼠标悬停/跨面板/离开收起/双击固定/固定后拖动/解除/正常销毁通过。
+- `internal/desktopapp/cloud_state_gui_windows_test.go` · `TestCloudStateExplorerIsolatedGUI`：真实CFAPI占位、绿勾/云朵/未提交同步箭头与行内进度，两入口实际点击及同级层级通过；失败文件不刷绿。失败标志回读通过，独立红色错误图标在Server2022未单独保证。
+- `internal/desktopapp/account_binding_live_windows_test.go` · `TestLiveAccountNicknameBinding`：两专用服务器账号A→B→A、改昵称前后根/会话/NTFS身份保持、旧回调拒绝、两处Explorer真实点击通过。专用账号已核实后删除，原管理员会话恢复。
+- `internal/desktopapp/cfmount_cache_gui_windows_test.go` · `TestLiveCacheThisPCIsolated`：真实服务器隔离根新建/编辑/粘贴/拖入/导出/全文回读/两次独立提供方重启通过；测试项按身份清理。
 - 本机正式运行版：真实从“此电脑”进入，直接根目录右键新建/编辑/粘贴/Explorer Ctrl拖入、服务器全文回读及默认300秒自动回收通过；不是子目录替代。
 - 实際运行宠物固定面板真实Explorer Ctrl拖入通过，Core为cloud_upload/completed、同正式根回读、源文件保留。
 - 最终正常托盘退出/更新/重启后宠物与同账号入口恢复，无凭据重输；独立正式云盘窗口556×696窄高，原生状态列可见。

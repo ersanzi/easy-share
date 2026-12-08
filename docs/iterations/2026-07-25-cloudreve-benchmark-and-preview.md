@@ -77,7 +77,7 @@ WebView 的 `<img>`/`<iframe>` 资源请求无法通过 Wails 绑定附加 Beare
 ### Desktop/Wails
 
 - `internal/desktop/client.go`：请求预览描述并补全 Core 相对内容 URL。
-- `app.go`：导出 `CloudPreview`。
+- `internal/desktopapp/app.go`：导出 `CloudPreview`。
 - `frontend/wailsjs/go/`：重新生成 TypeScript 绑定。
 
 ### 前端

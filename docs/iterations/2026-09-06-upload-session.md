@@ -33,7 +33,7 @@
 | `DriveController`（扩展） | `/upload-session/create|part|complete|abort` 四端点 |
 | `internal/drive/upload_session.go`（新） | SessionStore（指纹=空间+路径+大小+mtime，原子写）/ createSession/presignSessionPart/completeSession/abortSession / 分片循环（跳过已完成分片、逐片落盘快照、分片重试 3 次退避）/ 幂等 Complete |
 | `internal/drive/upload.go` | UploadFile 大小分流（≥32MB 走会话） |
-| `app.go` | driveClient 装配 SessionStore（`%LOCALAPPDATA%\EasyShare\upload-sessions`） |
+| `internal/desktopapp/app.go` | driveClient 装配 SessionStore（`%LOCALAPPDATA%\EasyShare\upload-sessions`） |
 
 **踩坑两条**：① AWS SDK v2 的 Complete 请求体是 `multipartUpload(CompletedMultipartUpload)`
 （不是 `completedMultipartUpload`，也非 `MultipartUpload` 类型——javap 查证）；

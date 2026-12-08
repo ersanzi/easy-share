@@ -23,6 +23,21 @@ Windows 本地完整构建与 CI 共用 `scripts/check-windows-product-version.p
 
 ## 2. 日常开发
 
+### 目录与开发入口
+
+```text
+main.go                       嵌入 frontend/dist，调用 desktopapp.Run
+internal/desktopapp/           桌面 App、Wails 配置、平台实现和同包测试
+  run.go                      窗口配置、绑定、启动与退出事件
+internal/desktop/             Core 客户端与子进程管理
+cmd/core/main.go               Core 组装入口
+internal/api/、task/、drive/…   Core 与共享能力
+assets/、plugins/、build/       素材、插件种子、平台构建资源
+frontend/                     Vue 源码、前端构建资源与生成绑定
+```
+
+Wails 命令仍从仓库根运行，桌面测试按 `./internal/desktopapp` 定位。资源目录保留原址，通过 `assets/embed.go`、`plugins/embed.go` 和 `build/assets_windows.go` / `build/assets_darwin.go` 向桌面包提供 SDK、插件与图标；`frontend/embed.go` 嵌入原生表面共用的 `src/style.css`，生产 UI 由根 `main.go` 嵌入。这样满足 `//go:embed` 不允许跨父目录的规则，无需复制素材或另建资源框架。
+
 ### 启动桌面开发模式
 
 ```powershell
@@ -69,10 +84,10 @@ go test -p 1 ./...
 ```powershell
 $env:CC = 'D:\Develop\mingw64\bin\gcc.exe'
 $env:CGO_ENABLED = '1'
-go test -race -ldflags=-linkmode=external -p 1 -count=1 ./internal/task ./internal/api ./internal/desktop .
+go test -race -ldflags=-linkmode=external -p 1 -count=1 ./internal/task ./internal/api ./internal/desktop ./internal/desktopapp
 ```
 
-环境变量仅对当前终端进程生效。2026-12-05 上述四包实际执行后有 179 个顶层测试通过、12 个 opt-in/权限测试跳过，没有竞态报告；不是完整仓库的 race 验收。独立安全程序和故意竞态程序分别退出 0 与 66，证明检测器运行，证据在 `build/evidence/race-runtime-20261205/diagnosis.md` 与 `build/evidence/nps-2026-12-04/go-race-final-20261205-summary.json`。独立 `go build` 探针还需要 `-w`，不能把它的调试节限制推广成 `go test` 的必需参数。
+环境变量仅对当前终端进程生效。2026-12-05 对当时的四包（桌面测试当时位于根包，现为 internal/desktopapp）实际执行后有 179 个顶层测试通过、12 个 opt-in/权限测试跳过，没有竞态报告；该历史结果不是本次目录迁移或完整仓库的 race 验收。独立安全程序和故意竞态程序分别退出 0 与 66，证明检测器运行，证据在 `build/evidence/race-runtime-20261205/diagnosis.md` 与 `build/evidence/nps-2026-12-04/go-race-final-20261205-summary.json`。独立 `go build` 探针还需要 `-w`，不能把它的调试节限制推广成 `go test` 的必需参数。
 
 ### 活栈测试（真实控制面 + PostgreSQL + RustFS）★ **发现契约类缺陷的唯一手段**
 
@@ -221,21 +236,21 @@ Windows 正在运行的 EXE 可能被锁定，因此构建前先退出桌面和 
 | 要修改的内容 | 首选入口 | 同步检查 |
 | --- | --- | --- |
 | Core API | `internal/api/server.go` | `internal/desktop/client.go`、API 测试、架构文档 |
-| 启动/退出顺序 | `app.go`、`cmd/core/main.go`、`internal/api/server.go` | `drive_lifecycle_test.go`、前端退出测试 |
+| 启动/退出顺序 | `internal/desktopapp/run.go`、`internal/desktopapp/app.go`、`cmd/core/main.go`、`internal/api/server.go` | `internal/api/drive_lifecycle_test.go`、桌面同包测试、前端退出测试 |
 | 网络驱动器 | `internal/drive` | Windows 集成测试、故障排查文档 |
 | 配置字段 | `internal/config/config.go` | 验证、默认值、兼容迁移、README |
 | 设备发现 | `internal/discovery` | UDP 端口、防火墙、双机验收 |
 | 文件传输 | `internal/transfer`、`internal/task` | 路径安全、中断、重名和大文件测试 |
 | 对象存储数据面 | internal/cloud/objectstore | RustFS adapter、错误分类、opt-in 一致性测试、ADR-0006 |
-| Wails Go 方法 | `app.go` | `frontend/src/services/core.ts`、重新生成 bindings |
+| Wails Go 方法 | `internal/desktopapp/app.go` | `frontend/src/services/core.ts`、重新生成 bindings |
 | 前端状态流 | `frontend/src/composables/useEasyShare.ts` | composable 测试、Core 退出后禁止轮询 |
 | UI/样式 | `frontend/src/components`、`style.css` | 组件测试、窗口尺寸、中文显示 |
-| 日志 | `internal/logging`、`app.go`、`cmd/core/main.go` | 敏感信息、轮转、troubleshooting 文档 |
+| 日志 | `internal/logging`、`internal/desktopapp/app.go`、`cmd/core/main.go` | 敏感信息、轮转、troubleshooting 文档 |
 | 安装包 | `build/windows/installer/project.nsi`、`wails.json` info 字段 | 双进程部署、卸载清理、版本号、NSIS PATH |
 
 ## 5. 生成文件与禁止事项
 
-- `frontend/wailsjs` 由 Wails 生成；增加或删除 `App` 导出方法后运行 `wails dev` 或 `wails build`，不要手改绑定。
+- `frontend/wailsjs` 由 Wails 生成；增加或删除 `App` 导出方法后运行 `wails generate module`（或 `wails dev` / `wails build`），不要手改绑定。桌面包迁移后命名空间为 `desktopapp.App`，生成文件位于 `frontend/wailsjs/go/desktopapp`；同步检查 `frontend/src/services/core.ts`、`frontend/src/types/core.ts` 与预览替身。
 - `frontend/dist`、`build/bin` 是构建产物，不作为源码维护。
 - 不要提交 `%LOCALAPPDATA%\EasyShare\config.json`，其中包含 Token 和密码。
 - 不要通过修改 `BasicAuthLevel=2` 来“修复”映射；当前 Digest 认证就是为了兼容默认策略。

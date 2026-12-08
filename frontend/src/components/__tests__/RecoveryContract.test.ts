@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 const bridge = vi.hoisted(() => ({ RetryTask: vi.fn(), KnowledgeRetryJob: vi.fn() }))
-vi.mock('../../../wailsjs/go/main/App', async original => ({ ...await original<object>(), ...bridge }))
+vi.mock('../../../wailsjs/go/desktopapp/App', async original => ({ ...await original<object>(), ...bridge }))
 import { core } from '../../services/core'
 beforeEach(() => vi.clearAllMocks())
 describe('恢复 Core 契约', () => {

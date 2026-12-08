@@ -44,10 +44,10 @@ internal/namespace/
 
 internal/config/config.go  # DefaultConfigPath() 跨平台路径
 
-tray_windows.go        # //go:build windows — systray 菜单 + icon.ico
-tray_darwin.go         # //go:build darwin  — cgo 回调、状态同步 + trayicon.png
-tray_native_darwin.h   # AppKit bridge 接口
-tray_native_darwin.m   # NSStatusItem/NSMenu；不定义 AppDelegate、不启动事件循环
+internal/desktopapp/tray_windows.go        # //go:build windows — systray 菜单 + icon.ico
+internal/desktopapp/tray_darwin.go         # //go:build darwin  — cgo 回调、状态同步 + trayicon.png
+internal/desktopapp/tray_native_darwin.h   # AppKit bridge 接口
+internal/desktopapp/tray_native_darwin.m   # NSStatusItem/NSMenu；不定义 AppDelegate、不启动事件循环
 ```
 
 托盘必须按平台完整隔离，而不能只拆分图标。`getlantern/systray` 保留为 Windows 依赖；它的 Darwin 实现会自定义 `AppDelegate` 并接管 `NSApp` 事件循环，与 Wails v2.13.0 不兼容。
@@ -163,7 +163,7 @@ macOS 用 LaunchAgent 替代 Windows 注册表 Run 键。在 `~/Library/LaunchAg
 | --- | --- |
 | Windows 上 `wails build -platform darwin` 失败 | 预期行为——macOS 版必须在 Mac 上构建（WebKit/CGO） |
 | Mac 上 `go build` 报 fsutil/namespace/desktop 未定义 | 确认这些包有 `_darwin.go` 文件且带 `//go:build darwin` 标签 |
-| clang/ld 报 `duplicate symbol ... AppDelegate` | Wails 与会接管应用生命周期的 Darwin 托盘库同时进入了二进制。运行 `go list -deps . \| grep getlantern/systray`，当前实现应无输出；macOS 托盘必须使用 `tray_native_darwin.m`，不能再次导入 systray |
+| clang/ld 报 `duplicate symbol ... AppDelegate` | Wails 与会接管应用生命周期的 Darwin 托盘库同时进入了二进制。运行 `go list -deps . \| grep getlantern/systray`，当前实现应无输出；macOS 托盘必须使用 `internal/desktopapp/tray_native_darwin.m`，不能再次导入 systray |
 | 绑定生成反复显示 `Not found: time.Time` | Wails v2.13.0 的非致命绑定生成提示；继续看末尾是否出现 `Done` 以及真正的 clang/Go/Vite `ERROR`，不要把它误判为链接失败 |
 | universal `.app` 中 Core 无法启动或报架构不兼容 | 用 `lipo -info build/bin/easyshare-core` 检查是否同时包含 arm64/x86_64；必须通过新版 `scripts/build-mac.sh` 构建，不能手工塞入宿主单架构 Core |
 | Finder 不挂载 WebDAV | 确认 Core 已启动且 WebDAV 端口可达；`curl http://127.0.0.1:19080/` 验证；查看 osascript 报错 |

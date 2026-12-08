@@ -50,8 +50,8 @@ Wails v2.13.0 提供：
 
 | 文件 | 变更 |
 | --- | --- |
-| `main.go` | `options.App` 增加 `DragAndDrop: &options.DragAndDrop{EnableFileDrop: true}` |
-| `app.go` | 新增绑定方法 `ProcessDroppedFiles(paths) FilesDroppedEvent`（`os.Stat` 过滤目录、返回文件列表与忽略数）；**不**在 Go 端注册 `runtime.OnFileDrop`（无效） |
+| `main.go`（当前窗口配置对应 `internal/desktopapp/run.go`） | `options.App` 增加 `DragAndDrop: &options.DragAndDrop{EnableFileDrop: true}` |
+| `internal/desktopapp/app.go` | 新增绑定方法 `ProcessDroppedFiles(paths) FilesDroppedEvent`（`os.Stat` 过滤目录、返回文件列表与忽略数）；**不**在 Go 端注册 `runtime.OnFileDrop`（无效） |
 | `frontend/src/composables/useEasyShare.ts` | 引入 JS `OnFileDrop/OnFileDropOff`；`onMounted` 注册监听、回调走 Go 过滤；新增 `droppedFiles`/`skippedDirs`/`dropSending` 状态、`handleFilesDropped`/`sendDropped`/`cancelDrop` 并暴露 |
 | `frontend/src/types/core.ts` | 新增 `DroppedFiles` 接口 |
 | `frontend/src/services/core.ts` | 新增 `processDroppedFiles` 绑定 |
@@ -83,7 +83,7 @@ Wails v2.13.0 提供：
 
 - **拖入完全无反应（本次根因）**：检查是不是只在 Go 端调了 `runtime.OnFileDrop`。它只是 `EventsOn("wails:file-drop")`，**不会注册 WebView 的 DOM `drop` 监听器**，所以永远不会触发。必须由**前端** `import { OnFileDrop } from '.../wailsjs/runtime/runtime'` 并调用 `OnFileDrop(cb, useDropTarget)` 来注册 DOM 监听。
 - **确认链路是否通**：拖入后看 `desktop.log` 是否出现 `file drop: N file(s), M dir(s) skipped`。有 → Go 绑定 `ProcessDroppedFiles` 被调到，问题在前端状态/浮层渲染；无 → DOM 监听没注册（回到上一条）或 `EnableFileDrop` 未生效。
-- **`EnableFileDrop` 未生效**：确认 `main.go` 有 `DragAndDrop: &options.DragAndDrop{EnableFileDrop: true}` 且重新 `wails build`（它会设置 `window.wails.flags.enableWailsDragAndDrop = true`）。
+- **`EnableFileDrop` 未生效**：确认 `main.go`（当前窗口配置对应 `internal/desktopapp/run.go`） 有 `DragAndDrop: &options.DragAndDrop{EnableFileDrop: true}` 且重新 `wails build`（它会设置 `window.wails.flags.enableWailsDragAndDrop = true`）。
 - **只有特定区域能拖放**：`OnFileDrop(cb, useDropTarget)` 第二参为 `true` 时，只有带 CSS `--wails-drop-target: drop` 的元素才是拖放区；传 `false` 则整窗可拖放（本项目用 false）。
 - **路径拿不到 / 只有文件名**：真实绝对路径来自 JS `OnFileDrop` 回调的 `paths`（WebView2 `ICoreWebView2File.GetPath()` 解析），不要用浏览器 `drop` 事件的 `DataTransfer`（WebView 里拿不到真实路径）。
 - **发送失败**：浮层只负责选人，实际发送复用既有 `core.send(peerID, path)` 管线，排障同普通发送（看 Core 日志与对方接收状态）。

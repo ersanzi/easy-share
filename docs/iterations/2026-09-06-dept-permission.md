@@ -23,7 +23,7 @@
 | `SpaceService` | `grantSharedTo(memberType,…)`（泛化，旧签名委托）、`sharedPermissionOf` 升级为生效合并、`deptIdOf`/`listDepts` |
 | `SpaceController` | `shared-members` 响应升级为 `List<MemberVo{memberType,memberId,permission,name}>`（name=昵称/部门名）；`shared-grant` 加 memberType（缺省 user，旧调用不变）；新增 `GET /admin/depts` |
 | `internal/account/space.go` | SharedMembers 新结构 + **部署窗口期双格式兼容**（老 jar 返回 map 自动转换）；GrantShared 加 memberType；ListDepts |
-| `app.go` + Wails 级联 + `AdminPanel.vue` | AdminSharedMembers/AdminGrantShared/AdminListDepts 新签名；授权区拆「按账号」「按部门」两块（部门下拉 + 授权/撤销；提示生效规则） |
+| `internal/desktopapp/app.go` + Wails 级联 + `AdminPanel.vue` | AdminSharedMembers/AdminGrantShared/AdminListDepts 新签名；授权区拆「按账号」「按部门」两块（部门下拉 + 授权/撤销；提示生效规则） |
 
 ## 3. 验证
 

@@ -15,7 +15,7 @@
 | P2：按用户隔离的存储授权 | `platform-drive/`（预签名 URL）、`internal/drive/`、删 `internal/cloud/defaults.go`，KI-2 关闭 |
 | P3：管理面板 + 空间/配额/池上限 | `AdminPanel.vue`、`es_space`/`es_space_member`、`CapacityService` |
 | 托盘悬停浮窗切片 1+2 | 原生 `Shell_NotifyIcon` + Win32 浮窗内嵌 WebView2，移除 systray |
-| 支撑模块 | `internal/winui/`、`internal/spacedav/`、`spacemount.go`、`docs/known-issues.md` |
+| 支撑模块 | `internal/winui/`、`internal/spacedav/`、`internal/desktopapp/space_mount.go`、`docs/known-issues.md` |
 
 ## 合并方式
 
@@ -24,7 +24,7 @@
 2. `git merge` 进 dev（dev 领先基点 23 个知识平台提交）。冲突 5 处：`preview_test.go`
    （双方各自修了 KI-4，取外部版本）、`App.vue`/`core.ts`/`style.css`（并集：知识页 + 登录/管理页共存）、
    `package.json.md5`（取本方）、`progress.md`（双方结构重组，手工并集并修正外部侧的过时表述）。
-3. `app.go`、`internal/api/server.go`、`cmd/core/main.go`、wailsjs 绑定、`types/core.ts` 全部自动合并成功。
+3. `internal/desktopapp/app.go`、`internal/api/server.go`、`cmd/core/main.go`、wailsjs 绑定、`types/core.ts` 全部自动合并成功。
 
 ## 密钥扫描
 
@@ -50,7 +50,7 @@
 
 ## 遗留
 
-> **勘误（2026-08-31 批次收尾迭代）**：本节写就时未识别出批次内的 `spacemount.go` + `internal/spacedav` 就是 P4「按用户命名空间的资源管理器挂载」的落地实现（本表"支撑模块"一行实际承载了它）。P4 与浮窗空间切换器均已随 b1de4dc 合入并接线登录/登出；"此电脑"云端盘入口已恢复（个人 19082 / 共享 19083，桌面端进程）。下述 KI-5 已在批次收尾迭代删除，整理算法仍待实施。
+> **勘误（2026-08-31 批次收尾迭代）**：本节写就时未识别出批次内的 `internal/desktopapp/space_mount.go` + `internal/spacedav` 就是 P4「按用户命名空间的资源管理器挂载」的落地实现（本表"支撑模块"一行实际承载了它）。P4 与浮窗空间切换器均已随 b1de4dc 合入并接线登录/登出；"此电脑"云端盘入口已恢复（个人 19082 / 共享 19083，桌面端进程）。下述 KI-5 已在批次收尾迭代删除，整理算法仍待实施。
 
 - 真机验收：登录 → 上传 → 换账号看列表（外部侧仅验证编译与类型）
 - KI-5：Core 侧 `/api/cloud/*` 死路由约 900 行待删（前置：P4 挂载方案定夺 webdavfs 去留）

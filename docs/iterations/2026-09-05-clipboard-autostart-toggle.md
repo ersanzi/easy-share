@@ -26,7 +26,7 @@
 | `internal/clipboard/autostart_windows.go`（新） | HKCU `...\CurrentVersion\Run` 实现（x/sys registry，用户级无提权）；值=引号包裹的当前 exe 路径；删除时"值不存在"按 `ERROR_FILE_NOT_FOUND` 精确豁免 |
 | `internal/clipboard/autostart_other.go`（新） | 非 Windows stub（`autoStartSupported=false`，UI 隐藏开关）；macOS LaunchAgent 留待 darwin 真机批次 |
 | `internal/clipboard/autostart_test.go`（新） | mock 键 3 用例（读空键/引号路径/删除语义） |
-| `appplugin.go` | `clipboard.settings` 能力扩展：GET 返回 `autoStart`/`autoStartSupported`（OS 为唯一真相源，不落 settings.json）；POST 接受 `{autoStart}` |
+| `internal/desktopapp/app_plugin.go` | `clipboard.settings` 能力扩展：GET 返回 `autoStart`/`autoStartSupported`（OS 为唯一真相源，不落 settings.json）；POST 接受 `{autoStart}` |
 | `plugins/clipboard/*` | 侧栏「设置」区新增开关行（键盘可达 Enter/Space）；不支持平台整行隐藏；manifest **2.0.2 → 2.1.0** |
 
 权限面零新增：复用 `clipboard.read`（与 paused 开关同一语义）。

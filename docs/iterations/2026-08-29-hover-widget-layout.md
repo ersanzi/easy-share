@@ -108,7 +108,7 @@ WebView2 嵌入、定位计算与标题栏页面全部可直接复用。
 
 ### 1. 尺寸常量集中在 Go 侧，CSS 用 CSS 变量接收
 
-切片 1 把 `hoverPopupWidth/Height` 放在 `tray_hover_asset_windows.go`，而分区高度若写死在
+切片 1 把 `hoverPopupWidth/Height` 放在 `internal/desktopapp/tray_hover_asset_windows.go`，而分区高度若写死在
 CSS 里，调尺寸就要改两处且容易不同步。改为：Go 侧定义各分区高度常量，注入为 CSS 自定义属性
 （通过 `chromium.Init` 注入或在 HTML 里用占位符替换），CSS 只引用变量。
 
@@ -162,9 +162,9 @@ WebView2 接收系统文件拖放需要额外配置（默认不透传 `CF_HDROP`
 
 | 路径 | 职责 |
 | --- | --- |
-| `tray_hover_asset_windows.go` | 分区布局 HTML/CSS；尺寸改为引用注入的 CSS 变量；新增固定按钮与拖放区占位 |
-| `tray_hover_windows.go` | 新增 `pinned` 状态与尺寸切换；固定时短路收起；处理 `pin-toggle` / `drag-start` 消息；调 `ReleaseCapture` + `WM_NCLBUTTONDOWN` |
-| `tray_windows.go` | `NIN_POPUPCLOSE` 分支在固定态下不触发收起 |
+| `internal/desktopapp/tray_hover_asset_windows.go` | 分区布局 HTML/CSS；尺寸改为引用注入的 CSS 变量；新增固定按钮与拖放区占位 |
+| `internal/desktopapp/tray_hover_windows.go` | 新增 `pinned` 状态与尺寸切换；固定时短路收起；处理 `pin-toggle` / `drag-start` 消息；调 `ReleaseCapture` + `WM_NCLBUTTONDOWN` |
+| `internal/desktopapp/tray_windows.go` | `NIN_POPUPCLOSE` 分支在固定态下不触发收起 |
 | `internal/winui/win32_windows.go` | 新增 `ReleaseCapture`、`SendMessage` 封装 |
 | `internal/winui/geometry.go` | 新增「把窗口矩形钳制进某显示器工作区」的纯函数（拖动落点校验），配单测 |
 | `internal/config/config.go` | 新增 widget 配置段、默认值与坐标合法性校验 |

@@ -7,7 +7,7 @@ const bridge = vi.hoisted(() => ({
   AdminPermissionHandoverSummary: vi.fn(),
 }))
 // 只替换桥接层：实际 core 封装必须按同一个契约调用五个导出方法。
-vi.mock('../../../wailsjs/go/main/App', async importOriginal => ({
+vi.mock('../../../wailsjs/go/desktopapp/App', async importOriginal => ({
   ...await importOriginal<object>(), ...bridge,
 }))
 import { core } from '../../services/core'

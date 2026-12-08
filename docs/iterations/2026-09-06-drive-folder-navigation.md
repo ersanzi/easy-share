@@ -21,7 +21,7 @@
 | --- | --- |
 | `frontend/src/utils/driveFolder.ts`（新） | 纯函数视图推导：`buildDriveView`（当前目录直接子项/一级文件夹聚合/跨后代搜索/三种排序）、`breadcrumbsFor`、`relativeDir`；S3 零字节目录占位对象（`dir/`）只参与文件夹推导；文件夹恒排文件前 |
 | `CloudPanel.vue` | 面包屑（点击回跳）、文件夹行（点击进入）、搜索框（当前目录全部后代、命中行显示相对路径）、排序（时间/名称/大小 + 升降向）、统计徽标（N 文件夹 · M 文件 · 总大小） |
-| `app.go` | `CloudUpload/CloudUploadFolder` 增加 `targetDir` 参数 + `joinObjectKey` 助手——**上传落当前目录**；拖拽/悬浮窗路径（`CloudUploadPaths`、spacemount）传空保持落根目录语义不变 |
+| `internal/desktopapp/app.go` | `CloudUpload/CloudUploadFolder` 增加 `targetDir` 参数 + `joinObjectKey` 助手——**上传落当前目录**；拖拽/悬浮窗路径（`CloudUploadPaths`、spacemount）传空保持落根目录语义不变 |
 | Wails 级联 | `wails generate module` 重生成绑定 → `services/core.ts` 透传 → `useEasyShare.ts` 封装带默认参 → `App.vue` 事件带目录 |
 
 两个开关正交说明：上传落点 = 页面当前目录；目标空间（个人/共享）仍由悬浮窗切换器决定（拖拽链路），面板按钮链路固定个人空间（与现状一致）。

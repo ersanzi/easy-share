@@ -9,8 +9,9 @@ EasyShare 由两个进程组成（Windows 为 .exe，macOS 为无后缀二进制
 ```text
 ┌─────────────────────────────────────────────────────────────────┐
 │ easyshare(.exe)  — Wails 桌面端                                 │
-│ main.go + app.go：窗口、托盘、悬浮窗、Core 进程管理、事件流      │
-│ spacemount.go + internal/spacedav：空间 WebDAV（19082/19083）， │
+│ main.go：嵌入前端资源并调用 desktopapp.Run                      │
+│ internal/desktopapp：窗口、托盘、悬浮窗、Core 管理与事件流       │
+│ desktopapp + spacedav：空间 WebDAV（19082/19083），             │
 │   登录后挂「此电脑」个人/共享盘，每个文件操作经控制面            │
 │ frontend/：Vue 3 + TypeScript UI                                │
 └───────────────────────────┬─────────────────────────────────────┘
@@ -47,19 +48,40 @@ EasyShare 由两个进程组成（Windows 为 .exe，macOS 为无后缀二进制
 
 知识服务由 `knowledge/app/rag/access.py` · `managed_key` 将 `spaces/` 与旧个人/公司前缀统一视为受管来源；可信入库冻结封存正文，阅读、检索、清单与原件逐请求回查控制面。新增协同空间上线时必须同时升级知识服务，避免旧入口把新前缀当作普通来源。
 
-**界面导航与权限刷新**：前端在 `frontend/src/composables/useEasyShare.ts` · `useEasyShare` 集中保存管理菜单与空间身份，同账号资料刷新保留菜单和草稿；迟到查询只能更新内容。权限不可用时保留所选页面并收起受限组件，确认恢复后回到原菜单。可见窗口每 30 秒及窗口恢复时通过 `app_account.go` · `RefreshAccountPermissions` 重读权限和空间。新部门/项目为应用内工作区，尚未扩展 CFAPI 或原生挂载根。
+**界面导航与权限刷新**：前端在 `frontend/src/composables/useEasyShare.ts` · `useEasyShare` 集中保存管理菜单与空间身份，同账号资料刷新保留菜单和草稿；迟到查询只能更新内容。权限不可用时保留所选页面并收起受限组件，确认恢复后回到原菜单。可见窗口每 30 秒及窗口恢复时通过 `internal/desktopapp/app_account.go` · `RefreshAccountPermissions` 重读权限和空间。新部门/项目为应用内工作区，尚未扩展 CFAPI 或原生挂载根。
 
 ## 2. 主要代码入口
 
+```text
+main.go                         桌面可执行入口，嵌入 frontend/dist
+internal/
+  desktopapp/                   Wails App、窗口、平台集成与同包测试
+    run.go                      Wails 配置、绑定与事件生命周期
+    app.go                      桌面应用组装与 Core 编排
+    *_windows.go / *_darwin.go   平台实现；原生 .m/.h 与页面随包维护
+  desktop/                      Core HTTP 客户端与子进程管理
+  api/、task/、drive/…           Core 与共享能力包
+cmd/core/main.go                Core 可执行入口
+frontend/                      Vue 源码、生成绑定与前端构建资源
+  embed.go                      原生表面共用的设计样式嵌入
+assets/embed.go                 插件 SDK 素材嵌入
+plugins/embed.go                首发插件种子嵌入
+build/assets_windows.go         Windows 图标嵌入
+build/assets_darwin.go          macOS 图标嵌入
+```
+
+根 Go 包只保留可执行入口，桌面实现和测试在 `internal/desktopapp` 同包维护，Core 从 `cmd/core` 独立组装。`assets`、`plugins`、`frontend`、`build` 保留各自资源职责：Go 的 `//go:embed` 不能跨父目录，因此资源目录用薄 Go 文件提供嵌入入口，桌面包直接引用，不复制资源或增加通用资源框架；前端生产资源仍由根 `main.go` 嵌入后交给 `desktopapp.Run`。
+
 | 路径 | 职责 |
 | --- | --- |
-| `main.go` | Wails 窗口创建、Frameless、DragAndDrop、OnBeforeClose 隐藏/退出 |
-| `app.go` | App 组装、Core 启停、事件流与托盘退出生命周期 |
-| `app_account_session.go` + `app_account.go` | 账号会话、身份刷新、资料与管理员桥接；同一账号锁与修订语义 |
-| `app_cloud.go` + `app_cloud_transfer.go` | 云盘视图、空间动作、上传/下载入口；个人入口转发到唯一空间实现，保留个人原生删除/恢复 |
-| `app_knowledge.go` + `app_files.go` | 知识 SSO/代理、本地文件与设置/Core 桥接 |
-| `tray_windows.go` + `tray_hover_windows.go` + `desktop_pet_windows.go` | Windows 原生托盘菜单与常驻圆角桌面宠物；宠物/展开WebView2面板同属独立UI线程，托盘悬停不再弹富窗，双击固定面板仍可拖动，服务器上传复用原任务通路 |
-| `tray_darwin.go` + `tray_native_darwin.m` | macOS 菜单栏（NSStatusItem，不接管 AppDelegate） |
+| `main.go` | 嵌入 `frontend/dist`，调用 `desktopapp.Run` |
+| `internal/desktopapp/run.go` | Wails 窗口创建、Frameless、DragAndDrop、OnBeforeClose 隐藏/退出 |
+| `internal/desktopapp/app.go` | App 组装、Core 启停、事件流与托盘退出生命周期 |
+| `internal/desktopapp/app_account_session.go` + `internal/desktopapp/app_account.go` | 账号会话、身份刷新、资料与管理员桥接；同一账号锁与修订语义 |
+| `internal/desktopapp/app_cloud.go` + `internal/desktopapp/app_cloud_transfer.go` | 云盘视图、空间动作、上传/下载入口；个人入口转发到唯一空间实现，保留个人原生删除/恢复 |
+| `internal/desktopapp/app_knowledge.go` + `internal/desktopapp/app_files.go` | 知识 SSO/代理、本地文件与设置/Core 桥接 |
+| `internal/desktopapp/tray_windows.go` + `internal/desktopapp/tray_hover_windows.go` + `internal/desktopapp/desktop_pet_windows.go` | Windows 原生托盘菜单与常驻圆角桌面宠物；宠物/展开WebView2面板同属独立UI线程，托盘悬停不再弹富窗，双击固定面板仍可拖动，服务器上传复用原任务通路 |
+| `internal/desktopapp/tray_darwin.go` + `internal/desktopapp/tray_native_darwin.m` | macOS 菜单栏（NSStatusItem，不接管 AppDelegate） |
 | `cmd/core/main.go` | Core 组装、信号监听、优雅退出 |
 | `internal/api` | HTTP 路由、WebSocket eventHub、状态、资源清理 |
 | `internal/config` | 配置默认值、验证、原子保存、热加载 |
@@ -70,10 +92,10 @@ EasyShare 由两个进程组成（Windows 为 .exe，macOS 为无后缀二进制
 | `internal/account` | 控制面账号客户端：登录态、用户/空间/配额管理（P1/P3）、成员功能权限/权限角色与个人资料（`permission.go`/`profile.go`，2026-10-27）；会话落盘用户级 `account-session.json`（0600，不含密码），启动恢复并校验，401 时清空退回登录页 |
 | `internal/spacedav` | 空间 WebDAV 文件系统（P4 挂载的服务层）：建在 `internal/drive` 客户端之上，每个操作经控制面，配额与共享授权对资源管理器同样生效 |
 | `internal/winui` | Win32 窗口几何与工具（悬停浮窗定位/多显示器适配） |
-| `spacemount.go` + `cfmount_app_windows.go` | 登录态与平台挂载编排：Windows 个人CFAPI、非Windows原空间通路、悬浮窗空间目标 |
+| `internal/desktopapp/space_mount.go` + `internal/desktopapp/cfmount_app_windows.go` | 登录态与平台挂载编排：Windows 个人CFAPI、非Windows原空间通路、悬浮窗空间目标 |
 | `internal/cfapi` + `internal/cfmount` | 按需读取、持久同步根、条件写回、受保护目录投影及已验证缓存回收 |
 | `internal/shellroot` + `internal/shellstatus` + `internal/explorerview` | 完整WinRT提供方展示、原生volatile活动/进度、云盘专属状态图标/默认详细视图；生命周期不破坏性注销根，不读取正文来猜状态 |
-| `appupdate.go` + `internal/update` | 客户端在线升级（检查/下载/SHA256 校验/静默安装，升级源为控制面，见第 4b 节） |
+| `internal/desktopapp/app_update.go` + `internal/update` | 客户端在线升级（检查/下载/SHA256 校验/静默安装，升级源为控制面，见第 4b 节） |
 | `internal/cloud` | 网盘视图类型与预览辅助（`File`/`Preview`/预览分类/文本限量内联），供桌面端 Wails 绑定使用；Core 直连 S3 的 Service 与路由已删（KI-5） |
 | `internal/cloud/objectstore` | S3 兼容存储抽象（s3store + memory fake，`scripts/create_bucket.go` 等控制面之外的用途仍在用） |
 | `internal/namespace` | 系统文件入口：Windows Shell NameSpace / macOS Finder 挂载（双平台同一 `SpaceEntries` 模型） |
@@ -87,7 +109,7 @@ EasyShare 由两个进程组成（Windows 为 .exe，macOS 为无后缀二进制
 | `engine/` | **minutecraft**：转写文本 → 会议纪要的通用引擎（独立可安装包，`pip install -e engine`）。负责 LLM 结构化产出（纪要/要点/待办/章节/关键词/洞察/核心发言/可视化汇报卡）、导图 harness、钉钉版式 Word 导出；**不碰音频**。被知识服务（`app/meetings/*` 薄壳转发）与外部 Agent（CLI / Python 库）共同消费，详见 `engine/README.md` |
 | `platform-drive/` | RuoYi 控制面内的云盘存储授权模块（顶层独立 Maven 模块，父 POM 指向 gitignore 的 `platform/` RuoYi 源码工程） |
 
-`frontend/wailsjs` 是 Wails 自动生成代码，`wails build` 时自动重生成。
+`frontend/wailsjs` 是 Wails 自动生成代码，`wails generate module` 或 `wails build` 重生成；桌面 `App` 的绑定命名空间为 `desktopapp.App`，生成目录是 `frontend/wailsjs/go/desktopapp`。前端通过 `frontend/src/services/core.ts` 适配，不手改生成文件。
 
 ## 3. 默认端口和地址
 
@@ -192,7 +214,7 @@ Authorization: Bearer <apiToken>
 
 ## 4b. 控制面升级接口（platform-drive，2026-08-31 起）
 
-客户端在线升级（`internal/update` + `appupdate.go`）。升级检查先于登录发生，故前两个端点**匿名**（`security.excludes` 白名单放行，`@SaIgnore` 只是注解层保险；安装包本就公开）；管理端点要求 superadmin。安装包本体存 RustFS `releases/{version}/` 前缀，控制面不在数据路径上。
+客户端在线升级（`internal/update` + `internal/desktopapp/app_update.go`）。升级检查先于登录发生，故前两个端点**匿名**（`security.excludes` 白名单放行，`@SaIgnore` 只是注解层保险；安装包本就公开）；管理端点要求 superadmin。安装包本体存 RustFS `releases/{version}/` 前缀，控制面不在数据路径上。
 
 | 方法 | 路径 | 鉴权 | 用途 |
 | --- | --- | --- | --- |
@@ -255,7 +277,7 @@ Authorization: Bearer <apiToken>
 
 昵称与密码**不走**本模块：RuoYi 标准个人中心 `/system/user/profile`、`/system/user/profile/updatePwd` 已允许任何登录用户改自己。头像不用 `sys_user.avatar` + `sys_oss` 的原因：标准上传接口要求 `system:oss:upload` 权限（普通成员没有），且控制面只配了 EasyShare 自己的 RustFS。
 
-**桌面端权限态**：登录、恢复和后台校验刷新通过 `MyPermission` 获取功能、管理范围及角色。读取失败时保留可展示的账号身份，但清空功能和管理入口并通知界面，不再按全开放行；管理桥也拒绝无效权限。请求绑定发起时的账号状态，迟到的失败/注销不能覆盖后续成功登录。管理员保存后重新读取实际状态；保存失败保留草稿，写成功但重读失败明确显示需要核验。角色管理/分配仅超管可见，子管理员看到自己的有效管理范围。证据：`app_account.go` · `syncAccountProfile`、`frontend/src/composables/useEasyShare.ts` · `useEasyShare`。
+**桌面端权限态**：登录、恢复和后台校验刷新通过 `MyPermission` 获取功能、管理范围及角色。读取失败时保留可展示的账号身份，但清空功能和管理入口并通知界面，不再按全开放行；管理桥也拒绝无效权限。请求绑定发起时的账号状态，迟到的失败/注销不能覆盖后续成功登录。管理员保存后重新读取实际状态；保存失败保留草稿，写成功但重读失败明确显示需要核验。角色管理/分配仅超管可见，子管理员看到自己的有效管理范围。证据：`internal/desktopapp/app_account.go` · `syncAccountProfile`、`frontend/src/composables/useEasyShare.ts` · `useEasyShare`。
 
 **已知边界**：插件商城公开包目录保持匿名，plugin 开关控制企业客户端入口，不会撤回已安装的包。功能角色取并集；移除文件显式成员后回到继承授权，不是显式拒绝。已下载字节和已签发存储 URL 无法追溯撤回；新 PUT/分片签名最长十五分钟。员工交接当前提供范围内只读资产清点，尚不执行资产转移。
 
@@ -311,9 +333,9 @@ Authorization: Bearer <apiToken>
 
 ## 4c. 插件系统与商城接口（2026-08-31 起）
 
-**插件形态**：Web 插件包（zip：`manifest.json` + HTML/JS/CSS），UI 跑在桌面端前端 `<iframe sandbox="allow-scripts">`（opaque origin），经 postMessage RPC 调用宿主能力；公共 SDK 由宿主统一 serve（`/plugins/_sdk/eshare.js`）。**剪切板为首发普通插件**（2026-09-01 起，可卸载可禁用；此前为内置不可卸载，用户明确「插件即可安装可卸载」后改造）：源码在插件工程 `plugins/clipboard/`，主仓 `//go:embed all:plugins/clipboard` 直读，经 `SeedPlugin` 做**首次运行种子**——落成普通插件（登记 builtin=false），之后更新走商城流程（含权限确认），卸载后不复活（`plugins-seeded.json` 标记）；录制服务与快捷面板随插件在场状态启停（卸载即停记录、销毁面板、释放热键）。宿主侧监听在 `internal/clipboard`（Windows `AddClipboardFormatListener` + message-only 窗口；macOS NSPasteboard changeCount 800ms 轮询，2026-09-01 起；文本/图片(DIBV5/TIFF→PNG)/文件路径，hash 去重、来源进程/应用名、Windows 侧排除密码管理器标记格式）。
+**插件形态**：Web 插件包（zip：`manifest.json` + HTML/JS/CSS），UI 跑在桌面端前端 `<iframe sandbox="allow-scripts">`（opaque origin），经 postMessage RPC 调用宿主能力；公共 SDK 由宿主统一 serve（`/plugins/_sdk/eshare.js`）。**剪切板为首发普通插件**（2026-09-01 起，可卸载可禁用；此前为内置不可卸载，用户明确「插件即可安装可卸载」后改造）：源码在插件工程 `plugins/clipboard/`，由 `plugins/embed.go` 的 `//go:embed all:clipboard` 直读，经 `SeedPlugin` 做**首次运行种子**——落成普通插件（登记 builtin=false），之后更新走商城流程（含权限确认），卸载后不复活（`plugins-seeded.json` 标记）；录制服务与快捷面板随插件在场状态启停（卸载即停记录、销毁面板、释放热键）。宿主侧监听在 `internal/clipboard`（Windows `AddClipboardFormatListener` + message-only 窗口；macOS NSPasteboard changeCount 800ms 轮询，2026-09-01 起；文本/图片(DIBV5/TIFF→PNG)/文件路径，hash 去重、来源进程/应用名、Windows 侧排除密码管理器标记格式）。
 
-**运行时边界**：插件能力调用走唯一动态通道 `PluginInvoke(pluginId, api, argsJSON)`（`appplugin.go`），Go 侧能力注册表（`internal/plugin/registry.go`）按 manifest `permissions` 鉴权——新增能力不改 Wails 绑定。首发能力：`storage.*`（按插件隔离 KV）、`clipboard.history/delete/clear/write/settings`、`clipboard.events`（变更推送）、`notification.show`、`drive.upload`（文本上传个人空间，走统一任务通道）。能力另含 `clipboard.stats`（分类计数，2026-09-01）。静态资源由同一 `assetMux` serve（`/plugins/{id}/...` 映射 `%LOCALAPPDATA%\EasyShare\plugins\{id}\`；`/clipboard-files/` 给剪切板图片），两个入口：Wails AssetServer fallback Handler，以及面板与插件页共用的进程内 loopback 监听。**插件页 iframe 一律从 loopback 源加载**（`PluginHostBase` 下发基址，2026-10-26 起）：sandbox iframe 是 opaque origin，在 `wails.localhost` 下只拿得到入口 HTML，`style.css` / `app.js` / SDK 等子资源全部失败，页面会裸奔成一列纯文本。**快捷面板**（2026-09-01，`panel_surface.go` + 平台实现 `panel_windows.go`/`panel_darwin.go`）：全局热键（Win+V，被占则依次回退 Win+Shift+V / Ctrl+Shift+V / Alt+V；macOS ⌘⇧V）唤起独立小窗（Win32+WebView2 / NSPanel+WKWebView），加载同一插件页 `?panel=1` 紧凑形态；面板静态资源走桌面端进程临时 loopback 监听（`127.0.0.1:0`，复用同一 asset mux，仅回环）；SDK 经原生通道（WebView2 postMessage 字符串 / WKWebView script handler）走同一 `PluginInvoke` 鉴权路径；**面板内成功的 clipboard.write = 选中条目：收起面板并把焦点切回唤起前窗口合成 Ctrl+V / ⌘V 粘贴**（macOS 合成按键需辅助功能授权，未授权降级仅复制）；失焦、Esc（`eshare.window.dismiss()`）或再按热键收起。安装：SHA256 校验 → 解压临时目录（zip-slip 防护）→ 原子换入 → `plugins.json` 登记；包上限 50MB。
+**运行时边界**：插件能力调用走唯一动态通道 `PluginInvoke(pluginId, api, argsJSON)`（`internal/desktopapp/app_plugin.go`），Go 侧能力注册表（`internal/plugin/registry.go`）按 manifest `permissions` 鉴权——新增能力不改 Wails 绑定。首发能力：`storage.*`（按插件隔离 KV）、`clipboard.history/delete/clear/write/settings`、`clipboard.events`（变更推送）、`notification.show`、`drive.upload`（文本上传个人空间，走统一任务通道）。能力另含 `clipboard.stats`（分类计数，2026-09-01）。静态资源由同一 `assetMux` serve（`/plugins/{id}/...` 映射 `%LOCALAPPDATA%\EasyShare\plugins\{id}\`；`/clipboard-files/` 给剪切板图片），两个入口：Wails AssetServer fallback Handler，以及面板与插件页共用的进程内 loopback 监听。**插件页 iframe 一律从 loopback 源加载**（`PluginHostBase` 下发基址，2026-10-26 起）：sandbox iframe 是 opaque origin，在 `wails.localhost` 下只拿得到入口 HTML，`style.css` / `app.js` / SDK 等子资源全部失败，页面会裸奔成一列纯文本。**快捷面板**（2026-09-01，`internal/desktopapp/panel_surface.go` + 平台实现 `internal/desktopapp/panel_windows.go`/`internal/desktopapp/panel_darwin.go`）：全局热键（Win+V，被占则依次回退 Win+Shift+V / Ctrl+Shift+V / Alt+V；macOS ⌘⇧V）唤起独立小窗（Win32+WebView2 / NSPanel+WKWebView），加载同一插件页 `?panel=1` 紧凑形态；面板静态资源走桌面端进程临时 loopback 监听（`127.0.0.1:0`，复用同一 asset mux，仅回环）；SDK 经原生通道（WebView2 postMessage 字符串 / WKWebView script handler）走同一 `PluginInvoke` 鉴权路径；**面板内成功的 clipboard.write = 选中条目：收起面板并把焦点切回唤起前窗口合成 Ctrl+V / ⌘V 粘贴**（macOS 合成按键需辅助功能授权，未授权降级仅复制）；失焦、Esc（`eshare.window.dismiss()`）或再按热键收起。安装：SHA256 校验 → 解压临时目录（zip-slip 防护）→ 原子换入 → `plugins.json` 登记；包上限 50MB。
 
 **商城（官方自营）**：插件/版本/资产放 PG（`es_plugin` / `es_plugin_release` / `es_plugin_release_asset`），zip 本体存 RustFS `plugins/{pluginId}/{version}/`，发布走与在线升级相同的两段式预签名直传。发布入口两条：单插件带版本说明用 `scripts/publish-plugin.ps1`，补齐全部官方插件用 `scripts/publish-official-plugins.ps1`（自动发现 `plugins/` 下含 manifest.json 的目录，排除 `template`）。后者挂在 `scripts/ship-control-plane.ps1` 探活之后（`-SkipMarketSeed` 可跳），保证**新装用户的商城不空**——清单只列「有已发布 zip 资产」的版本，纯 SQL 种子无效，字节必须在对象存储里。
 
@@ -377,7 +399,7 @@ Windows 云端空间与局域网入口分开；CFAPI同步根是服务器云盘�
 4. 桌面端设置 quitting=true，调用 runtime.Quit（桌面进程退出时空间 WebDAV :19082/:19083 随之关闭）
 5. 前端进入"服务已安全退出"状态
 
-Windows个人CFAPI的托盘退出还要先断开回调连接，保持根注册和占位身份；见 `app.go` · `beginQuit`。退出不等于清除CFAPI状态，回退程序前须确认活动传输/pending并保存当前状态。
+Windows个人CFAPI的托盘退出还要先断开回调连接，保持根注册和占位身份；见 `internal/desktopapp/app.go` · `beginQuit`。退出不等于清除CFAPI状态，回退程序前须确认活动传输/pending并保存当前状态。
 
 托盘退出额外加 3s 超时：Core 无响应时强制退出桌面进程，避免卡死。
 
@@ -425,9 +447,9 @@ desktop eventStream (Go 协程，指数退避重连)
 - `internal/knowledge` 是知识服务的 HTTP 客户端与会话存储；Core 经 `/api/knowledge/*` 代理登录/健康探测/问答/会议听记，是桌面端与后续 WPS/Shell 扩展访问知识库的唯一通道（服务器地址在登录页配置，令牌不进前端）。
 - **统一登录免登（2026-10-27）**：客户端账号登录后，桌面壳把控制面令牌交给 Core（`POST /api/knowledge/sso`）；Core 先调知识服务 `GET /auth/me` 探测，成功才落 `mode=sso` 会话，自动探测失败保留独立部署的已有密码会话；企业身份不能降级为本地令牌。登出客户端账号或启动校验遇 401 时只清 SSO 会话，手动知识账号不受影响。注册与清理由 `App.knowledgeSyncMu` 串行化，注册成功后二次校验账号令牌，避免已登出的账号把知识会话留活。会话令牌沿用控制面有效期，知识服务按它解析的 features 强制功能权限。
 - 问答代理 handler 解除 Core 全局 30s 写超时（`http.NewResponseController`），120s 上下文兜底；desktop.Client 对问答走无客户端级超时的专用 HTTP client。
-- **会议听记大文件通道（2026-10-12）**：音频上传/回放不经 Wails 绑定（绑定是 JSON 通道，塞不下上百 MB），前端同源 `fetch /kapi/meetings/*` → 桌面进程 `pluginAssetMiddleware` 接管（`appmeetings.go`；dev 下 Vite 会吞 fallback Handler，必须 Middleware 阶段拦截）→ desktop.Client 流式转发 → Core 上述 meetings 路由 → 知识服务 `/meetings`。列表/详情/管理/归档走常规 Wails 绑定。
+- **会议听记大文件通道（2026-10-12）**：音频上传/回放不经 Wails 绑定（绑定是 JSON 通道，塞不下上百 MB），前端同源 `fetch /kapi/meetings/*` → 桌面进程 `pluginAssetMiddleware` 接管（`internal/desktopapp/app_meetings.go`；dev 下 Vite 会吞 fallback Handler，必须 Middleware 阶段拦截）→ desktop.Client 流式转发 → Core 上述 meetings 路由 → 知识服务 `/meetings`。列表/详情/管理/归档走常规 Wails 绑定。
 - **听记实时上屏（2026-10-13，刻意不用 WebSocket）**：录音时按 600ms 定长分片（16kHz 单声道 s16le = 19200 字节）经 Wails 绑定（base64）→ Core → 知识服务 `POST /meetings/{id}/stream`，**请求即回当前字幕快照**——推流方向是采集端主动供数，请求-响应天然带背压，避开 WebView 跨源与 apiToken 不能进前端两件事。稳态单片往返实测 176ms（RTF 0.303）。流式会话只活在知识服务内存（闲置 30min 回收），**实时文本是预览**：停止后整段离线重跑（同一条记录，`transcribe` 带 `meeting_id` 复用）给出终态分段/标点/说话人。听记页挂载即调 `stream/warm`，否则首片承担约 70s 的模型冷加载。
-- **听记实时上屏的韧性（2026-10-20，用户报「切页就中止」「不出流式字」）**：三条约束落到代码上——① 推流**必须**走 Wails 绑定（`appmeetings.go` · `MeetingStreamChunk`），因为它不挂在组件生命周期上；`fetch` 在组件卸载时会被打断。② 单片 12s 超时（`frontend/src/services/meetingSession.ts` · `withTimeout`），失败先 `GET /meetings/{id}/stream/live` 续快照再推下一片，**连续 3 次才降级为 3 秒轮询**，录音全程不受影响。③ 服务端推理锁在**会话自己**身上（`knowledge/app/meetings/stream.py` · `feed`），会话表锁只保护容器，多场并发不再互相堵死。断行按「句末/逗号/24 字」（`knowledge/app/meetings/livenow.py` · `should_break`），上屏不再是憋一整句才出。流式模型同样吃热词（`hotword` 参数，与离线同口径）。
+- **听记实时上屏的韧性（2026-10-20，用户报「切页就中止」「不出流式字」）**：三条约束落到代码上——① 推流**必须**走 Wails 绑定（`internal/desktopapp/app_meetings.go` · `MeetingStreamChunk`），因为它不挂在组件生命周期上；`fetch` 在组件卸载时会被打断。② 单片 12s 超时（`frontend/src/services/meetingSession.ts` · `withTimeout`），失败先 `GET /meetings/{id}/stream/live` 续快照再推下一片，**连续 3 次才降级为 3 秒轮询**，录音全程不受影响。③ 服务端推理锁在**会话自己**身上（`knowledge/app/meetings/stream.py` · `feed`），会话表锁只保护容器，多场并发不再互相堵死。断行按「句末/逗号/24 字」（`knowledge/app/meetings/livenow.py` · `should_break`），上屏不再是憋一整句才出。流式模型同样吃热词（`hotword` 参数，与离线同口径）。
 ### 知识更新与恢复（2026-11-26）
 
 受管文件从控制面签发的实际正文 URL 取源，校验大小与 SHA-256 后再核对 fileId/version，失败不退回旧逻辑键。目录监听和裸入库入口排除内部正文、暂存、版本、回收站与知识产物目录；旧内部来源在任务库打开时隔离，不能作为无 ACL 共享知识暴露。
@@ -446,21 +468,21 @@ desktop eventStream (Go 协程，指数退避重连)
 
 桌面进程的 `internal/delivery/manager.go` · `Manager` 管理上传/下载队列与后台轮询，窗口隐藏时继续运行。上传复用受控发布，队列及本机历史按控制面/账号隔离存储，令牌只留在内存。下载先校验大小/摘要，再独占发布同名新文件；网络失败退避重试，权限拒绝不自动重试。离线历史只显示本机已见记录，恢复连接后重新核验下载资格。Core 继续负责知识网关和局域网传输，不持有成员投递票据。
 
-Wails `app_delivery.go` · `MemberSend` 和 `MemberSendSource` 为文件选择、网盘直投、原生快捷入口提供同一发送能力。Vue 状态集中在 `frontend/src/composables/useEasyShare.ts` · `openMemberPicker`；历史、首次接收、通知和设置分别由成员组件展示。首次按发送人选择自动或检查后下载，首次默认只补缺失偏好；本机目录、提示音、桌面通知及快捷键独立保存。
+Wails `internal/desktopapp/app_delivery.go` · `MemberSend` 和 `MemberSendSource` 为文件选择、网盘直投、原生快捷入口提供同一发送能力。Vue 状态集中在 `frontend/src/composables/useEasyShare.ts` · `openMemberPicker`；历史、首次接收、通知和设置分别由成员组件展示。首次按发送人选择自动或检查后下载，首次默认只补缺失偏好；本机目录、提示音、桌面通知及快捷键独立保存。
 
-Windows 使用非激活 WebView2 工具表面，按键与真实拖动阈值展开头像环。头像渲染确认后，同步 OLE `IDropTarget` 命中区才启用；从系统 `IDataObject` 的 `CF_HDROP` 取得完整本机路径，快速松手无需等待浏览器确认拖放。世代、分页、账号、令牌续期与撤权都会重新核验；原件只复制发送，不移动。原生头由 COM 分配，Go 状态按地址查找，最后一次 Release 才释放。Wails Windows 清单声明 Windows 10 兼容，以启用子窗口透明表面。证据：`member_drop_windows.go` · `memberOleFilePaths`、`memberTargetLayouts`、`releaseMemberOleTarget`。AdditionalObjects 文件接口继续用于浏览器备用入口。
+Windows 使用非激活 WebView2 工具表面，按键与真实拖动阈值展开头像环。头像渲染确认后，同步 OLE `IDropTarget` 命中区才启用；从系统 `IDataObject` 的 `CF_HDROP` 取得完整本机路径，快速松手无需等待浏览器确认拖放。世代、分页、账号、令牌续期与撤权都会重新核验；原件只复制发送，不移动。原生头由 COM 分配，Go 状态按地址查找，最后一次 Release 才释放。Wails Windows 清单声明 Windows 10 兼容，以启用子窗口透明表面。证据：`internal/desktopapp/member_drop_windows.go` · `memberOleFilePaths`、`memberTargetLayouts`、`releaseMemberOleTarget`。AdditionalObjects 文件接口继续用于浏览器备用入口。
 
 macOS 使用 NSPanel 和 Cocoa 文件 URL 拖放，默认 Option；两平台均固定本次拖动的账号/成员快照。Windows 真实鼠标投递、下载与内容核验已通过，带 race/checkptr 的原生运行也通过；Ctrl 组合手势由状态机回归覆盖，尚未完整执行物理组合键验收。macOS 编译和真机验证仍待执行。没有实现第三方聊天进程注入或消息监听；用户已明确暂缓微信文件接入。
 
-成员文件的“打开”和“所在位置”统一传投递 ID，由 `app_delivery.go` · `MemberOpenLocal` 定位当前账号已经下载的文件，不能借用普通 Core 任务路径授权或由前端传任意路径。系统通知只携带账号归属摘要、投递/队列标识，动作再次核验当前账号。Windows 的初始化、COM 激活器与推送归属同一常驻 MTA 线程；收件使用可配置提示音，发送入队和下载完成静音，关闭通知或发送失败时才单独播放提示音。macOS 系统授权只由用户在设置中触发。证据：`member_notifications.go` · `memberNoticeAction`、`member_notifications_windows.go` · `startMemberToastThread`。
+成员文件的“打开”和“所在位置”统一传投递 ID，由 `internal/desktopapp/app_delivery.go` · `MemberOpenLocal` 定位当前账号已经下载的文件，不能借用普通 Core 任务路径授权或由前端传任意路径。系统通知只携带账号归属摘要、投递/队列标识，动作再次核验当前账号。Windows 的初始化、COM 激活器与推送归属同一常驻 MTA 线程；收件使用可配置提示音，发送入队和下载完成静音，关闭通知或发送失败时才单独播放提示音。macOS 系统授权只由用户在设置中触发。证据：`internal/desktopapp/member_notifications.go` · `memberNoticeAction`、`internal/desktopapp/member_notifications_windows.go` · `startMemberToastThread`。
 
-知识状态读取和会话对账共用 `app_knowledge_session.go` · `knowledgeTargetChanged`。控制面已登记的知识地址是权威值，即使旧地址的 SSO 票据仍有效，也须迁移到新地址；未登记时保留本地联调和明确远端地址的兼容规则。迁移、Core 重启和知识票据丢失都使用当前客户端票据恢复，不要求单独输入知识口令。证据：`app_knowledge_live_test.go` · `TestLiveKnowledgeSSOSurvivesCoreRestart`。
+知识状态读取和会话对账共用 `internal/desktopapp/app_knowledge_session.go` · `knowledgeTargetChanged`。控制面已登记的知识地址是权威值，即使旧地址的 SSO 票据仍有效，也须迁移到新地址；未登记时保留本地联调和明确远端地址的兼容规则。迁移、Core 重启和知识票据丢失都使用当前客户端票据恢复，不要求单独输入知识口令。证据：`internal/desktopapp/app_knowledge_live_test.go` · `TestLiveKnowledgeSSOSurvivesCoreRestart`。
 
 ## 9. 跨平台抽象
 
 | 能力 | Windows | macOS |
 | --- | --- | --- |
-| 托盘 | 原生 Shell_NotifyIcon（ICO，NOTIFYICON_VERSION_4 + 悬停浮窗） | NSStatusItem（tray_native_darwin.m） |
+| 托盘 | 原生 Shell_NotifyIcon（ICO，NOTIFYICON_VERSION_4 + 悬停浮窗） | NSStatusItem（internal/desktopapp/tray_native_darwin.m） |
 | 文件入口 | Shell NameSpace 注册表 | mount_webdav / osascript |
 | 打开文件 | `ShellExecute("open")` | `open` |
 | 在文件夹中显示 | `explorer /select,` | `open -R` |

@@ -28,7 +28,7 @@
 
 ### 2. Core 健康 Watchdog
 
-在 `app.go` 中启动后台 goroutine：
+在 `internal/desktopapp/app.go` 中启动后台 goroutine：
 - 每 5 秒调用 `CoreHealthy` 探测
 - 连续 3 次失败（15 秒无响应）判定 Core 已死
 - 自动调用 `EnsureCore` 重启，重建 Client
@@ -47,7 +47,7 @@ Core API 新增 `POST /api/config/reload`（Bearer 认证）：
 
 | 状态 | 任务 |
 | --- | --- |
-| 待完成 | app.go：启动时清理残留映射 |
-| 待完成 | app.go：watchdog goroutine（健康探测 + 自动重启） |
+| 待完成 | internal/desktopapp/app.go：启动时清理残留映射 |
+| 待完成 | internal/desktopapp/app.go：watchdog goroutine（健康探测 + 自动重启） |
 | 待完成 | api/server.go：/api/config/reload 端点 |
 | 待完成 | 构建验证 |

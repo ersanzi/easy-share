@@ -28,7 +28,7 @@
 
 - `internal/cfapi/callback_windows.go` · `Connect`：现有读取回调入口，本轮补删除及必要的作用域恢复。
 - `internal/cfmount/writeback.go` · `WritebackEngine`：未提交快照与版本条件写回不丢弃。
-- `tray_hover_windows.go` · `handleDroppedObjects`：原真实附加文件对象拖入链路继续复用。
+- `internal/desktopapp/tray_hover_windows.go` · `handleDroppedObjects`：原真实附加文件对象拖入链路继续复用。
 
 ## 验收与回退
 

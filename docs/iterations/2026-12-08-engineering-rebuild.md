@@ -55,7 +55,7 @@
 
 ### 职责与真实删除
 
-桌面组装保留在 app.go；账号会话、账号资料/管理、知识、本地文件、云盘动作与传输入口归入六个职责文件。个人与协同动作共用实现，保留个人原生删除/恢复挂钩。主文件 3,272 → 428 行；原 app.go + app_collaboration.go 与新职责文件整体 3,534 → 3,290 行，真正净删 244 行（6.9%）。移动文件不算删除，受整理影响的 137 项导出方法/DTO 签名和结构逐项一致。
+桌面组装保留在 internal/desktopapp/app.go；账号会话、账号资料/管理、知识、本地文件、云盘动作与传输入口归入六个职责文件。个人与协同动作共用实现，保留个人原生删除/恢复挂钩。主文件 3,272 → 428 行；原 internal/desktopapp/app.go + internal/desktopapp/app_collaboration.go 与新职责文件整体 3,534 → 3,290 行，真正净删 244 行（6.9%）。移动文件不算删除，受整理影响的 137 项导出方法/DTO 签名和结构逐项一致。
 
 实际移除六个无生产调用的旧实现：sameContentOnRemote、fileContentMD5、expectedVersionFor、failTask、copyCloudDownload、placeDownloadedFile。CAS 和下载安全行为由实际恢复执行器承担；旧下载安全测试迁入真实 resumeDownload，保留换号/撤权/短读及 Windows 替换失败时旧文件完整的断言。
 
