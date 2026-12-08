@@ -474,15 +474,29 @@ def query(req: QueryRequest, request: Request) -> QueryResponse:
     access = KnowledgeAccess(services, request)
     # 双索引后端共用元数据快照；绑定按文档/版本查，绝不只看 owner 快照。
     scope = {}
-    for record in services.vector_store.snapshot_records():
-        if not services.job_store.version_published(record["doc_id"], record.get("version_id"), current=True):
+    published = {}
+    metadata_snapshot = getattr(services.vector_store, "snapshot_metadata", services.vector_store.snapshot_records)
+    for record in metadata_snapshot():
+        identity = (record["doc_id"], record.get("version_id"))
+        if identity not in published:
+            published[identity] = services.job_store.version_published(*identity, current=True)
+        if not published[identity]:
             continue
         scope[record["doc_id"]] = {**(record.get("metadata") or {}), "file_id": record.get("file_id") or record["doc_id"],
             "version_id": record.get("version_id")}
     allowed = [doc_id for doc_id, visible in zip(scope, access.decisions(list(scope.values()))) if visible]
     doc_ids = effective_doc_ids(req.doc_ids, allowed)
+    def authorize_contexts(contexts):
+        # 检索期间可能撤权或换版，向外部精排/裁判发送正文之前再次实时裁决。
+        candidates = [context for context in contexts if context.get("doc_id") in scope
+                      and services.job_store.version_published(context.get("doc_id"), context.get("version_id"), current=True)]
+        documents = [{**(context.get("metadata") or {}),
+                      "file_id": context.get("file_id") or context.get("doc_id"),
+                      "version_id": context.get("version_id")} for context in candidates]
+        return [context for context, readable in zip(candidates, access.decisions(documents)) if readable]
     outcome = (
-        services.orchestrator.retrieve(req.question, top_k=req.top_k, doc_ids=doc_ids)
+        services.orchestrator.retrieve(req.question, top_k=req.top_k, doc_ids=doc_ids,
+                                       authorize_contexts=authorize_contexts)
         if doc_ids != []
         else None
     )

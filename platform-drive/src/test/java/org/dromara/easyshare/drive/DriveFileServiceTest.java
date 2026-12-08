@@ -47,6 +47,24 @@ class DriveFileServiceTest {
     private FileRoleService fileRoleService;
     private DriveFileService service;
 
+    @Test void incrementalMetadataQueryIsSingleAndOwnerScopedIncludingTeamPartition() {
+        when(mapper.selectList(any())).thenReturn(List.of());
+        assertTrue(service.selectActiveByIds("shared", 1001L, java.util.Set.of(7L, 8L)).isEmpty());
+        var query = ArgumentCaptor.forClass(com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper.class);
+        verify(mapper).selectList(query.capture());
+        String sql = query.getValue().getSqlSegment();
+        assertTrue(sql.contains("file_id IN")); assertTrue(sql.contains("space_type"));
+        assertTrue(sql.contains("owner_id")); assertTrue(sql.contains("state"));
+        var parameters = query.getValue().getParamNameValuePairs().values();
+        assertTrue(parameters.contains("shared")); assertTrue(parameters.contains(1001L));
+        assertTrue(parameters.contains("active")); assertTrue(parameters.contains(7L)); assertTrue(parameters.contains(8L));
+    }
+
+    @Test void emptyIncrementalIdentitySetDoesNotQueryDatabase() {
+        assertTrue(service.selectActiveByIds("personal", 7L, java.util.Set.of()).isEmpty());
+        verify(mapper, never()).selectList(any());
+    }
+
     @BeforeAll
     static void initMybatisPlusMetadata() {
         // 服务层用 LambdaUpdateWrapper/LambdaQueryWrapper 引用实体方法

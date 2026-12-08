@@ -22,39 +22,22 @@ func (s *Store) ListFor(owner string) []Task {
 }
 
 func (s *Store) DeleteFor(id, owner string) error {
-	s.mutex.Lock()
-	value, ok := s.tasks[id]
-	if !ok || !value.VisibleTo(owner) {
-		s.mutex.Unlock()
-		return ErrTaskNotFound
-	}
-	if executionAlive(value) {
-		s.mutex.Unlock()
-		return ErrTaskBusy
-	}
-	if value.Kind == KindCloudDownload && value.LocalPath != "" {
-		value.Hidden = true
-		s.tasks[id] = value
-	} else {
-		delete(s.tasks, id)
-	}
-	s.mutex.Unlock()
-	s.persist()
-	return nil
+	_, err := s.mutateTask(id, func(value Task, ok bool) (*Task, error) {
+		if !ok || !value.VisibleTo(owner) {
+			return nil, ErrTaskNotFound
+		}
+		if executionAlive(value) || s.lanExecutingLocked(id) {
+			return nil, ErrTaskBusy
+		}
+		if value.Kind == KindCloudDownload && value.LocalPath != "" {
+			value.Hidden = true
+			return &value, nil
+		}
+		return nil, nil
+	})
+	return err
 }
 
-func (s *Store) ClearHistoryFor(owner string) {
-	s.mutex.Lock()
-	for id, value := range s.tasks {
-		if terminal(value.Status) && value.VisibleTo(owner) {
-			if value.Kind == KindCloudDownload && value.LocalPath != "" {
-				value.Hidden = true
-				s.tasks[id] = value
-			} else {
-				delete(s.tasks, id)
-			}
-		}
-	}
-	s.mutex.Unlock()
-	s.persist()
+func (s *Store) ClearHistoryFor(owner string) error {
+	return s.clearHistoryMatching(func(v Task) bool { return v.VisibleTo(owner) }, true)
 }

@@ -16,15 +16,8 @@ func (s *Store) EnablePersistence(path string) {
 	s.loadHistory()
 }
 
-func (s *Store) ClearHistory() {
-	s.mutex.Lock()
-	for id, value := range s.tasks {
-		if terminal(value.Status) {
-			delete(s.tasks, id)
-		}
-	}
-	s.mutex.Unlock()
-	s.persist()
+func (s *Store) ClearHistory() error {
+	return s.clearHistoryMatching(func(Task) bool { return true }, false)
 }
 
 func (s *Store) loadHistory() {
@@ -51,6 +44,14 @@ func (s *Store) loadHistory() {
 		if _, exists := s.tasks[value.ID]; exists {
 			continue
 		}
+		// LAN 连接不跨 Core 重启存活，旧待确认记录也不能保留执行占用。
+		if (value.Kind == KindLANSend || value.Kind == KindLANReceive) && !terminal(value.Status) {
+			value.Execution = nil
+			value.Status, value.Speed = StatusInterrupted, 0
+			value.Error = "局域网连接已中断，请重新发送"
+			s.tasks[value.ID] = value
+			continue
+		}
 		// 不迁移猜测旧任务的账号或目标；缺失恢复信息的旧记录只供历史展示。
 		if !terminal(value.Status) && value.Status != StatusPending {
 			if value.Kind == KindCloudUpload || value.Kind == KindCloudDownload {
@@ -73,17 +74,21 @@ func (s *Store) loadHistory() {
 	}
 }
 
-func (s *Store) persist() {
+func (s *Store) persist() error {
 	s.persistMutex.Lock()
 	defer s.persistMutex.Unlock()
 	s.mutex.RLock()
 	name := s.persistPath
+	if name == "" {
+		s.mutex.RUnlock()
+		return nil
+	}
 	all := make([]Task, 0, len(s.tasks))
 	for _, value := range s.tasks {
 		all = append(all, value)
 	}
 	s.mutex.RUnlock()
-	_ = writeHistory(name, all)
+	return writeHistory(name, all)
 }
 
 // writeHistory 先刷盘再原子替换；恢复任务调用方必须处理错误，不能丢失意图后仍传输。

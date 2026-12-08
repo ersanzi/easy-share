@@ -1,6 +1,6 @@
 # EasyShare 当前架构
 
-> 最后更新：2026-12-08（公司部门/项目空间与后台导航整改）。
+> 最后更新：2026-12-08（公司协同空间、桌面职责归位、LAN 提交回执与检索性能整顿）。
 
 ## 1. 进程模型
 
@@ -47,14 +47,17 @@ EasyShare 由两个进程组成（Windows 为 .exe，macOS 为无后缀二进制
 
 知识服务由 `knowledge/app/rag/access.py` · `managed_key` 将 `spaces/` 与旧个人/公司前缀统一视为受管来源；可信入库冻结封存正文，阅读、检索、清单与原件逐请求回查控制面。新增协同空间上线时必须同时升级知识服务，避免旧入口把新前缀当作普通来源。
 
-**界面导航与权限刷新**：前端在 `frontend/src/composables/useEasyShare.ts` · `useEasyShare` 集中保存管理菜单与空间身份，同账号资料刷新保留菜单和草稿；迟到查询只能更新内容。权限不可用时保留所选页面并收起受限组件，确认恢复后回到原菜单。可见窗口每 30 秒及窗口恢复时通过 `app_collaboration.go` · `RefreshAccountPermissions` 重读权限和空间。新部门/项目为应用内工作区，尚未扩展 CFAPI 或原生挂载根。
+**界面导航与权限刷新**：前端在 `frontend/src/composables/useEasyShare.ts` · `useEasyShare` 集中保存管理菜单与空间身份，同账号资料刷新保留菜单和草稿；迟到查询只能更新内容。权限不可用时保留所选页面并收起受限组件，确认恢复后回到原菜单。可见窗口每 30 秒及窗口恢复时通过 `app_account.go` · `RefreshAccountPermissions` 重读权限和空间。新部门/项目为应用内工作区，尚未扩展 CFAPI 或原生挂载根。
 
 ## 2. 主要代码入口
 
 | 路径 | 职责 |
 | --- | --- |
 | `main.go` | Wails 窗口创建、Frameless、DragAndDrop、OnBeforeClose 隐藏/退出 |
-| `app.go` | 前端桥接、Core 探测/启动、事件流订阅、系统通知、watchdog |
+| `app.go` | App 组装、Core 启停、事件流与托盘退出生命周期 |
+| `app_account_session.go` + `app_account.go` | 账号会话、身份刷新、资料与管理员桥接；同一账号锁与修订语义 |
+| `app_cloud.go` + `app_cloud_transfer.go` | 云盘视图、空间动作、上传/下载入口；个人入口转发到唯一空间实现，保留个人原生删除/恢复 |
+| `app_knowledge.go` + `app_files.go` | 知识 SSO/代理、本地文件与设置/Core 桥接 |
 | `tray_windows.go` + `tray_hover_windows.go` + `desktop_pet_windows.go` | Windows 原生托盘菜单与常驻圆角桌面宠物；宠物/展开WebView2面板同属独立UI线程，托盘悬停不再弹富窗，双击固定面板仍可拖动，服务器上传复用原任务通路 |
 | `tray_darwin.go` + `tray_native_darwin.m` | macOS 菜单栏（NSStatusItem，不接管 AppDelegate） |
 | `cmd/core/main.go` | Core 组装、信号监听、优雅退出 |
@@ -76,7 +79,7 @@ EasyShare 由两个进程组成（Windows 为 .exe，macOS 为无后缀二进制
 | `internal/namespace` | 系统文件入口：Windows Shell NameSpace / macOS Finder 挂载（双平台同一 `SpaceEntries` 模型） |
 | `internal/fsutil` | 跨平台磁盘/卷枚举、目录列举、打开文件/文件夹 |
 | `internal/logging` | 日志目录、追加写入和 5 MiB 轮转 |
-| `internal/task` | 传输任务状态机、恢复意图与 JSON 持久化；批量登记同一次刷盘成功后才提交内存 |
+| `internal/task` | 传输任务状态机、恢复意图与 JSON 持久化；普通/恢复/批量/清理共用先刷盘后落内存的提交 |
 | `frontend/src/services/core.ts` | Wails 绑定的前端适配层 |
 | `frontend/src/composables/useEasyShare.ts` | 前端状态、实时事件订阅、轮询 fallback |
 | `frontend/src/components/` | 概览、设备、传输、网盘、设置 UI |
@@ -117,7 +120,7 @@ Authorization: Bearer <apiToken>
 | `GET` | `/api/peers` | 附近设备 |
 | `GET` | `/api/tasks` | 当前账号云任务与设备级局域网任务 |
 | `POST` | `/api/tasks` | 创建任务；云任务归属由服务端核验账号生成 |
-| `PATCH` | `/api/tasks/{id}` | 仅修改当前账号可见任务，归属字段不可变 |
+| `PATCH` | `/api/tasks/{id}` | 当前账号可见的非 LAN 普通任务；LAN 由执行器管理，恢复任务用 attempt 接口；归属字段不可变 |
 | `POST` | `/api/tasks/check-path` | 打开已记录云下载路径前验证账号归属 |
 | `POST` | `/api/tasks/resumable` | 持久化受账号约束的恢复意图与源/目标指纹 |
 | `POST` | `/api/tasks/resumable/batch` | 最多 256 条、JSON 总量不超过 1MiB；账号由 Core 派生，整块验证与刷盘后提交；桌面自动分块 |
@@ -180,6 +183,12 @@ Authorization: Bearer <apiToken>
 **任务账号隔离（2026-11-25）**：除本机 apiToken 外，桌面向 Core 任务路径及事件连接提供 `X-EasyShare-Account-Token`；Core 实时查询控制面的稳定账号与 Drive 权限，并将服务地址和账号合成不可由请求声明的 ownerId。账号服务故障/撤权时列表仅保留设备任务并返回 `X-EasyShare-Task-Scope: device`，云任务写入拒绝。历史云任务缺少 ownerId 不自动认领；删除云下载历史只隐藏，保留路径归属供应用打开/定位时核验。该边界不改变 Windows 文件系统 ACL，也不能阻止同一操作系统用户通过其他软件读取已经下载的文件。
 
 云进度事件以任务 ID 合并最新值，待处理最多 64 项，每批重新验权，批间至少一秒；不缓存正向授权。设备事件使用独立通道，不被控制面等待阻塞；溢出后的完整状态由快照恢复。换号取消旧订阅，界面立即清掉云任务并阻止旧快照回填。证据：`internal/api/task_scope.go` · `taskOwner`、`internal/api/events.go` · `EventHub`、`internal/task/scope.go` · `VisibleTo`。
+
+**任务耐久提交（2026-12-08）**：普通创建/更新/删除、恢复任务、LAN 完成和历史清理统一经过 `internal/task/mutate.go` · `commitChangesLocked`，先成功刷盘再改变内存；失败返回带上下文的错误并保留最后成功状态。纯内存更新不复制整份历史。磁盘模式仍是全量 JSON 原子替换，万条历史的持续进度成本尚需通过日志/检查点另行改造，不能将内存基准算成生产磁盘收益。
+
+**LAN 协商提交（2026-12-08）**：四字节大端长度＋JSON 控制帧和文件字节流继续兼容。新发送端请求 `receipt` 和 `receiptProgress`；只有接收端确认对应能力后，发送端才等待最终落盘回执并接受 `processing` 心跳。目录先在私有暂存目录完整解压，再用平台原子 no-replace 发布，接收完成路径经内部任务接口耐久提交。慢盘处理期心跳与终态由同一协程串行发送；Core 生命周期取消贯穿连接、ZIP 和提交前检查。旧端不接受未经协商的新帧，旧协议仍不提供最终落盘保证；LAN 尚无设备配对、TLS 或整文件摘要。协议证据：`internal/transfer/protocol.go` · `Metadata`、`internal/transfer/receipt.go` · `startReceiptPump`、`internal/task/lan.go` · `CompleteLANReceive`。
+
+**增量与区间读取（2026-12-08）**：大批事件按路径索引合并并统一压实，常见小批保留逐条实现；移动重放或来源缺失不删除目标，新旧快照不共用可写数组。206 必须核验 Content-Range 坐标，允许合法对象末尾裁剪且不会读取区间外字节；200 兼容回退流式跳过前缀并限长，避免整文件内存分配。证据：`internal/drive/changes_apply.go` · `ApplyChanges`、`internal/httprange/range.go` · `Fetcher`。
 
 ## 4b. 控制面升级接口（platform-drive，2026-08-31 起）
 
@@ -246,7 +255,7 @@ Authorization: Bearer <apiToken>
 
 昵称与密码**不走**本模块：RuoYi 标准个人中心 `/system/user/profile`、`/system/user/profile/updatePwd` 已允许任何登录用户改自己。头像不用 `sys_user.avatar` + `sys_oss` 的原因：标准上传接口要求 `system:oss:upload` 权限（普通成员没有），且控制面只配了 EasyShare 自己的 RustFS。
 
-**桌面端权限态**：登录、恢复和后台校验刷新通过 `MyPermission` 获取功能、管理范围及角色。读取失败时保留可展示的账号身份，但清空功能和管理入口并通知界面，不再按全开放行；管理桥也拒绝无效权限。请求绑定发起时的账号状态，迟到的失败/注销不能覆盖后续成功登录。管理员保存后重新读取实际状态；保存失败保留草稿，写成功但重读失败明确显示需要核验。角色管理/分配仅超管可见，子管理员看到自己的有效管理范围。证据：`app.go` · `syncAccountProfile`、`frontend/src/composables/useEasyShare.ts` · `useEasyShare`。
+**桌面端权限态**：登录、恢复和后台校验刷新通过 `MyPermission` 获取功能、管理范围及角色。读取失败时保留可展示的账号身份，但清空功能和管理入口并通知界面，不再按全开放行；管理桥也拒绝无效权限。请求绑定发起时的账号状态，迟到的失败/注销不能覆盖后续成功登录。管理员保存后重新读取实际状态；保存失败保留草稿，写成功但重读失败明确显示需要核验。角色管理/分配仅超管可见，子管理员看到自己的有效管理范围。证据：`app_account.go` · `syncAccountProfile`、`frontend/src/composables/useEasyShare.ts` · `useEasyShare`。
 
 **已知边界**：插件商城公开包目录保持匿名，plugin 开关控制企业客户端入口，不会撤回已安装的包。功能角色取并集；移除文件显式成员后回到继承授权，不是显式拒绝。已下载字节和已签发存储 URL 无法追溯撤回；新 PUT/分片签名最长十五分钟。员工交接当前提供范围内只读资产清点，尚不执行资产转移。
 

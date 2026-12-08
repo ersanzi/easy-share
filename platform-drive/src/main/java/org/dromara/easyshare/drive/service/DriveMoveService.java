@@ -56,13 +56,13 @@ public class DriveMoveService {
         }
         if (!row.directoryEntry() && files.exists(new LambdaQueryWrapper<EsFile>()
             .eq(EsFile::getSpaceType, spaceType).eq(EsFile::getOwnerId, ownerId)
-            .eq(EsFile::getState, EsFile.STATE_ACTIVE).likeRight(EsFile::getFilePath, to + "/")))
+            .eq(EsFile::getState, EsFile.STATE_ACTIVE).apply("file_path LIKE {0} ESCAPE '!'", DriveKeys.sqlLikePrefix(to + "/"))))
             throw new ServiceException("目标位置已有目录子项，未移动");
         if (row.directoryEntry()) {
             final String sourcePath = from;
             boolean registeredChildren = files.exists(new LambdaQueryWrapper<EsFile>()
                 .eq(EsFile::getSpaceType, spaceType).eq(EsFile::getOwnerId, ownerId)
-                .eq(EsFile::getState, EsFile.STATE_ACTIVE).likeRight(EsFile::getFilePath, from + "/"));
+                .eq(EsFile::getState, EsFile.STATE_ACTIVE).apply("file_path LIKE {0} ESCAPE '!'", DriveKeys.sqlLikePrefix(from + "/")));
             if (registeredChildren || storage.listAt(prefix).stream().anyMatch(object -> object.path().startsWith(sourcePath + "/")
                 && !object.path().equals(sourcePath + "/")))
                 throw new ServiceException("目录非空，请先处理子项");

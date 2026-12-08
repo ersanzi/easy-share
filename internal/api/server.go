@@ -46,26 +46,29 @@ type driveService interface {
 }
 
 type Server struct {
-	config       config.Config
-	configPath   string
-	tasks        *task.Store
-	hub          *eventHub
-	httpServer   *http.Server
-	listener     net.Listener
-	shutdownOnce sync.Once
-	shutdown     chan struct{}
-	driveService driveService
-	knowledge    *knowledge.Service
-	statusMutex  sync.RWMutex
-	status       Status
-	peers        func() []discovery.Peer
-	discovery    *discovery.Service
-	receiver     *transfer.Receiver
-	cancelCore   context.CancelFunc
+	config         config.Config
+	configPath     string
+	tasks          *task.Store
+	hub            *eventHub
+	httpServer     *http.Server
+	listener       net.Listener
+	shutdownOnce   sync.Once
+	shutdown       chan struct{}
+	driveService   driveService
+	knowledge      *knowledge.Service
+	statusMutex    sync.RWMutex
+	status         Status
+	peers          func() []discovery.Peer
+	discovery      *discovery.Service
+	receiver       *transfer.Receiver
+	cancelCore     context.CancelFunc
+	transferCtx    context.Context
+	transferCancel context.CancelFunc
 }
 
 func NewServer(value config.Config, tasks *task.Store) *Server {
 	server := &Server{config: value, tasks: tasks, hub: newEventHub(), shutdown: make(chan struct{}), status: Status{Core: true}}
+	server.transferCtx, server.transferCancel = context.WithCancel(context.Background())
 	server.httpServer = &http.Server{Handler: server.routes(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second}
 	return server
 }
@@ -195,6 +198,7 @@ func (server *Server) events(writer http.ResponseWriter, request *http.Request) 
 }
 
 func (server *Server) Start(ctx context.Context) error {
+	context.AfterFunc(ctx, server.transferCancel)
 	if net.ParseIP(server.config.APIHost) == nil || !net.ParseIP(server.config.APIHost).IsLoopback() {
 		return errors.New("API host must be loopback")
 	}
@@ -293,7 +297,7 @@ func (server *Server) sendTransfer(writer http.ResponseWriter, request *http.Req
 		return
 	}
 	go func() {
-		err := transfer.Send(context.Background(), transfer.SendRequest{Address: net.JoinHostPort(peer.IP, strconv.Itoa(peer.TransferPort)), FilePath: input.FilePath, DeviceID: server.config.DeviceID, DeviceName: server.config.DeviceName, PeerName: peer.DeviceName, BatchID: input.BatchID, Tasks: server.tasks, OnUpdate: func(value task.Task) { server.Publish(Event{Type: "transfer.updated", Data: value}) }})
+		err := transfer.Send(server.transferCtx, transfer.SendRequest{Address: net.JoinHostPort(peer.IP, strconv.Itoa(peer.TransferPort)), FilePath: input.FilePath, DeviceID: server.config.DeviceID, DeviceName: server.config.DeviceName, PeerName: peer.DeviceName, BatchID: input.BatchID, Tasks: server.tasks, OnUpdate: func(value task.Task) { server.Publish(Event{Type: "transfer.updated", Data: value}) }})
 		if err != nil {
 			server.Publish(Event{Type: "error", Data: ErrorResponse{Code: "transfer_failed", Message: err.Error()}})
 		}
@@ -367,6 +371,7 @@ func (server *Server) shutdownAll(writer http.ResponseWriter, request *http.Requ
 // Shutdown tears down resources in dependency order: WebDAV services,
 // background services, then the Core HTTP server.
 func (server *Server) Shutdown(ctx context.Context) error {
+	server.transferCancel()
 	err := server.stopDriveServices(ctx)
 	if server.cancelCore != nil {
 		server.cancelCore()
@@ -400,7 +405,10 @@ func (server *Server) setDriveStatus(running bool) {
 
 func (server *Server) clearTasks(writer http.ResponseWriter, request *http.Request) {
 	owner := server.taskViewOwner(writer, request)
-	server.tasks.ClearHistoryFor(owner)
+	if err := server.tasks.ClearHistoryFor(owner); err != nil {
+		writeJSON(writer, http.StatusInternalServerError, ErrorResponse{Code: "task_persistence_failed", Message: err.Error()})
+		return
+	}
 	writeJSON(writer, http.StatusOK, map[string]bool{"cleared": true})
 }
 
@@ -410,7 +418,13 @@ func (server *Server) deleteTask(writer http.ResponseWriter, request *http.Reque
 		return
 	}
 	if err := server.tasks.DeleteFor(request.PathValue("id"), owner); err != nil {
-		writeJSON(writer, http.StatusNotFound, ErrorResponse{Code: "task_not_found", Message: err.Error()})
+		status, code := http.StatusInternalServerError, "task_persistence_failed"
+		if errors.Is(err, task.ErrTaskNotFound) {
+			status, code = http.StatusNotFound, "task_not_found"
+		} else if errors.Is(err, task.ErrTaskBusy) {
+			status, code = http.StatusConflict, "task_busy"
+		}
+		writeJSON(writer, status, ErrorResponse{Code: code, Message: err.Error()})
 		return
 	}
 	writeJSON(writer, http.StatusOK, map[string]bool{"deleted": true})
@@ -491,6 +505,10 @@ func (server *Server) patchTask(writer http.ResponseWriter, request *http.Reques
 	updated, err := server.tasks.Update(id, func(value *task.Task) error {
 		if !value.VisibleTo(owner) {
 			return task.ErrTaskNotFound
+		}
+		// LAN 状态由真实执行器驱动，公共 PATCH 不能暂停/取消并伪造释放占用。
+		if value.Kind == task.KindLANSend || value.Kind == task.KindLANReceive {
+			return task.ErrTaskBusy
 		}
 		if input.TransferredBytes != nil {
 			value.TransferredBytes = *input.TransferredBytes

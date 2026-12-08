@@ -253,6 +253,14 @@ public class DriveRecycleService {
             .filter(row -> row.getRecycleBatchId() == null || Boolean.TRUE.equals(row.getRecycleRoot())).toList();
     }
 
+    /** 列表也实时核验空间及文件权限；查看权限允许看条目，但不授予恢复或清理。 */
+    public List<EsFile> list(String rawSpace, Long owner, Long user) {
+        String space = DriveScope.fileType(rawSpace);
+        requireSpace(space, owner, user);
+        List<EsFile> rows = list(space, owner);
+        return EsFile.TYPE_SHARED.equals(space) ? roles.filterRecycledVisible(rows, user, owner) : rows;
+    }
+
     /** 先提交 purged 墓碑，再核对引用回收正文；对象失败由持久指针触发重试。 */
     @Transactional(rollbackFor = Exception.class)
     public Result purge(String rawSpace, Long owner, Long user, Long fileId) {

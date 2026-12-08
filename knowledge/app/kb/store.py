@@ -16,13 +16,26 @@ class VectorStore:
     def __init__(self, path: str) -> None:
         self.path = path
         self.lock = threading.RLock()
-        self.records: list[dict] = []
+        self._records: list[dict] = []
         self._load()
+        self._publish_lexical_snapshot()
+
+    @property
+    def records(self) -> list[dict]:
+        """兼容只读调用；写入只能通过事务接口，避免修订号被绕过。"""
+        return self.snapshot_records()
+
+    def _publish_lexical_snapshot(self) -> None:
+        self._lexical_records = copy.deepcopy([
+            {key: value for key, value in record.items() if key != "embedding"}
+            for record in self._records
+        ])
+        self._revision = content_revision(self._lexical_records)
 
     def _load(self) -> None:
         if os.path.exists(self.path):
             with open(self.path, encoding="utf-8") as file:
-                self.records = json.load(file)
+                self._records = json.load(file)
 
     def _save(self) -> None:
         directory = os.path.dirname(self.path)
@@ -30,54 +43,71 @@ class VectorStore:
             os.makedirs(directory, exist_ok=True)
         temporary = f"{self.path}.tmp"
         with open(temporary, "w", encoding="utf-8") as file:
-            json.dump(self.records, file, ensure_ascii=False)
+            json.dump(self._records, file, ensure_ascii=False)
         os.replace(temporary, self.path)
 
     def add(self, items: list[dict]) -> None:
         with self.lock:
-            self._commit(self.records + copy.deepcopy(items))
+            self._commit(self._records + copy.deepcopy(items))
 
     def delete_doc(self, doc_id: str) -> None:
         with self.lock:
-            self._commit([record for record in self.records if record.get("doc_id") != doc_id])
+            self._commit([record for record in self._records if record.get("doc_id") != doc_id])
 
     def replace_doc(self, doc_id: str, items: list[dict]) -> None:
         """在同一个锁内替换文档索引，避免先删后加导致查询短暂看不到数据。"""
         with self.lock:
-            retained = [record for record in self.records if record.get("doc_id") != doc_id]
+            retained = [record for record in self._records if record.get("doc_id") != doc_id]
             self._commit(retained + copy.deepcopy(items))
 
     def _commit(self, records: list[dict]) -> None:
         """落盘失败不发布内存新版本，否则失败任务仍会改变检索内容。"""
-        previous = self.records
-        self.records = records
+        lexical = copy.deepcopy([{key: value for key, value in record.items() if key != "embedding"}
+                                 for record in records])
+        revision = content_revision(lexical)
+        previous = self._records
+        self._records = records
         try:
             self._save()
         except Exception:
-            self.records = previous
+            self._records = previous
             raise
+        self._lexical_records, self._revision = lexical, revision
 
     def snapshot_with_revision(self) -> tuple[str, list[dict]]:
         with self.lock:
-            records = copy.deepcopy(self.records)
-        return content_revision(records), records
+            return self._revision, copy.deepcopy(self._lexical_records)
+
+    def snapshot_if_changed(self, revision: str | None) -> tuple[str, list[dict]] | None:
+        """检查与快照读取共用锁，热查询不复制正文或向量。"""
+        with self.lock:
+            if revision == self._revision:
+                return None
+            return self._revision, copy.deepcopy(self._lexical_records)
+
+    def snapshot_metadata(self) -> list[dict]:
+        """权限和发布检查只读取身份、版本与元数据，不复制正文和向量。"""
+        with self.lock:
+            return copy.deepcopy([{key: value for key, value in record.items()
+                                   if key not in ("embedding", "text")}
+                                  for record in self._lexical_records])
 
     def get_doc(self, doc_id: str) -> list[dict]:
         """Return a document index snapshot for cross-storage rollback."""
         with self.lock:
             return copy.deepcopy(
-                [record for record in self.records if record.get("doc_id") == doc_id]
+                [record for record in self._records if record.get("doc_id") == doc_id]
             )
 
     def count(self) -> int:
         """索引记录总数（双后端协议，供 BM25 等派生索引懒重建判断一致性）。"""
         with self.lock:
-            return len(self.records)
+            return len(self._records)
 
     def snapshot_records(self) -> list[dict]:
         """索引记录快照（含 embedding），供 BM25 等派生索引全量重建。"""
         with self.lock:
-            return copy.deepcopy(self.records)
+            return copy.deepcopy(self._records)
 
     def doc_visible_depts(self) -> dict[str, list[str]]:
         """聚合 doc_id → 可见部门列表（文档级可见性的检索过滤数据源）。
@@ -86,7 +116,7 @@ class VectorStore:
         控制面 es_file.visible_depts 同一表示。
         """
         with self.lock:
-            snapshot = list(self.records)
+            snapshot = list(self._records)
         result: dict[str, list[str]] = {}
         for record in snapshot:
             doc_id = record.get("doc_id")
@@ -105,7 +135,7 @@ class VectorStore:
         的 owner 一致，聚合时取任一条即可。
         """
         with self.lock:
-            snapshot = list(self.records)
+            snapshot = list(self._records)
         owners: dict[str, str | None] = {}
         for record in snapshot:
             doc_id = record.get("doc_id")
@@ -115,7 +145,7 @@ class VectorStore:
 
     def query(self, embedding: list[float], top_k: int = 5, doc_ids: list[str] | None = None) -> list[dict]:
         with self.lock:
-            candidates = list(self.records)
+            candidates = list(self._records)
         if not candidates:
             return []
         if doc_ids:
@@ -135,7 +165,7 @@ class VectorStore:
         order = np.argsort(scores)[::-1][:top_k]
         results = []
         for index in order:
-            record = {key: value for key, value in candidates[index].items() if key != "embedding"}
+            record = copy.deepcopy({key: value for key, value in candidates[index].items() if key != "embedding"})
             record["score"] = float(scores[index])
             results.append(record)
         return results

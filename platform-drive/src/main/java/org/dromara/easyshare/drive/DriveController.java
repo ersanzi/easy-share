@@ -12,6 +12,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.dromara.common.core.domain.R;
 import org.dromara.common.satoken.utils.LoginHelper;
 import org.dromara.easyshare.drive.domain.EsFile;
+import org.dromara.easyshare.drive.domain.EsFileChangeLog;
 import org.dromara.easyshare.drive.domain.EsUploadSession;
 import org.dromara.easyshare.drive.domain.EsSpace;
 import org.dromara.easyshare.drive.domain.SysUserDept;
@@ -270,12 +271,15 @@ public class DriveController {
         if (page.resetRequired()) {
             return resetChanges(sinceVersion, "同步游标失效或变更日志不完整");
         }
+        Set<Long> ids = page.entries().stream().map(EsFileChangeLog::getFileId)
+            .filter(java.util.Objects::nonNull).collect(Collectors.toSet());
+        Map<Long, EsFile> currentFiles = fileService.selectActiveByIds(space, ownerId, ids);
         List<ChangeVo> changes = page.entries()
             .stream()
             .map(log -> {
                 // 变更日志只记身份；给客户端补上 size/lastModified，
                 // 否则挂载盘增量合并时只能得到 0 字节的占位对象。
-                var file = fileService.selectActiveById(space, ownerId, log.getFileId());
+                var file = currentFiles.get(log.getFileId());
                 return new ChangeVo(
                     log.getSpaceVersion(), log.getEventType(), log.getFileId(),
                     log.getFilePath(), log.getOldPath(),
@@ -367,8 +371,14 @@ public class DriveController {
         Long ownerId = ownerIdOf(space, userId);
         // 列表惰性接入旧marker；新删除必须先有真实稳定身份，不能将无行对象直接真删。
         String prefix = readablePrefix(space);
-        fileService.list(space, ownerId, userId, storage.listWithDirs(prefix).stream()
-            .filter(object -> !object.path().startsWith(org.dromara.easyshare.drive.domain.EsFileVersion.STORAGE_DIR)).toList());
+        // 普通文件已登记就不扫全空间；目录及未登记路径仍补账旧 marker 和子项。
+        EsFile target = body.fileId() == null
+            ? fileService.selectActiveByPath(space, ownerId, DriveKeys.requireUserPath(body.path() == null ? null : body.path().replaceAll("/+$", "")))
+            : fileService.selectActiveById(space, ownerId, body.fileId());
+        if ((body.fileId() == null && target == null) || (target != null && target.directoryEntry())) {
+            fileService.list(space, ownerId, userId, storage.listWithDirs(prefix).stream()
+                .filter(object -> !object.path().startsWith(org.dromara.easyshare.drive.domain.EsFileVersion.STORAGE_DIR)).toList());
+        }
         return R.ok(recycleService.recycle(space, ownerId, userId, body.fileId(), body.path(),
             body.expectedVersion(), body.operationId(), Boolean.TRUE.equals(body.recursive())));
     }
@@ -461,7 +471,7 @@ public class DriveController {
         readablePrefix(space);
         Long userId = LoginHelper.getUserId();
         Long ownerId = ownerIdOf(space, userId);
-        return R.ok(recycleService.list(space, ownerId).stream()
+        return R.ok(recycleService.list(space, ownerId, userId).stream()
             .map(row -> new RecycleVo(row.getFileId(), row.getFilePath(), row.getOriginPath(),
                 row.getFileSize(), row.getVersionId(),
                 row.getDeletedAt() == null ? null : row.getDeletedAt().atZone(java.time.ZoneId.systemDefault()).toInstant(),

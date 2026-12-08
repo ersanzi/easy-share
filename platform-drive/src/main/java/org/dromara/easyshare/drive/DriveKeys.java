@@ -113,6 +113,11 @@ public final class DriveKeys {
      * @return 绝对对象键
      */
     /** 用户操作不得直接访问程序内部版本/回收正文，存储内部仍使用normalizeRelative。 */
+    /** SQL 前缀用独立转义符，文件名中的百分号、下划线和感叹号均按字面匹配。 */
+    public static String sqlLikePrefix(String path) {
+        return path.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%";
+    }
+
     public static String requireUserPath(String raw) {
         String path = normalizeRelative(raw);
         String first = path.split("/", 2)[0];

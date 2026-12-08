@@ -66,32 +66,6 @@ func TestUniqueDownloadPathAddsSequence(t *testing.T) {
 	}
 }
 
-func TestPlaceDownloadedFileOverwritesTarget(t *testing.T) {
-	dir := t.TempDir()
-	target := filepath.Join(dir, "report.pdf")
-	temp := filepath.Join(dir, ".part")
-	if err := os.WriteFile(target, []byte("old"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(temp, []byte("new"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	if err := placeDownloadedFile(temp, target); err != nil {
-		t.Fatalf("placeDownloadedFile() error = %v", err)
-	}
-	data, err := os.ReadFile(target)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(data) != "new" {
-		t.Errorf("target content = %q, want new", data)
-	}
-	if _, err := os.Stat(temp); !os.IsNotExist(err) {
-		t.Errorf("临时文件应已移走：%v", err)
-	}
-}
-
 func TestDownloadDirectoryReadsLatestConfig(t *testing.T) {
 	configPath := filepath.Join(t.TempDir(), "EasyShare", "config.json")
 	value := loadTestConfig(t, configPath)

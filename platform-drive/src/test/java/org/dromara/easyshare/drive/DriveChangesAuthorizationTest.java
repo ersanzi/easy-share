@@ -54,6 +54,7 @@ class DriveChangesAuthorizationTest {
         when(spaces.deptIdOf(7L)).thenReturn(10L);
         when(files.filterSharedVisible(anyList(), anyMap(), eq(7L))).thenAnswer(call ->
             roles.filterSharedVisible(call.getArgument(0), call.getArgument(1), 7L));
+        when(files.selectActiveByIds(anyString(), anyLong(), anyCollection())).thenReturn(Map.of());
         when(changes.currentVersion(anyString(), anyLong())).thenReturn(10L);
         controller = new DriveController(storage, spaces, mock(SpaceUsageService.class), files,
             roles, mock(DriveUploadService.class), mock(DriveMoveService.class), changes,
@@ -92,7 +93,7 @@ class DriveChangesAuthorizationTest {
             EsFileMember grant = new EsFileMember();
             grant.setFileId(71L);
             grant.setRole("read");
-            when(members.selectUserRowsOf(7L)).thenReturn(List.of(grant));
+            when(members.selectRowsForFiles(eq("user"), eq(7L), anyCollection())).thenReturn(List.of(grant));
         }
         listing("shared", List.of(secret));
         var initial = controller.changes("shared", null).getData();
@@ -101,7 +102,7 @@ class DriveChangesAuthorizationTest {
 
         switch (cause) {
             case "visibility" -> secret.setVisibleDepts("20");
-            case "member" -> when(members.selectUserRowsOf(7L)).thenReturn(List.of());
+            case "member" -> when(members.selectRowsForFiles(eq("user"), eq(7L), anyCollection())).thenReturn(List.of());
             case "department" -> when(spaces.deptIdOf(7L)).thenReturn(20L);
             default -> fail("未知的撤权场景");
         }
@@ -113,6 +114,47 @@ class DriveChangesAuthorizationTest {
         assertEquals(10L, replacement.newestSpaceVersion());
         assertFalse(replacement.resetRequired());
         verify(changes, never()).changesAfter(anyString(), anyLong(), anyLong(), anyLong());
+    }
+
+    @Test
+    void personalFiveHundredEventsDoNotReadEachIdentitySeparately() {
+        var entries = java.util.stream.LongStream.rangeClosed(1, 500)
+            .mapToObj(v -> event(v, "updated", "mine.txt", null)).toList();
+        when(changes.currentVersion("personal", 7L)).thenReturn(500L);
+        when(changes.changesAfter("personal", 7L, 0L, 500L)).thenReturn(
+            new DriveChangeLogService.ChangePage(entries, 500L, false, false));
+        assertEquals(500, controller.changes("personal", 0L).getData().changes().size());
+        verify(files, never()).selectActiveById(anyString(), anyLong(), anyLong());
+        verify(files, times(1)).selectActiveByIds("personal", 7L, java.util.Set.of(71L));
+    }
+
+    @Test
+    void incrementalBatchPreservesEventOrderAndCurrentMetadata() {
+        var first = event(1L, "updated", "before.txt", null);
+        var second = event(2L, "moved", "after.txt", "before.txt");
+        when(changes.currentVersion("personal", 7L)).thenReturn(2L);
+        when(changes.changesAfter("personal", 7L, 0L, 2L)).thenReturn(
+            new DriveChangeLogService.ChangePage(List.of(first, second), 2L, false, false));
+        var current = file(71L, "after.txt", null);
+        when(files.selectActiveByIds("personal", 7L, java.util.Set.of(71L))).thenReturn(Map.of(71L, current));
+        var result = controller.changes("personal", 0L).getData().changes();
+        assertEquals(List.of("updated", "moved"), result.stream().map(DriveController.ChangeVo::event).toList());
+        assertEquals(List.of("before.txt", "after.txt"), result.stream().map(DriveController.ChangeVo::path).toList());
+        assertEquals(91L, result.getFirst().size()); assertEquals(91L, result.getLast().size());
+        verify(files).selectActiveByIds("personal", 7L, java.util.Set.of(71L));
+    }
+
+    @Test
+    void missingDeleteIdentityAndPathReturnsBusinessErrorBeforeStorage() {
+        assertThrows(ServiceException.class,
+            () -> controller.delete(new DriveController.PathBo(null, "personal", null, false)));
+        verify(storage, never()).listWithDirs(anyString());
+    }
+
+    @Test
+    void stableIdentityDeleteDoesNotEnumerateStorage() {
+        controller.delete(new DriveController.PathBo(null, "personal", 71L, false));
+        verify(storage, never()).listWithDirs(anyString());
     }
 
     @Test
@@ -166,7 +208,7 @@ class DriveChangesAuthorizationTest {
         assertEquals(0L, result.size());
         assertNull(result.lastModified());
         assertTrue(result.directory());
-        verify(files).selectActiveById("personal", 7L, 71L);
+        verify(files).selectActiveByIds("personal", 7L, java.util.Set.of(71L));
     }
 
     @Test

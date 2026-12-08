@@ -16,16 +16,21 @@ const (
 )
 
 type Metadata struct {
-	TaskID     string `json:"taskId"`
-	FileName   string `json:"fileName"`
-	FileSize   int64  `json:"fileSize"`
-	DeviceID   string `json:"deviceId"`
-	DeviceName string `json:"deviceName"`
-	Kind       string `json:"kind,omitempty"`
+	TaskID          string `json:"taskId"`
+	FileName        string `json:"fileName"`
+	FileSize        int64  `json:"fileSize"`
+	DeviceID        string `json:"deviceId"`
+	DeviceName      string `json:"deviceName"`
+	Kind            string `json:"kind,omitempty"`
+	Receipt         bool   `json:"receipt,omitempty"`
+	ReceiptProgress bool   `json:"receiptProgress,omitempty"`
 }
 type response struct {
-	Allowed bool   `json:"allowed"`
-	Error   string `json:"error,omitempty"`
+	Allowed         bool   `json:"allowed"`
+	Error           string `json:"error,omitempty"`
+	Receipt         bool   `json:"receipt,omitempty"`
+	ReceiptProgress bool   `json:"receiptProgress,omitempty"`
+	Processing      bool   `json:"processing,omitempty"`
 }
 
 func writeMessage(writer io.Writer, value any) error {
@@ -38,11 +43,24 @@ func writeMessage(writer io.Writer, value any) error {
 	}
 	var header [4]byte
 	binary.BigEndian.PutUint32(header[:], uint32(len(data)))
-	if _, err = writer.Write(header[:]); err != nil {
+	if err = writeFull(writer, header[:]); err != nil {
 		return err
 	}
-	_, err = writer.Write(data)
-	return err
+	return writeFull(writer, data)
+}
+
+func writeFull(w io.Writer, data []byte) error {
+	for len(data) > 0 {
+		n, err := w.Write(data)
+		if err != nil {
+			return err
+		}
+		if n <= 0 || n > len(data) {
+			return io.ErrShortWrite
+		}
+		data = data[n:]
+	}
+	return nil
 }
 func readMessage(reader io.Reader, value any) error {
 	var header [4]byte

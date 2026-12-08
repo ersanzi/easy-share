@@ -150,6 +150,19 @@ mvn -B -ntp -f platform/pom.xml -pl ../platform-drive -am clean test `
 >
 > **判据不是退出码，是 `Tests run: N`。** 任何层看不到具体用例数，都要怀疑它没真跑。
 
+### 工程规模与性能复跑
+
+源码规模用同一脚本比较 Git 基线与工作区，源代码、测试、SQL/脚本支持资产分开统计；不把生成绑定或 skill 副本计作业务删除：
+
+```powershell
+node scripts/diag/codebase-health.mjs --ref HEAD --output build/evidence/codebase-before.json
+node scripts/diag/codebase-health.mjs --output build/evidence/codebase-after.json
+go test ./internal/drive -run '^$' -bench '^BenchmarkApplyChanges(Sequential)?$' -benchmem -benchtime=100ms -count=5
+knowledge/.venv/Scripts/python.exe knowledge/scripts/benchmark_retrieval.py --baseline-ref 1c13c10
+```
+
+Go 对照在同一个二进制内执行；Python 从指定 Git 提交取得原始实现、核对相同查询结果，独立记录延迟和分配。规模、稀有词/热查询条件和未覆盖的端到端成本必须随倍率报告。具体证据见 [2026-12-08 工程整顿](iterations/2026-12-08-engineering-rebuild.md)。
+
 ### Python 知识服务测试
 
 ```powershell

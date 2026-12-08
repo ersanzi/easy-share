@@ -561,7 +561,7 @@ public class DriveFileService {
             .eq(EsFile::getSpaceType, spaceType)
             .eq(EsFile::getOwnerId, ownerId)
             .and(w -> w.eq(EsFile::getState, EsFile.STATE_ACTIVE).or().isNull(EsFile::getState))
-            .likeRight(EsFile::getFilePath, normalized + "/")));
+            .apply("file_path LIKE {0} ESCAPE '!'", DriveKeys.sqlLikePrefix(normalized + "/"))));
         EsFile directory = selectActiveByPath(spaceType, ownerId, normalized);
         if (directory != null && directory.directoryEntry()) {
             rows.add(directory);
@@ -852,6 +852,18 @@ public class DriveFileService {
      *
      * <p>只认 active：purged/deleted 行不应再把 size/时间带给客户端。
      */
+    /** 增量元数据按当前空间和身份一次取齐，重复事件不重复查库。 */
+    public Map<Long, EsFile> selectActiveByIds(String rawSpace, Long ownerId, java.util.Collection<Long> ids) {
+        if (ids.isEmpty()) return Map.of();
+        Map<Long, EsFile> rows = new HashMap<>();
+        for (EsFile row : fileMapper.selectList(new LambdaQueryWrapper<EsFile>()
+            .in(EsFile::getFileId, ids).eq(EsFile::getSpaceType, DriveScope.fileType(rawSpace))
+            .eq(EsFile::getOwnerId, ownerId).eq(EsFile::getState, EsFile.STATE_ACTIVE))) {
+            rows.put(row.getFileId(), row);
+        }
+        return rows;
+    }
+
     public EsFile selectActiveById(String rawSpace, Long ownerId, Long fileId) {
         String spaceType = DriveScope.fileType(rawSpace);
         if (fileId == null) {

@@ -58,13 +58,14 @@ class QueryOrchestrator:
         self.query_log = query_log
         self.strategy = strategy
 
-    def retrieve(self, question: str, top_k: int = 5, doc_ids: list[str] | None = None) -> RetrievalOutcome:
+    def retrieve(self, question: str, top_k: int = 5, doc_ids: list[str] | None = None, *, authorize_contexts=None) -> RetrievalOutcome:
         if self.strategy == "vector":
             contexts = self.retriever.retrieve(question, top_k=top_k, doc_ids=doc_ids)
             outcome = RetrievalOutcome(contexts=contexts, strategy="vector", requested=self.strategy)
         elif self.strategy == "multi_hop" and self.multi_hop is not None:
             self._ensure_bm25()
-            result = self.multi_hop.retrieve(question, doc_ids)
+            result = self.multi_hop.retrieve(question, doc_ids, **(
+                {"authorize_contexts": authorize_contexts} if authorize_contexts else {}))
             outcome = RetrievalOutcome(
                 contexts=result.contexts,
                 strategy="multi_hop",
@@ -77,18 +78,21 @@ class QueryOrchestrator:
             if self.strategy == "multi_hop":
                 strategy = "hybrid_rerank"
                 degraded = "multi_hop 不可用（未配置 LLM），已降级 hybrid_rerank"
-            contexts = self._hybrid(question, top_k, doc_ids, rerank=strategy == "hybrid_rerank")
+            contexts = self._hybrid(question, top_k, doc_ids, rerank=strategy == "hybrid_rerank",
+                                    authorize_contexts=authorize_contexts)
             outcome = RetrievalOutcome(contexts=contexts, strategy=strategy, requested=self.strategy, degraded=degraded)
         self._log(question, outcome, top_k)
         return outcome
 
-    def _hybrid(self, question: str, top_k: int, doc_ids: list[str] | None, *, rerank: bool) -> list[dict]:
+    def _hybrid(self, question: str, top_k: int, doc_ids: list[str] | None, *, rerank: bool, authorize_contexts=None) -> list[dict]:
         """向量 + BM25 双路召回 → RRF 融合 → 可选精排，截回 top_k。"""
         vector_results = self.retriever.retrieve(question, top_k=top_k * 2, doc_ids=doc_ids)
         bm25_results = self.bm25.query_store(self.store, question, top_k * 2, doc_ids)
         pool = hybrid_fusion(vector_results, bm25_results, top_k * 3)
         if not rerank:
             return pool[:top_k]
+        if authorize_contexts:
+            pool = authorize_contexts(pool)
         return self._rerank(question, pool, top_k)
 
     def _rerank(self, question: str, pool: list[dict], top_k: int) -> list[dict]:
@@ -106,7 +110,7 @@ class QueryOrchestrator:
         return results
 
     def _ensure_bm25(self) -> None:
-        """BM25 索引懒构建：与向量库记录数不一致时重建，自动跟随文档增删。"""
+        """按内容修订更新词法索引，覆盖同数量换版与权限元数据变更。"""
         self.bm25.ensure_current(self.store)
 
     def _log(self, question: str, outcome: RetrievalOutcome, top_k: int) -> None:

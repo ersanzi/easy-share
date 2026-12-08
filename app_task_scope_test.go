@@ -9,11 +9,13 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
 	"easyshare/internal/account"
 	"easyshare/internal/desktop"
+	"easyshare/internal/task"
 )
 
 func taskScopeReviewApp(t *testing.T, handler func(http.ResponseWriter, *http.Request)) *App {
@@ -94,8 +96,11 @@ func (r *taskReviewBody) Read(p []byte) (int, error) {
 func (r *taskReviewBody) Close() error { return nil }
 
 func TestTaskDownloadOnlyPlacesCompleteCurrentAuthorizedResult(t *testing.T) {
-	for _, scenario := range []string{"valid", "switch-read", "switch-check", "denied", "short"} {
+	for _, scenario := range []string{"valid", "switch-read", "switch-check", "denied", "short", "blocked-target"} {
 		t.Run(scenario, func(t *testing.T) {
+			if scenario == "blocked-target" && runtime.GOOS != "windows" {
+				t.Skip("仅 Windows 文件共享锁会拒绝替换已打开目标")
+			}
 			var app *App
 			lastStatus := ""
 			app = taskScopeReviewApp(t, func(w http.ResponseWriter, r *http.Request) {
@@ -126,7 +131,22 @@ func TestTaskDownloadOnlyPlacesCompleteCurrentAuthorizedResult(t *testing.T) {
 			dir := t.TempDir()
 			target := filepath.Join(dir, "download.txt")
 			os.WriteFile(target, []byte("existing"), 0600)
-			temp, err := os.CreateTemp(dir, ".part-*")
+			if scenario == "blocked-target" {
+				// 无删除共享的读句柄阻止最终改名，失败也不能先删掉原件。
+				locked, openErr := os.Open(target)
+				if openErr != nil {
+					t.Fatal(openErr)
+				}
+				defer locked.Close()
+			}
+			lease, client, _ := resumeDownloadLease(t, "payload")
+			parent, err := filepath.EvalSymlinks(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			lease.Task.Resume.TargetPath = target
+			lease.Task.Resume.TargetParent = parent
+			lease.Task.Resume.Target, err = task.Fingerprint(context.Background(), target)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -138,11 +158,11 @@ func TestTaskDownloadOnlyPlacesCompleteCurrentAuthorizedResult(t *testing.T) {
 					app.accountMu.Unlock()
 				}
 			}
-			total := int64(7)
 			if scenario == "short" {
-				total = 9
+				body.Reader = strings.NewReader("pay")
 			}
-			app.copyCloudDownload(app.client.WithAccountToken("alice"), "task-fixture", body, temp, target, total, session)
+			client.bodyFactory = func() io.ReadCloser { return body }
+			_ = app.runResumableTask(app.client.WithAccountToken("alice"), client, "alice", session, lease)
 			content, err := os.ReadFile(target)
 			if err != nil {
 				t.Fatal(err)
@@ -156,8 +176,9 @@ func TestTaskDownloadOnlyPlacesCompleteCurrentAuthorizedResult(t *testing.T) {
 			if string(content) != want || lastStatus != status {
 				t.Fatalf("target=%q status=%s", content, lastStatus)
 			}
-			if _, err := os.Stat(temp.Name()); !os.IsNotExist(err) {
-				t.Fatalf("临时文件未清理: %v", err)
+			parts, _ := filepath.Glob(filepath.Join(dir, ".easyshare-download-*.part"))
+			if len(parts) != 0 {
+				t.Fatalf("临时文件未清理: %v", parts)
 			}
 		})
 	}

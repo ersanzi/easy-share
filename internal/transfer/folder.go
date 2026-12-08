@@ -2,6 +2,8 @@ package transfer
 
 import (
 	"archive/zip"
+	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -13,6 +15,9 @@ import (
 // zip 内部路径保留相对于 dir 的目录结构（如 "sub/file.txt"）。
 // 调用方负责在使用完毕后删除临时文件。
 func zipFolder(dir string) (tempPath string, size int64, err error) {
+	return zipFolderContext(context.Background(), dir)
+}
+func zipFolderContext(ctx context.Context, dir string) (tempPath string, size int64, err error) {
 	temp, err := os.CreateTemp("", "easyshare-folder-*.zip")
 	if err != nil {
 		return "", 0, fmt.Errorf("创建临时文件: %w", err)
@@ -20,6 +25,9 @@ func zipFolder(dir string) (tempPath string, size int64, err error) {
 	tempPath = temp.Name()
 	writer := zip.NewWriter(temp)
 	walkErr := filepath.Walk(dir, func(path string, info os.FileInfo, err error) error {
+		if cause := ctx.Err(); cause != nil {
+			return cause
+		}
 		if err != nil {
 			return err
 		}
@@ -51,7 +59,7 @@ func zipFolder(dir string) (tempPath string, size int64, err error) {
 			return openErr
 		}
 		defer file.Close()
-		_, copyErr := io.Copy(entry, file)
+		_, copyErr := io.Copy(entry, &cancelReader{ctx: ctx, reader: file})
 		return copyErr
 	})
 	closeErr := writer.Close()
@@ -74,12 +82,18 @@ func zipFolder(dir string) (tempPath string, size int64, err error) {
 
 // unzipTo 将 zip 文件解压到目标目录，防止 zip slip 路径穿越。
 func unzipTo(zipPath, targetDir string) error {
+	return unzipToContext(context.Background(), zipPath, targetDir)
+}
+func unzipToContext(ctx context.Context, zipPath, targetDir string) error {
 	reader, err := zip.OpenReader(zipPath)
 	if err != nil {
 		return fmt.Errorf("打开 zip: %w", err)
 	}
 	defer reader.Close()
 	for _, file := range reader.File {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		// 防止 zip slip：确保解压路径在 targetDir 内
 		name := filepath.FromSlash(file.Name)
 		destination := filepath.Join(targetDir, name)
@@ -87,7 +101,9 @@ func unzipTo(zipPath, targetDir string) error {
 			continue
 		}
 		if file.FileInfo().IsDir() {
-			os.MkdirAll(destination, 0o755)
+			if err := os.MkdirAll(destination, 0o755); err != nil {
+				return err
+			}
 			continue
 		}
 		if err := os.MkdirAll(filepath.Dir(destination), 0o755); err != nil {
@@ -102,12 +118,25 @@ func unzipTo(zipPath, targetDir string) error {
 			source.Close()
 			return err
 		}
-		_, copyErr := io.Copy(target, source)
-		target.Close()
+		_, copyErr := io.Copy(target, &cancelReader{ctx: ctx, reader: source})
+		syncErr := target.Sync()
+		closeErr := target.Close()
 		source.Close()
-		if copyErr != nil {
-			return copyErr
+		if err := errors.Join(copyErr, syncErr, closeErr); err != nil {
+			return err
 		}
 	}
 	return nil
+}
+
+type cancelReader struct {
+	ctx    context.Context
+	reader io.Reader
+}
+
+func (r *cancelReader) Read(p []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.reader.Read(p)
 }

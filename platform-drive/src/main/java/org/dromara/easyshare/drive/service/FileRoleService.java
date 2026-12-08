@@ -175,13 +175,18 @@ public class FileRoleService {
             ? spaceService.fileScopePermission(owner, userId) : spaceService.sharedPermissionOf(userId);
         if (!EsSpaceMember.PERM_READ.equals(spacePermission) && !EsSpaceMember.PERM_WRITE.equals(spacePermission) && !"manage".equals(spacePermission))
             return List.of();
+        Set<Long> ids = new HashSet<>();
+        for (DriveObject object : objects) {
+            EsFile row = rowsByPath.get(object.path());
+            if (row != null && row.getFileId() != null) ids.add(row.getFileId());
+        }
         Map<Long, String> userRows = new HashMap<>();
-        for (EsFileMember member : memberMapper.selectUserRowsOf(userId)) {
+        for (EsFileMember member : rowsForFiles(EsFileMember.TYPE_USER, userId, ids)) {
             userRows.put(member.getFileId(), member.getRole());
         }
         Map<Long, String> deptRows = new HashMap<>();
         if (deptId != null && deptId > 0) {
-            for (EsFileMember member : memberMapper.selectDeptRowsOf(deptId)) {
+            for (EsFileMember member : rowsForFiles(EsFileMember.TYPE_DEPT, deptId, ids)) {
                 deptRows.put(member.getFileId(), member.getRole());
             }
         }
@@ -197,6 +202,37 @@ public class FileRoleService {
             }
         }
         return visible;
+    }
+
+    /** 候选身份分块，限定每条 SQL 的参数规模；不缓存跨请求权限。 */
+    private List<EsFileMember> rowsForFiles(String type, Long subject, Set<Long> ids) {
+        List<Long> all = new ArrayList<>(ids);
+        List<EsFileMember> rows = new ArrayList<>();
+        for (int start = 0; start < all.size(); start += 500) {
+            rows.addAll(memberMapper.selectRowsForFiles(type, subject,
+                all.subList(start, Math.min(start + 500, all.size()))));
+        }
+        return rows;
+    }
+
+    /** 回收条目只在授权投影中视为活动；同路径多次删除以稳定身份分别裁决。 */
+    public List<EsFile> filterRecycledVisible(List<EsFile> rows, Long userId, Long owner) {
+        Map<String, EsFile> projections = new HashMap<>();
+        List<DriveObject> objects = new ArrayList<>();
+        for (EsFile row : rows) {
+            if (!EsFile.TYPE_SHARED.equals(row.getSpaceType()) || !Objects.equals(owner, row.getOwnerId())
+                || !EsFile.STATE_RECYCLED.equals(row.getState())) continue;
+            EsFile projection = new EsFile();
+            projection.setFileId(row.getFileId()); projection.setSpaceType(row.getSpaceType());
+            projection.setOwnerId(row.getOwnerId()); projection.setUploadBy(row.getUploadBy());
+            projection.setVisibleDepts(row.getVisibleDepts()); projection.setState(EsFile.STATE_ACTIVE);
+            String identity = row.getFileId().toString();
+            projections.put(identity, projection);
+            objects.add(new DriveObject(identity, 0L, null));
+        }
+        Set<String> visible = new HashSet<>();
+        filterSharedVisible(objects, projections, userId, owner).forEach(object -> visible.add(object.path()));
+        return rows.stream().filter(row -> visible.contains(row.getFileId().toString())).toList();
     }
 
     /**

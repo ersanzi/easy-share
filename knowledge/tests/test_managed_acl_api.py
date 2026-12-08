@@ -74,6 +74,39 @@ def _control_plane(monkeypatch, services, content=b"policy secret travel"):
     return state
 
 
+@pytest.mark.parametrize("strategy", ["hybrid_rerank", "multi_hop"])
+def test_revocation_during_embedding_does_not_disclose_to_external_model(tmp_path, monkeypatch, strategy):
+    from app.rag.multi_hop import MultiHopRetriever
+    services = make_services(tmp_path, FakeStorage())
+    state = _control_plane(monkeypatch, services)
+    headers = {"Authorization": "Bearer trusted-sso"}
+    external_calls = []
+    class External:
+        def rerank(self, question, texts, top_k):
+            external_calls.append(texts)
+            raise AssertionError("撤权正文不得发送给外部精排")
+        def judge(self, question, records):
+            external_calls.append(records)
+            raise AssertionError("撤权正文不得发送给外部裁判")
+    with TestClient(create_app(services)) as client:
+        _wait(client, client.post("/documents/process-drive", json={"file_id": "42", "version_id": "3"}, headers=headers).json(), headers)
+        embed = services.retriever.embedder.embed
+        def revoke(texts):
+            vectors = embed(texts)
+            state["role"] = None
+            return vectors
+        monkeypatch.setattr(services.retriever.embedder, "embed", revoke)
+        services.orchestrator.strategy = strategy
+        services.orchestrator.reranker = External()
+        if strategy == "multi_hop":
+            services.orchestrator.multi_hop = MultiHopRetriever(retriever=services.retriever,
+                bm25=services.orchestrator.bm25, judge=External(), max_hops=2)
+        response = client.post("/query", json={"question": "policy", "mode": "search"}, headers=headers)
+        assert response.status_code == 200
+        assert response.json()["contexts"] == []
+        assert external_calls == []
+
+
 @pytest.mark.parametrize("legacy_content", [None, b"obsolete logical object"])
 @pytest.mark.parametrize("logical_key", ["shared/policy.txt", "users/2/policy.txt", "personal/2/policy.txt", "spaces/1001/policy.txt"])
 def test_published_drive_source_uses_signed_content_pointer(tmp_path, monkeypatch, legacy_content, logical_key):

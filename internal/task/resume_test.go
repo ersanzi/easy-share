@@ -254,14 +254,35 @@ func TestResumeDownloadTargetFingerprint(t *testing.T) {
 	}
 }
 
-func TestResumeRetargetPreservesNewDestinationAcrossRestart(t *testing.T){
- s:=NewStore();name:=filepath.Join(t.TempDir(),"history.json");s.EnablePersistence(name);value:=resumeFixture(t,s)
- lease,err:=s.BeginAttempt(value.ID,"alice",currentProcess(t));if err!=nil{t.Fatal(err)}
- if _,err=s.RetargetUpload(value.ID,"bob",lease.Token,"conflict.txt");!errors.Is(err,ErrTaskNotFound){t.Fatal(err)}
- if _,err=s.RetargetUpload(value.ID,"alice","wrong","conflict.txt");!errors.Is(err,ErrStaleAttempt){t.Fatal(err)}
- if _,err=s.RetargetUpload(value.ID,"alice",lease.Token,"../escape.txt");!errors.Is(err,ErrInvalidTask){t.Fatal(err)}
- changed,err:=s.RetargetUpload(value.ID,"alice",lease.Token,"conflict.txt");if err!=nil{t.Fatal(err)}
- if changed.Resume.ObjectKey!="conflict.txt"||changed.Resume.ExpectedVersion!=0||changed.Resume.Source!=value.Resume.Source{t.Fatal("重定向损坏意图")}
- recovered:=NewStore();recovered.EnablePersistence(name);got,_:=recovered.Get(value.ID)
- if got.Resume.ObjectKey!="conflict.txt"{t.Fatal("重启丢失冲突副本目标")}
+func TestResumeRetargetPreservesNewDestinationAcrossRestart(t *testing.T) {
+	s := NewStore()
+	name := filepath.Join(t.TempDir(), "history.json")
+	s.EnablePersistence(name)
+	value := resumeFixture(t, s)
+	lease, err := s.BeginAttempt(value.ID, "alice", currentProcess(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.RetargetUpload(value.ID, "bob", lease.Token, "conflict.txt"); !errors.Is(err, ErrTaskNotFound) {
+		t.Fatal(err)
+	}
+	if _, err = s.RetargetUpload(value.ID, "alice", "wrong", "conflict.txt"); !errors.Is(err, ErrStaleAttempt) {
+		t.Fatal(err)
+	}
+	if _, err = s.RetargetUpload(value.ID, "alice", lease.Token, "../escape.txt"); !errors.Is(err, ErrInvalidTask) {
+		t.Fatal(err)
+	}
+	changed, err := s.RetargetUpload(value.ID, "alice", lease.Token, "conflict.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if changed.Resume.ObjectKey != "conflict.txt" || changed.Resume.ExpectedVersion != 0 || changed.Resume.Source != value.Resume.Source {
+		t.Fatal("重定向损坏意图")
+	}
+	recovered := NewStore()
+	recovered.EnablePersistence(name)
+	got, _ := recovered.Get(value.ID)
+	if got.Resume.ObjectKey != "conflict.txt" {
+		t.Fatal("重启丢失冲突副本目标")
+	}
 }

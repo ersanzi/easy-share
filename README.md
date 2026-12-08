@@ -50,6 +50,8 @@ Windows 10/11 · macOS · 全套私有化部署 · 数据不出内网
 <br><sub>工作台：系统状态、设备、任务与共享空间，统一在一个入口</sub>
 </div>
 
+**工程整顿（2026-12-08，源码工作区）**：桌面职责归位，受整理影响的 137 项方法/DTO 保持兼容，桥接真正净删 244 行；万文件千事件增量合并实测约 411 倍，万片段稀有词检索约 287 倍。LAN 提交/取消/同名保护、任务耐久性、Range 和回收站权限已加固。局部倍率不代表全系统提速，安装版、企业部署与多终端另行验收。技术取舍、仍存瓶颈与实测边界见[工程审视](docs/engineering-review.md)和[迭代验证](docs/iterations/2026-12-08-engineering-rebuild.md)。
+
 <div align="center">
 <img src="docs/assets/knowledge-qa.png" alt="知识问答：答案附引用来源" width="680"/>
 <br><sub>知识问答：向私有知识库提问，回答附引用来源，点开即看原文</sub>

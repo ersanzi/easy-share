@@ -77,6 +77,34 @@ class FileRoleServiceTest {
         when(spaceService.sharedPermissionOf(userId)).thenReturn(spacePermission);
     }
 
+    @Test void recycledVisibilityUsesCurrentDepartmentAndTeamScopeWithoutGrantingManage() {
+        viewerContext(22L, 10L, "read");
+        EsFile visible = file(9L, "10"); visible.setState(EsFile.STATE_RECYCLED);
+        EsFile hidden = file(9L, "20"); hidden.setFileId(101L); hidden.setState(EsFile.STATE_RECYCLED);
+        assertEquals(List.of(visible), service.filterRecycledVisible(List.of(visible, hidden), 22L, 0L));
+        assertThrows(ServiceException.class, () -> service.assertRecycleManage(visible, 22L));
+        verify(memberMapper).selectRowsForFiles("user", 22L, List.of(100L, 101L));
+        verify(memberMapper, never()).selectUserRowsOf(anyLong());
+        when(spaceService.deptIdOf(22L)).thenReturn(30L);
+        assertTrue(service.filterRecycledVisible(List.of(visible, hidden), 22L, 0L).isEmpty());
+        visible.setOwnerId(1001L);
+        when(spaceService.fileScopePermission(1001L, 22L)).thenReturn("read");
+        visible.setVisibleDepts(null);
+        assertEquals(List.of(visible), service.filterRecycledVisible(List.of(visible, hidden), 22L, 1001L));
+        when(spaceService.fileScopePermission(1001L, 22L)).thenReturn(null);
+        assertTrue(service.filterRecycledVisible(List.of(visible), 22L, 1001L).isEmpty());
+        assertEquals(EsFile.STATE_RECYCLED, visible.getState());
+    }
+
+    @Test void candidateFileIdsBoundAuthorizationQueryAndSamePathRecyclesStayIndependent() {
+        viewerContext(22L, 10L, "read");
+        EsFile first = file(9L, "20"); first.setState(EsFile.STATE_RECYCLED); first.setFilePath("same.txt");
+        EsFile second = file(9L, "10"); second.setState(EsFile.STATE_RECYCLED); second.setFilePath("same.txt"); second.setFileId(101L);
+        assertEquals(List.of(second), service.filterRecycledVisible(List.of(first, second), 22L, 0L));
+        verify(memberMapper).selectRowsForFiles("dept", 10L, List.of(100L, 101L));
+        verify(memberMapper, never()).selectDeptRowsOf(anyLong());
+    }
+
     @Test void collaborationManagerCanRestoreRecycledFileButCannotDownloadItsDeletedBody() {
         EsFile row = file(9L, null); row.setOwnerId(1001L); row.setState(EsFile.STATE_RECYCLED);
         when(spaceService.fileScopePermission(1001L, 22L)).thenReturn("manage");

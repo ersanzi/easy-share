@@ -129,6 +129,7 @@ class DriveDirectoryCompatibilityTest {
     @Test
     void recursiveDeleteAcceptsPersistentDirectoryIdentity() {
         listLegacyDirectory(true);
+        when(files.selectActiveById("personal", 1L, 71L)).thenReturn(directory());
         var expected = recycled(true, "71", "docs", 2);
         when(recycle.recycle("personal", 1L, 1L, 71L, "docs/", null, null, true)).thenReturn(expected);
         var result = controller.delete(new DriveController.PathBo("docs/", "personal", 71L, true));

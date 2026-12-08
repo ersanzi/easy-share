@@ -145,7 +145,7 @@ class MultiHopRetriever:
         self.max_contexts = max_contexts
         self.max_chars = max_chars
 
-    def retrieve(self, question: str, doc_ids: list[str] | None = None) -> MultiHopResult:
+    def retrieve(self, question: str, doc_ids: list[str] | None = None, *, authorize_contexts=None) -> MultiHopResult:
         collected: dict[str, dict] = {}
         hops: list[HopRecord] = []
         current_query = question
@@ -167,7 +167,14 @@ class MultiHopRetriever:
             if hop == self.max_hops:
                 hops[-1].converged = True  # 达到跳数上限，视作收敛（预算兜底）
                 break
-            verdict = self.judge.judge(question, list(collected.values()))
+            candidates = list(collected.values())
+            if authorize_contexts:
+                candidates = authorize_contexts(candidates)
+                collected = {record.get("id", ""): record for record in candidates}
+            if not candidates:
+                hops[-1].converged = True
+                break
+            verdict = self.judge.judge(question, candidates)
             if verdict.get("sufficient") or not verdict.get("next_query"):
                 hops[-1].converged = True
                 break

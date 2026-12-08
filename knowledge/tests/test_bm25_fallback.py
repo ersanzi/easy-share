@@ -32,7 +32,8 @@ def _record(rid: str, text: str, doc_id: str) -> dict:
 
 def _store_with(*records: dict) -> VectorStore:
     store = VectorStore(":memory:")
-    store.records.extend(records)
+    store._save = lambda: None
+    store.add(list(records))
     return store
 
 
@@ -73,7 +74,7 @@ def test_bm25_index_follows_new_documents() -> None:
     retriever = Retriever(FlakyEmbedder(), store, bm25=BM25Retriever())
 
     retriever.retrieve("报销")  # 首次降级构建索引（1 条）
-    store.records.append(_record("c2", "差旅补贴标准说明", "d2"))
+    store.add([_record("c2", "差旅补贴标准说明", "d2")])
     results = retriever.retrieve("差旅补贴", top_k=5)  # 记录数变化触发重建
 
     assert {r["id"] for r in results} == {"c2"}

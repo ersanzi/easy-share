@@ -16,21 +16,23 @@
 
 ## 一、网盘（钉盘同步引擎 + WPS 云盘桌面形态）
 
+**2026-12-08 源码校准**：第 4/8/13/24/36 行按当前生产入口更新。其余行保留各自既有取证/迭代快照，不能把旧「未做/只读」直接当当前立项依据；当前状态以 [architecture.md](architecture.md)、[progress.md](progress.md) 和本轮[工程审视](engineering-review.md)复核。原生多终端、稳定身份账本和写回已在后续迭代推进，本轮只修复和验证明确范围。
+
 | # | 学到的点 | 证据出处 | 代码证据 | 状态 | 差在哪 |
 | --- | --- | --- | --- | --- | --- |
 | 1 | 文件身份与路径解耦，改名移动不换身份 | 钉盘 §9 行1；WPS 云盘对标 §4.1 | `platform-drive/src/main/java/org/dromara/easyshare/drive/domain/EsFile.java` · `fileId`；`internal/drive/client.go` · `DeleteByFileID` | 已落地 | 写路径已按 fileId；`es_file` 唯一索引仍含路径 |
 | 2 | 远端版本号 + 前值做 CAS 提交 | 钉盘 §3 | `platform-drive/src/main/java/org/dromara/easyshare/drive/service/DriveFileService.java` · `assertVersion` | 已落地 | 条件提交走请求体字段，不是 HTTP `If-Match` |
 | 3 | 空间版本 + 变更流水做增量列举 | 钉盘 §4 | `platform-drive/src/main/java/org/dromara/easyshare/drive/service/DriveChangeLogService.java` · `record`；`internal/drive/changes_apply.go` · `ApplyChanges`；`internal/cfmount/cfmount_windows.go` · `ListState` | 已落地 | 两个消费方（挂载盘 + 占位符）都吃到；裁剪未按空间分别保留 |
-| 4 | 云端文件本地只留空壳，点开才下载 | 钉盘 §5；WPS §2、§9 | `internal/cfapi/mount_windows.go` · `MountSpace`；`internal/cfmount/cfmount_windows.go` · `Entries` | 已落地 | 只读形态，双向同步另立项 |
+| 4 | 云端文件本地只留空壳，点开才下载 | 钉盘 §5；WPS §2、§9 | `internal/cfapi/mount_windows.go` · `MountSpace`；`internal/cfmount/writeback.go` · `NewWritebackEngine` | 已落地（Windows 个人根） | Windows 个人根支持写回；其他空间和平台原生一致性仍单独验收 |
 | 5 | 按需取数只下被读区间 | WPS §3.4；钉盘 §5 | `internal/httprange/range.go` · `NewFetcher`；`internal/cfmount/cfmount_windows.go` · `Open` | 已落地 | 活栈实测 3 MB 对象首/中/尾三段均 206 |
 | 6 | 「始终保留在这台电脑上」「释放空间」 | WPS §0b 第四步、§3.5 | `internal/cfapi/state_ops_windows.go` · `SetPinState`；`cfmount_app_windows.go` · `CloudFreeUpSpace` | 已落地 | 资源管理器自带菜单项是否出现未点验 |
 | 7 | 取数进度要回报给系统，否则大文件像卡死 | WPS §6 | `internal/cfapi/progress_windows.go` · `reportProviderProgress`；`internal/cfapi/mount_windows.go` · `readProgressively` | 已落地 | 单次区间 < 8 MiB 不回报（内核不弹框） |
-| 8 | 冲突规则写死在程序里，不弹窗问用户 | 钉盘 §6 | `app.go` · `conflictObjectKey`；`app.go` · `sameContentOnRemote` | 已落地 | 四条规则齐；无 `conflictStrategy` 协议字段 |
+| 8 | 冲突规则写死在程序里，不弹窗问用户 | 钉盘 §6 | `app_cloud_transfer.go` · `conflictObjectKey`；`app_task_resume.go` · `resumeUpload` | 已落地 | 上传恢复执行器用冻结源摘要判定相同内容；2026-12-08 移除无调用的旧 MD5/helper 副本，无 `conflictStrategy` 协议字段 |
 | 9 | 内容哈希 + 秒传 | 钉盘 §7；WPS §10（`fsha1`） | `platform-drive/src/main/java/org/dromara/easyshare/drive/service/DriveFileService.java` · `findByContentHash`；`deploy/ruoyi-db/easyshare-content-hash.sql` | 已落地 | 只有整文件 MD5，无分片级哈希与服务端代算 |
 | 10 | 删除是可还原状态，不是消失 | WPS 云盘对标 §4.2；钉盘 §9 行7 | `platform-drive/src/main/java/org/dromara/easyshare/drive/service/DriveFileService.java` · `markRecycled`；`platform-drive/src/main/java/org/dromara/easyshare/drive/service/RecycleJanitor.java` · `RETENTION_DAYS` | 已落地 | 远端软删齐；本地不进系统回收站 |
 | 11 | 删目录就是删整棵子树 | 钉盘 §9 行9；WPS §10 | `platform-drive/src/main/java/org/dromara/easyshare/drive/service/DriveFileService.java` · `recycleSubtree`；`platform-drive/src/main/java/org/dromara/easyshare/drive/DriveStorage.java` · `deleteDirectoryTree` | 已落地 | 逐行提交，无单事务边界 |
 | 12 | 服务端改名/移动，字节不出对象存储 | 钉盘 §9 行9 | `platform-drive/src/main/java/org/dromara/easyshare/drive/service/DriveMoveService.java` · `move` | 已落地 | 目录改名与跨空间移动不支持 |
-| 13 | 目录是云端实体，所有端一致 | 钉盘 §9 行10 | `platform-drive/src/main/java/org/dromara/easyshare/drive/DriveStorage.java` · `createDirectory`；`internal/spacedav/spacedav.go` · `Mkdir` | 部分 | 两个入口的标记现在一致；服务端仍无目录行（无 `parent_id`/目录 fileId，目录不进回收站） |
+| 13 | 目录是云端实体，所有端一致 | 钉盘 §9 行10 | `platform-drive/src/main/java/org/dromara/easyshare/drive/service/DriveFileService.java` · `createDirectory`；`internal/spacedav/spacedav.go` · `Mkdir` | 已落地（目录实体） | 目录具备稳定 fileId 并参与回收；层级仍按路径表达，完整非空目录移动与多端验收另计 |
 | 14 | 失败要留下可诊断的三件套 | WPS 云盘对标 §4.6 | `internal/driveerr/driveerr.go` · `Classify` | 已落地 | 业务码 + 人读文本 + 系统码齐 |
 | 15 | 读盘要按进程节流，否则被杀软和索引器打爆 | WPS §3.5 | `internal/cfapi/limiter_windows.go` · `Delay` | 已落地 | 只限取数次数，无并发/带宽闸门 |
 | 16 | 三层状态位表达文件状态 | WPS §3.4 | `internal/cfapi/cfapi_windows.go` · `UpdateFlagMarkInSync` | 部分 | in-sync + pin 两层；custom state 见第 22 行 |
@@ -41,7 +43,7 @@
 | 21 | 元数据扩展用 KV 承载，不改表 | WPS §10 行13 | — | 未做 | 加列要改表；`extraInfo` 只作为取证引文存在 |
 | 22 | 自定义状态位承载业务状态 | WPS §3.4、§625 取值清单；qingnse 取证 §1 | — | 判定不做 | 本机 SDK 头 `cfapi.h` 无任何 CustomState 接口，WPS 走的是未文档化入口；2026-11-05 取证已证「状态位→图标」映射**不存在**——Explorer 图标走扩展名关联 + IconHandler，业务态不画独立覆盖图标，更无照抄理由 |
 | 23 | 本地元数据表双向绑定 NTFS 身份 | WPS §5 | — | 判定不做 | 只读挂载不会发生本地改名/移动，这张表是给双向同步用的；身份翻转经核实是原地更新（`internal/cfapi/tree_windows.go` · `updateExisting`），不需要表 |
-| 24 | 双向同步（本地改动传回云端） | 钉盘 §2；WPS §3.5 | — | 未做（切片 5b 另立项） | 现在整片置只读位，写入被明确拒绝而不是静默丢失（实测见 `internal/cfmount/README.md`） |
+| 24 | 双向同步（本地改动传回云端） | 钉盘 §2；WPS §3.5 | `internal/cfmount/writeback.go` · `WritebackEngine` | 已落地（Windows 个人根） | 本地新增/编辑/改名/删除已有写回，受身份/版本保护；共享、部门、项目和 macOS 原生根尚未齐备 |
 | 25 | 在线文档态用双重扩展名表达，图标靠 IconHandler 关联真实类型 | qingnse 取证 §2（`docs/intelligence/2026-11-05-qingnse-icon-handler-reverse.md`） | — | 判定不做（短期） | WPS：`名称.真实ext.wpsonline` + `HKCR\wpsonline\shellex\IconHandler`（`KWpsDrvieIconHandler`）剥壳取真实扩展名查系统图标；我们占位符保持真实文件名，加后缀改用户可见命名，产品上不可接受；「UI 侧识别特殊节点用 FileIdentity 魔数（`COMPANY_ROOT_FILE_ID`）」可留作将来 Shell 侧协议 |
 
 ## 二、界面（WPS KD 设计体系 + 钉钉逐像素实测）
@@ -59,7 +61,7 @@
 | 33 | 外壳不叠大渐变与毛玻璃（Windows） | §5.2 病灶4 | `frontend/src/style.css` · `--bg-chrome` | 已落地 | macOS 按 AGENTS 要求保留毛玻璃，走 `--bg-glass-*` 单独一档 |
 | 34 | 组件里不写字面色值 | AGENTS 硬约束 | `frontend/src/__tests__/designTokens.test.ts` · `lintDesignTokens` | 部分 | 字面值 217 → 130；剩余含导出物皮肤 37 处与蓝/青两个待决色系 |
 | 35 | 三段式布局（窄 rail + 面板） | §3.1、§6 P2；落地记录 §22 | `frontend/src/App.vue` · `sectionMeta`；`frontend/src/style.css` · `.nav-rail` | 已落地 | 56px 轨 + 240px 面板；**此前误记为「判定不做」**——§9.3 否掉的是侧栏 130px，不是三段式。网盘域面板与工具条入口尚不对等 |
-| 36 | 不抄团队空间、设备管理面板、固定文件夹同步根 | WPS 云盘对标 §7 | — | 判定不做 | 单组织私有部署用不上；同步根已由 CfApi 占位符方案覆盖 |
+| 36 | 按部门与项目组织公司文档 | 公司协同方向与本轮源码校准 | `app_collaboration.go` · `AdminCreateCollaborationSpace`；`platform-drive/src/main/java/org/dromara/easyshare/drive/service/SpaceService.java` · `createCollaboration` | 已落地（应用内） | 员工部门自动准入、项目邀请已有实现；新空间原生根与多终端仍待完成，不再沿用旧「单组织不需要团队」判断 |
 
 ## 三、会议听记（钉钉 AI 听记前端逆向）
 

@@ -31,6 +31,13 @@ public interface EsFileMemberMapper {
     @Select("SELECT file_id, member_type, member_id, role FROM es_file_member WHERE member_type = 'dept' AND member_id = #{deptId}")
     List<EsFileMember> selectDeptRowsOf(@Param("deptId") Long deptId);
 
+    /** 只读取本次候选身份的授权，避免加载主体在所有团队及历史文件上的行。 */
+    @Select({"<script>SELECT file_id, member_type, member_id, role FROM es_file_member",
+        "WHERE member_type = #{type} AND member_id = #{subjectId} AND file_id IN",
+        "<foreach collection='fileIds' item='id' open='(' separator=',' close=')'>#{id}</foreach>", "</script>"})
+    List<EsFileMember> selectRowsForFiles(@Param("type") String type, @Param("subjectId") Long subjectId,
+                                        @Param("fileIds") java.util.Collection<Long> fileIds);
+
     @Select("SELECT role FROM es_file_member WHERE file_id = #{fileId} AND member_type = #{memberType} AND member_id = #{memberId}")
     String selectRole(@Param("fileId") Long fileId, @Param("memberType") String memberType, @Param("memberId") Long memberId);
 

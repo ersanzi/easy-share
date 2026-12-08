@@ -1,5 +1,33 @@
 # EasyShare 故障排查
 
+## 任务状态、失败恢复与增量重放（2026-12-08）
+
+- LAN 接收原先用普通 Update 修改 LocalPath，被不可变字段护栏拒绝，结果文件已落盘但任务还在 running。接收路径与完成改走内部耐久提交：`internal/task/lan.go` · `CompleteLANReceive`；公共 PATCH 不驱动 LAN 状态。
+- 状态字段不能代表执行器仍然存在。磁盘不可写时，最后成功状态可能仍是 pending/running，但连接已经结束；依据该状态禁止删除会让任务永久 busy。真实占用在创建事务内登记、连接/执行退出时释放，公开视图投影 interrupted，raw 状态和历史保持最后成功值。存储恢复后无需重启即可删除或清理：`internal/task/lan.go` · `EndLANExecution`、`internal/task/lan.go` · `taskViewLocked`。
+- 普通 Create/Update/Delete/Clear 与恢复任务必须共用先刷盘后落内存的提交，失败不报告成功也不发送零值事件；锁顺序固定 persistMutex → mutex。实现：`internal/task/mutate.go` · `commitChangesLocked`。纯内存更新不做历史快照，磁盘全量快照的性能另算。
+- 接收字节结束不代表目录已解压/刷盘。慢盘超过网络闲置期限会让双方状态分叉；只有双向协商 receiptProgress 后才发送 processing 心跳，最终回执与心跳由单协程串行写。退出必须等待消息泵结束：`internal/transfer/receipt.go` · `startReceiptPump`。
+- 同名接收不能用先 Stat 后 Rename 保证不覆盖。目录在私有临时目录完成后原子发布；Windows MoveFileEx 不带 REPLACE_EXISTING，macOS/Linux 使用 no-replace 语义，失败只清理自有暂存，不能 RemoveAll 最终目录。
+- 移动事件重放时旧路径已不存在，不能据此删除新路径。索引合并和小批逐条实现共用该规则，80,787 次随机差分执行验证顺序与隔离；反例：`internal/drive/changes_apply_test.go` · `TestApplyChangesMovedIsIdempotent`。
+
+## Range、SQL 前缀与检索重复工作（2026-12-08）
+
+- Range 的 offset/length 在签发和网络前检查，负值或溢出不得进入切片。206 的 Content-Range 必须与请求坐标一致，合法文件末尾裁剪不是短读；读取器仍要限制边界并拒绝提前 EOF。200 兼容回退只流式跳过前缀，不用 ReadAll 整份大文件：`internal/httprange/range.go` · `Fetch`。
+- SQL 的 LIKE 'a_b/%' 会匹配 a_b、axb、a%b 和带反斜杠的同长度目录。不能禁止已有合法文件名；按独立 ! 转义参数，并显式 ESCAPE '!'。真实 PostgreSQL 16 验证新前缀和 owner 条件只命中对应行，旧写法命中四行：`scripts/diag/sql-prefix-probe.sql`。
+- 无变更 BM25 热查询不应反复深复制全部 embedding 或计算全文摘要。词法修订在成功提交时发布，倒排与稳定 Top-K 保留评分顺序；返回 records/metadata 必须隔离，防调用方绕过修订：`knowledge/app/kb/store.py` · `snapshot_if_changed`。
+- 权限缓存不能换取性能。发布状态按 doc/version 去重，外部精排/裁判和最终响应仍实时复核 ACL。回收站也要按当前文件角色过滤，不能仅凭空间可读返回名称/版本元数据。
+
+## 模型维度探测的偶发 409（2026-12-08）
+
+- 全量回归中两个不同配置用例出现 409，而局部复跑通过。最小反例控制第二次 TLS 根证书加载阻塞，同一候选请求尚未进入 HTTP 传输便耗尽三秒总预算；并发槽并没有耗尽。历史失败日志没有阶段计时，不能据此断言每次历史失败均同因。
+- 默认 certifi 信任包的路径、mtime_ns、size 相同时复用准备好的 TLS 上下文；信任包变化失效，自定义 SSL_CERT_FILE/SSL_CERT_DIR 逐次加载，第一次冷加载仍计入总预算。只缓存 TLS 资源，不缓存模型密钥、账号或权限。实现：`knowledge/app/kb/embedder.py` · `_probe_ssl_context`。
+- 同样 20 次 MockTransport 探测，默认 TLS 构造 20 → 1 次，中位耗时约 406.327 → 0.677 ms。该结果只衡量本机准备开销，不代表外部模型响应；三秒、两个无排队槽和 4MiB 响应上限继续由实际接口回归。
+
+## Wails 缺 NSIS 仍返回成功退出码（2026-12-08）
+
+- Wails CLI 的 NSIS 阶段找不到 makensis 时只输出警告，仍可返回 0；仅检查退出码和 PE 同版本，会误把旧安装包当成新包。
+- 完整 `scripts/build.ps1` 在编译前确认打包器、在编译后核对新安装包生成时间。单独调用 Wails 的终端也要配置同一 NSIS PATH，或直接调用已安装 makensis，并核对本次开始后的时间、实际版本、大小和 SHA256。
+- NSIS PATH 只在构建子 PowerShell 内设置时，不会回写父终端；后续增量编译必须再次定位工具。本轮精确命名产物和摘要见本地 build-manifest.json、nsis-final-package.log。
+
 ## Windows CI 的原生 Shell 文件身份误判（2026-12-08）
 
 - `SHParseDisplayName` / `CF_HDROP` 会把 8.3 短路径别名还原为长路径。GitHub Windows runner 的临时目录可含 `RUNNER~1`；把返回路径与输入字符串比较会误报，即使实际文件完全相同。用真实短路径临时目录运行两项原生测试，可稳定复现。

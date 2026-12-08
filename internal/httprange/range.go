@@ -26,12 +26,13 @@
 package httprange
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -64,26 +65,26 @@ type Fetcher struct {
 // NewFetcher 构造 Range 取数器。
 func NewFetcher(presign func(ctx context.Context) (string, error)) *Fetcher {
 	return &Fetcher{
-		http: &http.Client{
-			// 不用整体 Timeout：大文件读取可能超过任何固定阈值，
-			// 超时由调用方的 ctx 控制（cfapi 的 FetchTimeout）。
-			Transport: &http.Transport{
-				Proxy:                 http.ProxyFromEnvironment,
-				ResponseHeaderTimeout: 30 * time.Second,
-				IdleConnTimeout:       30 * time.Second,
-			},
-		},
+		http:    rangeHTTPClient,
 		presign: presign,
 	}
 }
 
+// 各读取器共享连接池；每次水合创建Transport会丢掉连接复用并积累空闲连接。
+// 总读取时间由ctx控制，保留标准传输层的拨号、TLS和HTTP/2行为。
+var rangeHTTPClient = &http.Client{Transport: func() *http.Transport {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.ResponseHeaderTimeout = 30 * time.Second
+	transport.IdleConnTimeout = 30 * time.Second
+	return transport
+}()}
+
 // Fetch 取 [offset, offset+length) 区间，返回其读取器。
 //
-// 返回的 reader 只覆盖请求区间；若服务端不支持 Range（返回 200），
-// 则整份读完后再切区间，**语义仍然正确**（只是慢了）。
+// 返回的reader只覆盖请求区间；200回退按流跳过前缀，不将整个对象装入内存。
 func (r *Fetcher) Fetch(ctx context.Context, offset, length int64) (io.ReadCloser, error) {
-	if length <= 0 {
-		return nil, fmt.Errorf("httprange: range 长度必须为正（得到 %d）", length)
+	if offset < 0 || length <= 0 || offset > math.MaxInt64-length {
+		return nil, fmt.Errorf("httprange: 无效区间 %d+%d", offset, length)
 	}
 	url, err := r.presign(ctx)
 	if err != nil {
@@ -104,25 +105,24 @@ func (r *Fetcher) Fetch(ctx context.Context, offset, length int64) (io.ReadClose
 
 	switch resp.StatusCode {
 	case http.StatusPartialContent:
-		// 服务端支持 Range：body 就是请求区间，直接流式返回。
-		return &countingReadCloser{rc: resp.Body, expect: length}, nil
+		start, end, total, ok := parseContentRange(resp.Header.Get("Content-Range"))
+		wantedEnd := offset + length - 1
+		if ok && total >= 0 && wantedEnd >= total {
+			wantedEnd = total - 1
+		}
+		if !ok || start != offset || end != wantedEnd {
+			resp.Body.Close()
+			return nil, fmt.Errorf("httprange: 响应区间与请求不符（%q，请求 %d+%d）", resp.Header.Get("Content-Range"), offset, length)
+		}
+		// 以服务端声明且已经核验的区间为准，合法的对象末尾可以少于请求长度。
+		return &countingReadCloser{rc: resp.Body, expect: end - start + 1}, nil
 
 	case http.StatusOK:
-		// 服务端忽略了 Range（返回整份）。按整份读，再切区间——
-		// **正确性不依赖服务端是否支持 Range**。
-		all, rerr := io.ReadAll(resp.Body)
-		resp.Body.Close()
-		if rerr != nil {
-			return nil, fmt.Errorf("httprange: 服务端忽略 Range，整份读取失败: %w", rerr)
+		if _, err := io.CopyN(io.Discard, resp.Body, offset); err != nil {
+			resp.Body.Close()
+			return nil, fmt.Errorf("httprange: 跳过对象前缀 %d 失败: %w", offset, err)
 		}
-		if offset > int64(len(all)) {
-			return nil, fmt.Errorf("httprange: 偏移 %d 超出对象大小 %d", offset, len(all))
-		}
-		end := offset + length
-		if end > int64(len(all)) {
-			end = int64(len(all))
-		}
-		return io.NopCloser(bytes.NewReader(all[offset:end])), nil
+		return &limitedReadCloser{Reader: io.LimitReader(resp.Body, length), closer: resp.Body}, nil
 
 	case http.StatusRequestedRangeNotSatisfiable:
 		// 区间越界：这是合法结果（例如文件被截短），如实报出而不当异常。
@@ -135,6 +135,13 @@ func (r *Fetcher) Fetch(ctx context.Context, offset, length int64) (io.ReadClose
 	}
 }
 
+type limitedReadCloser struct {
+	io.Reader
+	closer io.Closer
+}
+
+func (r *limitedReadCloser) Close() error { return r.closer.Close() }
+
 // countingReadCloser 包装 206 响应的 body，并在读到预期长度前就结束时报错。
 //
 // 为什么要额外检查：S3 兼容实现若返回 206 但 body 短于 Content-Range 声称的长度，
@@ -146,6 +153,12 @@ type countingReadCloser struct {
 }
 
 func (c *countingReadCloser) Read(p []byte) (int, error) {
+	if c.read == c.expect {
+		return 0, io.EOF
+	}
+	if int64(len(p)) > c.expect-c.read {
+		p = p[:c.expect-c.read]
+	}
 	n, err := c.rc.Read(p)
 	c.read += int64(n)
 	if err == io.EOF && c.read < c.expect {
@@ -161,19 +174,29 @@ func (c *countingReadCloser) Close() error { return c.rc.Close() }
 //
 // 格式：`bytes 0-1023/2048`。解析失败返回 0,false。
 func ParseContentRangeTotal(v string) (int64, bool) {
-	slash := -1
-	for i := len(v) - 1; i >= 0; i-- {
-		if v[i] == '/' {
-			slash = i
-			break
-		}
-	}
-	if slash < 0 || slash == len(v)-1 {
-		return 0, false
-	}
-	total, err := strconv.ParseInt(v[slash+1:], 10, 64)
-	if err != nil || total < 0 {
+	_, _, total, ok := parseContentRange(v)
+	if !ok || total < 0 {
 		return 0, false
 	}
 	return total, true
+}
+
+// parseContentRange只接受单个合法字节区间；未知总长用-1表达，不能推断成空文件。
+func parseContentRange(v string) (start, end, total int64, ok bool) {
+	fields := strings.Fields(v)
+	if len(fields) != 2 || !strings.EqualFold(fields[0], "bytes") {
+		return 0, 0, 0, false
+	}
+	interval, size, found := strings.Cut(fields[1], "/")
+	left, right, rangeFound := strings.Cut(interval, "-")
+	start, startErr := strconv.ParseInt(left, 10, 64)
+	end, endErr := strconv.ParseInt(right, 10, 64)
+	if !found || !rangeFound || startErr != nil || endErr != nil || start < 0 || end < start || end-start == math.MaxInt64 {
+		return 0, 0, 0, false
+	}
+	if size == "*" {
+		return start, end, -1, true
+	}
+	total, err := strconv.ParseInt(size, 10, 64)
+	return start, end, total, err == nil && total > end
 }

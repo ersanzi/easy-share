@@ -254,28 +254,18 @@ func (value Task) Public() Task {
 
 // mutateResume 串行持久化后再提交内存状态。写盘失败不得声称已登记或已领取。
 func (s *Store) mutateResume(id string, change func(Task, bool) (Task, error)) (Task, error) {
-	s.persistMutex.Lock()
-	defer s.persistMutex.Unlock()
-	s.mutex.Lock()
-	defer s.mutex.Unlock()
-	current, exists := s.tasks[id]
-	next, err := change(cloneTask(current), exists)
+	value, err := s.mutateTask(id, func(current Task, exists bool) (*Task, error) {
+		next, err := change(current, exists)
+		if err != nil {
+			return nil, err
+		}
+		next.UpdatedAt = time.Now().UTC()
+		return &next, nil
+	})
 	if err != nil {
 		return Task{}, err
 	}
-	next.UpdatedAt = time.Now().UTC()
-	all := make([]Task, 0, len(s.tasks)+1)
-	for key, t := range s.tasks {
-		if key != id {
-			all = append(all, t)
-		}
-	}
-	all = append(all, next)
-	if err := writeHistory(s.persistPath, all); err != nil {
-		return Task{}, fmt.Errorf("持久化任务失败：%w", err)
-	}
-	s.tasks[id] = cloneTask(next)
-	return taskView(next), nil
+	return taskView(value), nil
 }
 
 func (s *Store) CreateResumable(value Task) (Task, error) {
@@ -322,19 +312,17 @@ func (s *Store) CreateResumableMany(input []Task) ([]Task, error) {
 	defer s.persistMutex.Unlock()
 	s.mutex.Lock()
 	defer s.mutex.Unlock()
-	all := make([]Task, 0, len(s.tasks)+len(values))
-	for id, value := range s.tasks {
-		if _, duplicate := ids[id]; duplicate {
+	changes := make(map[string]*Task, len(values))
+	for i := range values {
+		if _, exists := s.tasks[values[i].ID]; exists {
 			return nil, ErrInvalidTask
 		}
-		all = append(all, value)
+		changes[values[i].ID] = &values[i]
 	}
-	all = append(all, values...)
-	if err := writeHistory(s.persistPath, all); err != nil {
-		return nil, fmt.Errorf("持久化任务失败：%w", err)
+	if err := s.commitChangesLocked(changes); err != nil {
+		return nil, err
 	}
 	for i, value := range values {
-		s.tasks[value.ID] = cloneTask(value)
 		values[i] = taskView(value)
 	}
 	return values, nil

@@ -15,6 +15,11 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
  */
 class DriveKeysTest {
 
+    @Test void sqlPrefixEscapesWildcardsAndEscapeCharacterWithoutChangingUserPath() {
+        assertEquals("a!_b!%!!x/%", DriveKeys.sqlLikePrefix("a_b%!x/"));
+        assertEquals("a_b%!x", DriveKeys.requireUserPath("a_b%!x"));
+    }
+
     @Test
     void userPathsCannotOverwriteInternalRecycleOrVersions() {
         for (String path : new String[]{".recycle/batch/7/v3", ".RECYCLE", ".versions/x/v1"}) {

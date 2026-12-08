@@ -187,6 +187,15 @@ class DriveMoveServiceTest {
         when(fileService.lockActiveForPresign("personal",1L,"a.txt")).thenReturn(null);
         assertThrows(ServiceException.class,this::move); verifyNoInteractions(storage,files,changes);
     }
+    @Test void wildcardNamesUseLiteralSqlPrefixForDirectoryAndDestinationChecks() {
+        row.setContentPath(".content/original");
+        service.move("personal", 1L, "users/1/", "a.txt", "a_b%!x");
+        var query = ArgumentCaptor.forClass(com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper.class);
+        verify(files).exists(query.capture());
+        assertTrue(query.getValue().getSqlSegment().contains("ESCAPE '!'") );
+        assertTrue(query.getValue().getParamNameValuePairs().containsValue("a!_b!%!!x/%"));
+    }
+
     @Test void nonemptyDirectoryStillRejectsRecursion() {
         row.setDirectory(true); when(files.exists(any())).thenReturn(true);
         assertThrows(ServiceException.class,this::move); verify(files,never()).update(any(),any());

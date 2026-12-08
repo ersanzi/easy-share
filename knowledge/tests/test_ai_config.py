@@ -20,6 +20,7 @@ from app.ai_config import AiConfigStore
 from app.api.routes import router as api_router
 from app.config import Settings
 from app.kb.embedder import HashEmbedder, OpenAIEmbedder, discover_embedding_dim
+from app.kb import embedder as embedding_module
 from app.kb.milvus_store import MilvusVectorStore
 from app.meetings.summarizer import MeetingSummarizer
 from app.services import build_services
@@ -92,6 +93,41 @@ def configure(client, **extra):
         "rerankBaseUrl": "https://rerank.example/v1", "rerankModel": "admin-rerank", "rerankApiKey": "rerank-key-12345",
     } | extra
     return client.put("/admin/ai-config", headers={"X-Service-Secret": "service-secret"}, json=body)
+
+
+def test_repeated_configuration_does_not_reload_unchanged_trust_bundle(client, services, ai_requests, monkeypatch):
+    context = httpx.create_ssl_context()
+    tls_calls = []
+    release = threading.Event()
+    finished = threading.Event()
+    def certificate_loading(*args, **kwargs):
+        tls_calls.append(time.monotonic())
+        if len(tls_calls) > 1:
+            try:
+                assert release.wait(5)
+            finally:
+                finished.set()
+        return context
+    monkeypatch.delenv("SSL_CERT_FILE", raising=False)
+    monkeypatch.delenv("SSL_CERT_DIR", raising=False)
+    monkeypatch.setattr(ssl, "create_default_context", certificate_loading)
+    cache = getattr(embedding_module, "_shared_probe_ssl_context", None)
+    if cache:
+        cache.cache_clear()
+    try:
+        first = configure(client)
+        assert first.status_code == 200
+        second = configure(client, embeddingModel="replacement")
+        assert second.status_code == 200
+        assert len(ai_requests) == 2
+        assert len(tls_calls) == 1
+        assert services.config.embedding_model == "replacement"
+    finally:
+        release.set()
+        if len(tls_calls) > 1:
+            assert finished.wait(2)
+        if cache:
+            cache.cache_clear()
 
 
 @pytest.fixture
@@ -319,6 +355,7 @@ def test_slow_dns_uses_bounded_capacity_and_releases_it(services, local_embeddin
 
 def test_environment_proxies_do_not_repeat_slow_certificate_loading(services, local_embeddings, monkeypatch):
     context = httpx.create_ssl_context()
+    embedding_module._shared_probe_ssl_context.cache_clear()
 
     def slow_certificate_loading(*args, **kwargs):
         time.sleep(1.2)

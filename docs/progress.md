@@ -44,6 +44,12 @@ EasyShare 有两条互相支撑的产品主线，通过统一账号与统一对�
 
 ## 已完成
 
+### 工程整顿首轮（2026-12-08，工作区实现与验证完成）
+
+桌面 App 主文件 3,272 → 428 行，职责归入账号、知识、云盘与文件桥接；整理文件真正净删 244 行，受影响 137 项方法/DTO 与全部 206 个 Wails 调用保持兼容。增量万文件/千事件同二进制对照约 411 倍，万片段稀有词检索约 287 倍；倍率仅针对明确热点。修复 LAN 完成/同名覆盖/慢盘回执/取消与资源占用、磁盘失败的原子回滚及无需重启恢复、移动重放、Range、回收站 ACL、SQL 字面前缀和模型探测重复 TLS 准备。
+
+Go 723 顶层通过/47 跳过、Python 363 通过/1 跳过/1 排除、Java clean 545 与前端 253 通过；受影响核心包与桌面 race、引用守卫、独立 PostgreSQL 字面前缀和 Windows Core/桌面/NSIS 构建通过。没有完整控制面活栈、macOS 真机或安装切换验收；现按用户要求提交推送源码，尚未发行。全仓减半和全系统 100 倍未达成，完整证据与限制见[迭代记录](iterations/2026-12-08-engineering-rebuild.md)，技术取舍与后续验收见[工程审视](engineering-review.md)。
+
 ### v0.5.8 双平台正式发布（2026-12-08）
 
 公司协同空间、便捷网盘、后台导航与成员投递已进入 [v0.5.8 正式发行](https://github.com/ersanzi/easy-share/releases/tag/v0.5.8)。双仓 dev/tag 正常推送，标签指向 `d962fc0`；Windows/macOS 构建、各自 publish-update、Quality Gates、Backend regression 和 rolling latest 均成功。实际下载确认 GitHub 与控制面安装包的大小/SHA256 相同，Windows 实际产品版本为 0.5.8，macOS App/Core 均为双架构。
@@ -282,6 +288,8 @@ Go 全仓、前端 247、Java clean 535、Python 347（1 skip/1 deselect）与�
 | 2026-07-23 | 知识平台管线架构选型（Unstructured + PaddleOCR + Milvus + 自写薄编排） | 已完成 |
 
 ## 进行中
+
+- **工程整顿后续**：首轮工作区实现与验证已完成；继续以真实规模验证元数据分页/旧对象补账分离、耐久任务日志/检查点、Milvus 不可变版本发布、LAN 身份与完整性、原生协同多终端。全仓减半和全系统 100 倍须有等价/迁移及端到端证据，不以删除测试或功能凑数。方案与验收条件见[工程审视](engineering-review.md)，首轮实测见[迭代记录](iterations/2026-12-08-engineering-rebuild.md)。
 
 - **公司协同多终端与原生入口后续**：部门/项目应用内工作区、管理导航、独立活栈与本地构建已完成，配套服务迁移已上线并通过真实旧记录/正文与新接口回验。客户端安装切换、生产规模验收与新空间 CFAPI/资源管理器独立根尚未执行；开通步骤见[公司协同网盘](company-collaboration.md)。
 

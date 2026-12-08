@@ -148,7 +148,7 @@ func TestParseContentRangeTotal(t *testing.T) {
 		{"garbage", 0, false},
 	} {
 		got, ok := ParseContentRangeTotal(c.in)
-		if ok != c.ok || (ok && got != c.want) {
+		if ok != c.ok || got != c.want {
 			t.Errorf("ParseContentRangeTotal(%q) = (%d,%v)，期望 (%d,%v)", c.in, got, ok, c.want, c.ok)
 		}
 	}

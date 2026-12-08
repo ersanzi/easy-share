@@ -6,6 +6,8 @@
 from __future__ import annotations
 
 import math
+import copy
+import heapq
 import re
 import threading
 from collections import Counter
@@ -30,8 +32,7 @@ class BM25Retriever:
         self.lock = threading.RLock()
         # 索引数据
         self.records: list[dict] = []  # 原始记录（不含 embedding）
-        self.doc_tokens: list[list[str]] = []  # 每条记录的 token 列表
-        self.doc_freqs: list[Counter] = []  # 每条记录的词频
+        self.postings: dict[str, list[tuple[int, int]]] = {}  # 词到记录序号与词频的倒排表
         self.doc_lens: list[int] = []  # 每条记录的 token 数
         self.avg_dl: float = 0.0
         self.idf: dict[str, float] = {}  # 逆文档频率
@@ -41,7 +42,11 @@ class BM25Retriever:
     def ensure_current(self, store) -> None:
         """正常与降级检索共用内容修订，整份快照与修订号来自同一次读取。"""
         with self.lock:
-            revision, records = store.snapshot_with_revision()
+            conditional = getattr(store, "snapshot_if_changed", None)
+            snapshot = conditional(self._source_revision) if conditional else store.snapshot_with_revision()
+            if snapshot is None:
+                return
+            revision, records = snapshot
             if revision != self._source_revision:
                 self.rebuild(records)
                 self._source_revision = revision
@@ -55,24 +60,22 @@ class BM25Retriever:
         """从向量库记录重建 BM25 索引。"""
         with self.lock:
             self._source_revision = None
-            self.records = [
+            self.records = copy.deepcopy([
                 {k: v for k, v in r.items() if k != "embedding"} for r in records
-            ]
-            self.doc_tokens = []
-            self.doc_freqs = []
+            ])
+            self.postings = {}
             self.doc_lens = []
 
             df: Counter = Counter()  # 文档频率
 
-            for record in self.records:
+            for index, record in enumerate(self.records):
                 tokens = _tokenize(record.get("text", ""))
                 freq = Counter(tokens)
-                self.doc_tokens.append(tokens)
-                self.doc_freqs.append(freq)
                 self.doc_lens.append(len(tokens))
                 # 每个词只计一次文档频率
                 for term in freq:
                     df[term] += 1
+                    self.postings.setdefault(term, []).append((index, freq[term]))
 
             self.n_docs = len(self.records)
             self.avg_dl = sum(self.doc_lens) / max(self.n_docs, 1)
@@ -96,37 +99,24 @@ class BM25Retriever:
 
             query_tokens = _tokenize(question)
             allowed = set(doc_ids) if doc_ids else None
-            scores: list[float] = []
-
-            for idx in range(self.n_docs):
-                record = self.records[idx]
-                if allowed and record.get("doc_id") not in allowed:
-                    scores.append(-1.0)
-                    continue
-
-                freq = self.doc_freqs[idx]
-                dl = self.doc_lens[idx]
-                score = 0.0
-                for term in query_tokens:
-                    if term not in freq:
+            scores: dict[int, float] = {}
+            # 保留查询词顺序及重复次数，保证浮点累加与旧实现一致。
+            for term in query_tokens:
+                for idx, tf in self.postings.get(term, ()):
+                    if allowed and self.records[idx].get("doc_id") not in allowed:
                         continue
-                    tf = freq[term]
+                    dl = self.doc_lens[idx]
                     idf = self.idf.get(term, 0.0)
                     numerator = tf * (self.k1 + 1)
                     denominator = tf + self.k1 * (1 - self.b + self.b * dl / self.avg_dl)
-                    score += idf * numerator / denominator
-                scores.append(score)
-
-            # 排序取 Top-K
-            ranked = sorted(
-                ((idx, s) for idx, s in enumerate(scores) if s > 0),
-                key=lambda x: x[1],
-                reverse=True,
-            )[:top_k]
+                    scores[idx] = scores.get(idx, 0.0) + idf * numerator / denominator
+            # 同分按记录原序；先按原始分数选择，输出时才四舍五入。
+            ranked = heapq.nsmallest(top_k, ((idx, score) for idx, score in scores.items() if score > 0),
+                                     key=lambda item: (-item[1], item[0]))
 
             results = []
             for idx, score in ranked:
-                record = dict(self.records[idx])
+                record = copy.deepcopy(self.records[idx])
                 record["score"] = round(score, 4)
                 results.append(record)
             return results

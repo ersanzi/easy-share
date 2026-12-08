@@ -101,3 +101,24 @@ func TestApplyChangesIgnoresUnknownEvent(t *testing.T) {
 		t.Errorf("未知事件应原样返回，实得 %+v", out)
 	}
 }
+
+func TestApplyChangesMovedIsIdempotent(t *testing.T) {
+	base := []Object{obj("old.txt", 10, 7), obj("keep.txt", 5, 8)}
+	moved := ch(ChangeMoved, "new.txt", 7)
+	moved.OldPath = "old.txt"
+	once := ApplyChanges(base, []Change{moved})
+	twice := ApplyChanges(once, []Change{moved})
+	if len(twice) != 2 || twice[1].Path != "new.txt" || twice[1].Size != 10 {
+		t.Fatalf("重放移动事件不能删除已移动文件：%+v", twice)
+	}
+}
+
+func TestApplyChangesMissingMoveSourceDoesNotDeleteTarget(t *testing.T) {
+	base := []Object{obj("target.txt", 10, 9)}
+	moved := ch(ChangeMoved, "target.txt", 7)
+	moved.OldPath = "missing.txt"
+	out := ApplyChanges(base, []Change{moved})
+	if len(out) != 1 || out[0].FileId.Int64() != 9 {
+		t.Fatalf("缺失来源不能推断目标应删除：%+v", out)
+	}
+}

@@ -10,17 +10,29 @@ import (
 )
 
 type Store struct {
-	mutex        sync.RWMutex
-	persistMutex sync.Mutex
-	tasks        map[string]Task
-	persistPath  string
+	mutex         sync.RWMutex
+	persistMutex  sync.Mutex
+	tasks         map[string]Task
+	persistPath   string
+	lanExecutions map[string]struct{}
 }
 
 func NewStore() *Store {
-	return &Store{tasks: make(map[string]Task)}
+	return &Store{tasks: make(map[string]Task), lanExecutions: make(map[string]struct{})}
 }
 
 func (s *Store) Create(value Task) (Task, error) {
+	return s.create(value, false)
+}
+
+// CreateLANExecution 在同一事务内登记任务和实际执行占用，没有注册前删除窗口。
+func (s *Store) CreateLANExecution(value Task) (Task, error) {
+	if !lanActive(value) {
+		return Task{}, ErrInvalidTask
+	}
+	return s.create(value, true)
+}
+func (s *Store) create(value Task, lanExecution bool) (Task, error) {
 	if value.Resume != nil || value.Execution != nil {
 		return Task{}, ErrManagedTask
 	}
@@ -45,45 +57,39 @@ func (s *Store) Create(value Task) (Task, error) {
 		value.UpdatedAt = now
 	}
 
-	s.mutex.Lock()
-	if _, exists := s.tasks[value.ID]; exists {
-		s.mutex.Unlock()
-		return Task{}, fmt.Errorf("task %q already exists", value.ID)
-	}
-	s.tasks[value.ID] = value
-	s.mutex.Unlock()
-	s.persist()
-	return value, nil
+	return s.mutateTaskWithLAN(value.ID, func(_ Task, exists bool) (*Task, error) {
+		if exists {
+			return nil, fmt.Errorf("task %q already exists", value.ID)
+		}
+		return &value, nil
+	}, lanExecution)
 }
 
 func (s *Store) Get(id string) (Task, bool) {
 	s.mutex.RLock()
 	defer s.mutex.RUnlock()
 	value, ok := s.tasks[id]
-	return taskView(value), ok
+	return s.taskViewLocked(value), ok
 }
 
 func (s *Store) Delete(id string) error {
-	s.mutex.Lock()
-	if _, ok := s.tasks[id]; !ok {
-		s.mutex.Unlock()
-		return ErrTaskNotFound
-	}
-	if executionAlive(s.tasks[id]) {
-		s.mutex.Unlock()
-		return ErrTaskBusy
-	}
-	delete(s.tasks, id)
-	s.mutex.Unlock()
-	s.persist()
-	return nil
+	_, err := s.mutateTask(id, func(v Task, ok bool) (*Task, error) {
+		if !ok {
+			return nil, ErrTaskNotFound
+		}
+		if executionAlive(v) || s.lanExecutingLocked(id) {
+			return nil, ErrTaskBusy
+		}
+		return nil, nil
+	})
+	return err
 }
 
 func (s *Store) List() []Task {
 	s.mutex.RLock()
 	values := make([]Task, 0, len(s.tasks))
 	for _, value := range s.tasks {
-		values = append(values, taskView(value))
+		values = append(values, s.taskViewLocked(value))
 	}
 	s.mutex.RUnlock()
 	sort.Slice(values, func(left, right int) bool {
@@ -96,47 +102,35 @@ func (s *Store) List() []Task {
 }
 
 func (s *Store) Update(id string, update func(*Task) error) (Task, error) {
-	s.mutex.Lock()
-
-	current, ok := s.tasks[id]
-	if !ok {
-		s.mutex.Unlock()
-		return Task{}, ErrTaskNotFound
-	}
-	if current.Resume != nil {
-		s.mutex.Unlock()
-		return Task{}, ErrManagedTask
-	}
-	next := current
-	if err := update(&next); err != nil {
-		s.mutex.Unlock()
-		return Task{}, err
-	}
-	if next.ID != current.ID {
-		s.mutex.Unlock()
-		return Task{}, ErrImmutableID
-	}
-	if next.Resume != nil || next.Execution != nil || next.Attempt != current.Attempt || next.Hidden != current.Hidden || next.OwnerID != current.OwnerID || next.CreatedAt != current.CreatedAt || next.TotalBytes != current.TotalBytes || next.Direction != current.Direction || next.FileName != current.FileName || next.LocalPath != current.LocalPath || next.Peer != current.Peer || next.Kind != current.Kind {
-		s.mutex.Unlock()
-		return Task{}, ErrImmutableField
-	}
-	if !validTransition(current.Status, next.Status) {
-		s.mutex.Unlock()
-		return Task{}, ErrInvalidTransition
-	}
-	if !validProgress(next) {
-		s.mutex.Unlock()
-		return Task{}, ErrInvalidProgress
-	}
-	if next.TransferredBytes < current.TransferredBytes {
-		s.mutex.Unlock()
-		return Task{}, ErrInvalidProgress
-	}
-	next.UpdatedAt = time.Now().UTC()
-	s.tasks[id] = next
-	s.mutex.Unlock()
-	s.persist()
-	return next, nil
+	return s.mutateTask(id, func(current Task, ok bool) (*Task, error) {
+		if !ok {
+			return nil, ErrTaskNotFound
+		}
+		if current.Resume != nil {
+			return nil, ErrManagedTask
+		}
+		next := current
+		if err := update(&next); err != nil {
+			return nil, err
+		}
+		if next.ID != current.ID {
+			return nil, ErrImmutableID
+		}
+		if next.Resume != nil || next.Execution != nil || next.Attempt != current.Attempt || next.Hidden != current.Hidden || next.OwnerID != current.OwnerID || next.CreatedAt != current.CreatedAt || next.TotalBytes != current.TotalBytes || next.Direction != current.Direction || next.FileName != current.FileName || next.LocalPath != current.LocalPath || next.Peer != current.Peer || next.Kind != current.Kind {
+			return nil, ErrImmutableField
+		}
+		if !validTransition(current.Status, next.Status) {
+			return nil, ErrInvalidTransition
+		}
+		if !validProgress(next) {
+			return nil, ErrInvalidProgress
+		}
+		if next.TransferredBytes < current.TransferredBytes {
+			return nil, ErrInvalidProgress
+		}
+		next.UpdatedAt = time.Now().UTC()
+		return &next, nil
+	})
 }
 
 func newID() (string, error) {
