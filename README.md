@@ -8,7 +8,7 @@ Windows 10/11 · macOS · 全套私有化部署 · 数据不出内网
 
 </div>
 
-**最新正式版：[v0.5.8](https://github.com/ersanzi/easy-share/releases/tag/v0.5.8)**。提供 Windows 安装包与 macOS 双架构安装包，公司协同与便捷网盘已发布，两个平台的在线更新和实际下载摘要均已核验。
+**最新正式版：[v0.5.9](https://github.com/ersanzi/easy-share/releases/tag/v0.5.9)**。提供 Windows 安装包与 macOS 双架构安装包，本版强化传输可靠性、大批量目录处理并完成工程结构整理；两个平台的在线更新和实际下载摘要均已核验。
 
 ---
 
@@ -43,7 +43,7 @@ Windows 10/11 · macOS · 全套私有化部署 · 数据不出内网
 - 🧩 **插件生态** —— 内置官方插件商城，剪贴板旗舰等插件按需安装
 - **Agent 知识接入** —— 现有 MCP 配对通道支持企业知识问答与会议工具，复用桌面登录态和文档权限，答案附结构化引用。插件停用、并发数据写入、升级回滚、载入恢复与生成正文上传 Retry 已加固。异机恢复、宿主、LAN 配对/TLS 与第三方执行隔离仍需完成。正式部署差距见[本轮审查](docs/iterations/2026-12-04-正式使用与Agent平台冲刺.md)
 
-**当前部署验收状态（2026-12-08）**：既有试点已完成三域 TLS、账号与网盘活栈、正文与知识原件、同机空目标恢复和每日完整备份；NPS 公网入口与管理员发布凭据已核验。本轮控制面、29 份 SQL manifest 与知识服务已升级，共享 RustFS 继续运行，既有记录/正文、空间与投递接口、知识来源、公网入口和 health/monitor 通过。[v0.5.8](https://github.com/ersanzi/easy-share/releases/tag/v0.5.8) 的 Windows/macOS 构建、各自在线更新与 rolling latest 均成功，实际下载确认 GitHub 与更新源的安装包大小/SHA256 相同，产品版本与 macOS 双架构通过；双仓 dev/tag 已同步。v0.5.7 保留为预发布，本机安装版未替换。员工名单、真实模型、旧 TLS 客户端兼容性、原生多终端、异机备份/恢复、证书续期和正式使用条件仍待完成。见[本次发行记录](docs/iterations/2026-12-08-v0.5.8-release.md)、[部署进度与证据](docs/iterations/2026-12-04-NPS部署与管理员模型配置.md)和[公网开通记录](docs/iterations/2026-12-05-公网入口开通.md)。
+**当前部署验收状态（2026-12-08）**：既有试点已完成三域 TLS、账号与网盘活栈、正文与知识原件、同机空目标恢复和每日完整备份；NPS 公网入口与管理员发布凭据已核验。此前控制面、29 份 SQL manifest 与知识服务升级已完成，共享 RustFS 继续运行，既有记录/正文、空间与投递接口、知识来源、公网入口和 health/monitor 通过。[v0.5.9](https://github.com/ersanzi/easy-share/releases/tag/v0.5.9) 客户端的 Windows/macOS 构建、各自在线更新与 rolling latest 均成功，实际下载确认 GitHub 与更新源的安装包大小/SHA256 相同，实际产品版本与 macOS 双架构通过；双仓 dev/master 已同步，发行标签保留在已验证提交。本次 Java/Python 性能与权限优化需独立升级服务器后生效，本机安装版未替换。员工名单、真实模型、旧 TLS 客户端兼容性、原生多终端、异机备份/恢复、证书续期和正式使用条件仍待完成。见[本次发行记录](docs/iterations/2026-12-08-v0.5.9-release.md)、[部署进度与证据](docs/iterations/2026-12-04-NPS部署与管理员模型配置.md)和[公网开通记录](docs/iterations/2026-12-05-公网入口开通.md)。
 
 <div align="center">
 <img src="docs/assets/workbench.png" alt="EasyShare 工作台" width="680"/>
