@@ -25,6 +25,7 @@ export type DriveSortDir = 'asc' | 'desc'
 export interface DriveViewOptions {
   path: string
   query?: string
+  flat?: boolean // 最近 / 收藏按空间平铺，包含所有后代目录的文件。
   sortKey?: DriveSortKey
   sortDir?: DriveSortDir
 }
@@ -102,14 +103,14 @@ export function buildDriveView(files: CloudFile[], options: DriveViewOptions): D
 
     if (isDirMarker) {
       // 目录占位：只贡献文件夹，不作为文件
-      if (!searching && inScope) {
+      if (!searching && !options.flat && inScope) {
         const first = firstSegmentUnder(key, current)
         if (first) folderNames.add(first)
       }
       continue
     }
 
-    if (searching) {
+    if (searching || options.flat) {
       if (inScope && name.toLowerCase().includes(query)) {
         matched.push(file)
         totalSize += file.size

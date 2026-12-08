@@ -1,5 +1,14 @@
 # EasyShare 故障排查
 
+## 网盘筛选、菜单焦点与窄屏验收（2026-12-08）
+
+- 最近/收藏是空间级视图，不能复用只列根目录直接文件的结果；要平铺后代文件，同时排除目录占位。视图判据见 `frontend/src/utils/driveFolder.ts` · `buildDriveView`。全选从可见文件提取键，避免对筛选外文件执行批量操作：`frontend/src/components/CloudPanel.vue` · `allFileKeys`。
+- 常规/批量工具条的离场动画会让同名布局按钮短暂出现两份，快速操作与焦点会落到错误节点。工具条保持单个节点，浏览方式放在条件内容外，切换操作内容而不替换布局开关。
+- 原生 popover 的 toggle 事件异步合并，不能用尚未更新的 Vue 布尔值决定是否关闭。脚本读取 `:popover-open`，触发按钮与菜单内的 Tab 都能离开菜单；实现：`frontend/src/components/DriveMenu.vue` · `isOpen`。
+- 菜单打开后可能异步出现本地入口，回退浏览器仍须为新项补菜单角色与 Tab 顺序，并保留当前焦点。组件更新时补齐：`frontend/src/components/DriveMenu.vue` · `syncFallbackItems`；迟到路径回归先复现缺失语义再修复。
+- 新浏览器已支持 focusgroup 的原生 menu/menuitem 语义，较旧 Playwright 的角色定位器可能报告菜单不存在。先核对浏览器辅助功能树与实际方向键，不要为了通过定位器为受支持的原生组重复加角色/游走焦点。验收使用 `scripts/diag/check-compact-drive-ui.mjs` · `checkMenuAccessibility`。
+- 触摸预览要设置 viewport 元信息并实际启用 coarse pointer；否则浏览器以约 980 像素排版，窄屏与长文件名测试会给出错误结论。生产 HTML 已有 viewport，隔离预览补齐同一项。主要触摸控件的规则须压过既有 compact 样式，并验证实际边界尺寸。
+
 ## 管理菜单过一会跳页、文件双击打不开（2026-12-08）
 
 - 同账号资料/权限事件不能重新初始化菜单和清空草稿。先区分账号与授权是否变化；资料更新保留选中状态，真正撤权收起受限内容。页面恢复后重用集中保存的管理菜单；组件回归覆盖这两种情况。实现见 `frontend/src/components/AdminPanel.vue` · `refreshIdentity`。

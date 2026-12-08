@@ -1,0 +1,88 @@
+{
+  "source": "真实 Vue 与独立 Wails 替身；文件服务权限沿用上轮活栈证据",
+  "checks": [
+    "1280、900、860×640 文件区与自动收起，无页面横向溢出",
+    "手动开合、关闭焦点返回、刷新读回空间栏偏好",
+    "目录往返与分支；嵌套收藏/最近、筛选范围全选、搜索清空、网格保存读回",
+    "上传菜单指针/键盘、Home/End、Escape/Tab；工具 Enter 与新建表单不打开旧文件",
+    "上传文件夹保留当前空间/目录；切空间清空导航历史",
+    "390 浏览器预览：模态空间导航、Escape/背景/选择关闭与焦点恢复，列表/网格可达",
+    "无 Popover/Invoker/Focusgroup 时菜单回退；偏好不可写仍可切换布局与导航",
+    "真实触摸媒体条件：44px 操作目标、整块搜索可点、双列网格；长文件名完整可访问并截断显示"
+  ],
+  "measures": [
+    {
+      "width": 1280,
+      "height": 800,
+      "filesWidth": 978,
+      "firstRowTop": 252,
+      "overflow": false
+    },
+    {
+      "width": 900,
+      "height": 800,
+      "filesWidth": 810,
+      "firstRowTop": 252,
+      "overflow": false
+    },
+    {
+      "width": 860,
+      "height": 640,
+      "filesWidth": 770,
+      "firstRowTop": 252,
+      "overflow": false
+    }
+  ],
+  "accessibility": [
+    {
+      "nativeFocusgroup": true,
+      "roles": [
+        [
+          "menu",
+          "选择上传方式"
+        ],
+        [
+          "menuitem",
+          "上传文件"
+        ],
+        [
+          "menuitem",
+          "上传文件夹"
+        ]
+      ]
+    },
+    {
+      "nativeFocusgroup": false,
+      "roles": [
+        [
+          "menu",
+          "选择上传方式"
+        ],
+        [
+          "menuitem",
+          "上传文件"
+        ],
+        [
+          "menuitem",
+          "上传文件夹"
+        ]
+      ]
+    }
+  ],
+  "screenshots": [
+    "list-1280x800.png",
+    "list-900x800.png",
+    "list-860x640.png",
+    "spaces-900.png",
+    "nested-favorite-search.png",
+    "grid-900.png",
+    "upload-menu.png",
+    "list-390.png",
+    "spaces-390.png",
+    "grid-390.png",
+    "fallback-and-storage.png",
+    "touch-grid-390.png",
+    "touch-list-390.png"
+  ],
+  "errors": []
+}

@@ -89,7 +89,7 @@ describe('CloudPanel preview lifecycle', () => {
     const first = pending<CloudFile[]>()
     cloudMocks.list.mockReturnValueOnce(first.promise).mockResolvedValueOnce([file('new.txt')])
     const wrapper = mount(CloudPanel, { props: { enabled: true } })
-    await wrapper.findAll('.header-actions button').find(button => button.text() === '刷新')!.trigger('click')
+    await wrapper.get('button[aria-label="刷新文件"]').trigger('click')
     await flushPromises()
     first.resolve([file('old.txt')])
     await flushPromises()

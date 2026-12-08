@@ -31,6 +31,20 @@ const reportError = (operation: string, value: unknown) => {
 
 type ErrorSource = 'refresh' | 'operation' | ''
 
+type DrivePreferences = { sidebar: 'auto' | 'expanded' | 'collapsed'; layout: 'list' | 'grid' }
+const drivePreferenceKey = 'easyshare.drive.preferences.v1'
+const readDrivePreferences = (): DrivePreferences => {
+  const defaults: DrivePreferences = { sidebar: 'auto', layout: 'list' }
+  try {
+    const saved = JSON.parse(window.localStorage.getItem(drivePreferenceKey) ?? 'null')
+    return { sidebar: ['auto', 'expanded', 'collapsed'].includes(saved?.sidebar) ? saved.sidebar : defaults.sidebar,
+      layout: saved?.layout === 'grid' ? 'grid' : defaults.layout }
+  } catch {
+    // 隐私模式或损坏的本地偏好不能阻断文件操作。
+    return defaults
+  }
+}
+
 const deviceTask = (task: TransferTask) => !task.ownerId && (!task.kind || task.kind === 'lan_send' || task.kind === 'lan_receive')
 
 // 轮询与事件共用稳定行身份；未变任务不触发整表 VNode 重建。
@@ -107,6 +121,33 @@ function createEasyShare() {
   const driveSpaces = ref<Space[]>([])
   const selectedDriveSpace = ref<SpaceSelector>('personal')
   const currentDriveDirectory = ref('')
+  // 只记住用户主动选择的布局；默认随窗口宽度收起空间栏。
+  const drivePreferences = ref(readDrivePreferences())
+  const driveCompactViewport = ref(window.innerWidth <= 1000)
+  const driveNavigationDrawer = ref(window.innerWidth <= 720)
+  const syncDriveViewport = () => {
+    driveCompactViewport.value = window.innerWidth <= 1000
+    driveNavigationDrawer.value = window.innerWidth <= 720
+  }
+  const driveSidebarCollapsed = computed(() => drivePreferences.value.sidebar === 'collapsed'
+    || drivePreferences.value.sidebar === 'auto' && driveCompactViewport.value)
+  const driveFileLayout = computed(() => drivePreferences.value.layout)
+  const saveDrivePreferences = () => {
+    try { window.localStorage.setItem(drivePreferenceKey, JSON.stringify(drivePreferences.value)) }
+    catch { /* 布局立即生效，存储不可用时仅不跨重启记忆。 */ }
+  }
+  const toggleDriveSidebar = () => {
+    drivePreferences.value.sidebar = driveSidebarCollapsed.value ? 'expanded' : 'collapsed'
+    saveDrivePreferences()
+  }
+  const closeDriveSidebar = () => {
+    drivePreferences.value.sidebar = 'collapsed'
+    saveDrivePreferences()
+  }
+  const setDriveFileLayout = (layout: 'list' | 'grid') => {
+    drivePreferences.value.layout = layout
+    saveDrivePreferences()
+  }
   const driveSpacesLoading = ref(false)
   const driveSpacesError = ref('')
   let spaceAccount = ''
@@ -583,6 +624,8 @@ function createEasyShare() {
   const onMemberDrag = (event: DragEvent) => { const key = memberSettings.value.shortcut; memberDragArmed.value = memberSettings.value.quickSend && (key === 'Ctrl' ? event.ctrlKey : key === 'Alt' ? event.altKey : key === 'Shift' ? event.shiftKey : event.metaKey) }
   const onMemberDragEnd = () => { memberDragArmed.value = false }
   onMounted(() => {
+    syncDriveViewport()
+    window.addEventListener('resize', syncDriveViewport)
     disposed = false
     document.addEventListener('visibilitychange', handleVisibility)
     // 可见窗口定期重读组织与空间权限；保留当前导航，旧部门与项目权限由服务端即时撤回。
@@ -627,6 +670,7 @@ function createEasyShare() {
     })
   })
   onBeforeUnmount(() => {
+    window.removeEventListener('resize', syncDriveViewport)
     disposed = true
     sharedState = undefined; resetMemberState()
     for (const event of ['delivery:changed', 'delivery:received', 'delivery:completed', 'delivery:open-picker', 'delivery:progress', 'delivery:queued']) EventsOff(event)
@@ -679,6 +723,12 @@ function createEasyShare() {
     refreshDriveSpaces,
     selectDriveSpace,
     currentDriveDirectory,
+    driveSidebarCollapsed,
+    driveNavigationDrawer,
+    driveFileLayout,
+    toggleDriveSidebar,
+    closeDriveSidebar,
+    setDriveFileLayout,
     selectedDriveSpace,
     sharedDriveAvailable,
     loggingIn,

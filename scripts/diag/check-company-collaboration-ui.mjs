@@ -153,7 +153,7 @@ try {
   await page.evaluate(() => {
     window.go.main.App.CloudListInSpace = () => { window.go.main.App.CloudListInSpace = window.__companyList; return Promise.reject(new Error('测试文件列表暂不可用')) }
   })
-  await page.locator('.cloud-browser .header-actions').getByRole('button', { name: '刷新', exact: true }).click()
+  await page.locator('.cloud-browser .header-actions').getByRole('button', { name: '刷新文件', exact: true }).click()
   await page.getByRole('alert').filter({ hasText: '文件列表加载失败' }).waitFor()
   await capture('file-list-error.png')
   await page.getByRole('alert').getByRole('button', { name: '重试', exact: true }).click()

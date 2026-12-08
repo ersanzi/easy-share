@@ -4,6 +4,7 @@ import { presenceMotion, vContentMotion } from './directives/contentMotion'
 import ActivityDrawer from './components/ActivityDrawer.vue'
 import AdminPanel from './components/AdminPanel.vue'
 import CloudPanel from './components/CloudPanel.vue'
+import DriveNavigation from './components/DriveNavigation.vue'
 import ConfirmDialog from './components/ConfirmDialog.vue'
 import DevicePicker from './components/DevicePicker.vue'
 import MemberPicker from './components/MemberPicker.vue'
@@ -20,7 +21,7 @@ import PluginMarket from './components/PluginMarket.vue'
 import SettingsPanel from './components/SettingsPanel.vue'
 import TransferList from './components/TransferList.vue'
 import TaskRetryControl from './components/TaskRetryControl.vue'
-import { RECYCLE_RETENTION_DAYS, spaceSelector, type Peer, type TransferTask, type SpaceType, type Space } from './types/core'
+import { RECYCLE_RETENTION_DAYS, spaceSelector, type Peer, type TransferTask, type Space } from './types/core'
 import { useEasyShare } from './composables/useEasyShare'
 import { useConfirm } from './composables/useConfirm'
 import { usePlugins } from './composables/usePlugins'
@@ -81,7 +82,7 @@ const sectionHome = (id: SectionId) => {
 }
 const openSection = (id: SectionId) => { view.value = sectionVisible(id) ? sectionHome(id) : 'overview' }
 
-// 浏览器预览（docs/design/*/preview）用 ?scene= 指定初始视图；桌面端没有这个参数，恒为 overview。
+// 浏览器预览（docs/design/*/preview）用 ?scene= 指定初始视图；桌面端默认进入协同网盘。
 // 只影响首屏落在哪一页，不绕过任何登录与数据流程。
 const initialView = (() => {
   if (typeof window === 'undefined') return 'cloud'
@@ -95,12 +96,24 @@ const { confirmState, confirm, settle } = useConfirm()
 const pluginSys = usePlugins()
 const view = ref<View>(initialView)
 const cloudRef = ref<InstanceType<typeof CloudPanel> | null>(null)
-const driveGroups: { type: SpaceType; label: string }[] = [
-  { type: 'shared', label: '公司资料' }, { type: 'department', label: '部门文档' },
-  { type: 'team', label: '项目团队' }, { type: 'personal', label: '个人文件' },
-]
-const groupedSpaces = (type: SpaceType) => app.driveSpaces.value.filter(space => space.spaceType === type && space.status === '0' && space.permission)
-const openDriveSpace = (space: Space) => { app.selectDriveSpace(space); view.value = 'cloud' }
+const openDriveSpace = (space: Space) => {
+  if (app.selectedDriveSpace.value === spaceSelector(space)) cloudRef.value?.goToRoot()
+  else app.selectDriveSpace(space)
+  view.value = 'cloud'
+  if (app.driveNavigationDrawer.value) app.closeDriveSidebar()
+}
+const closeDriveNavigation = async () => {
+  app.closeDriveSidebar()
+  await nextTick()
+  cloudRef.value?.focusNavigationToggle()
+}
+const toggleDriveNavigation = async () => {
+  app.toggleDriveSidebar()
+  if (app.driveSidebarCollapsed.value) {
+    await nextTick()
+    cloudRef.value?.focusNavigationToggle()
+  }
+}
 const activityOpen = ref(false)
 const activityTriggerRef = ref<HTMLButtonElement | null>(null)
 const closeActivityDrawer = () => {
@@ -110,6 +123,7 @@ const closeActivityDrawer = () => {
 // 回收站原本是网盘页里的一个按钮，藏在工具条后面；提到「网盘」域面板当一等入口。
 // 组件与状态都没变，只是变得看得见、点得到。
 const openRecycleBin = async () => {
+  if (app.driveNavigationDrawer.value) app.closeDriveSidebar()
   view.value = 'cloud'
   await nextTick()
   cloudRef.value?.openRecycle()
@@ -429,7 +443,7 @@ const avatarText = computed(() => {
 
     </Transition>
 
-    <div class="app-body">
+    <div :class="['app-body', { 'drive-layout': railSection === 'drive', 'drive-nav-collapsed': railSection === 'drive' && app.driveSidebarCollapsed.value, 'drive-nav-drawer': railSection === 'drive' && app.driveNavigationDrawer.value }]">
       <!-- ① 图标轨（对标 WPS 左轨）：只放产品域，图标 + 10px 标签，选中抬起成白底胶囊。
              原来 9 个内置视图 + N 个插件实例全挤在一个 220px 列表里，是「不像专业软件」的主因 -->
       <nav class="nav-rail" aria-label="产品切换">
@@ -465,7 +479,12 @@ const avatarText = computed(() => {
       </nav>
 
       <!-- ② 上下文面板：只列当前域内的入口。插件实例不再和主导航平级 -->
-      <aside class="context-panel">
+      <DriveNavigation v-if="railSection === 'drive'" :spaces="app.driveSpaces.value" :selected="app.selectedDriveSpace.value"
+        :loading="app.driveSpacesLoading.value" :error="app.driveSpacesError.value" :open="!app.driveSidebarCollapsed.value"
+        :drawer="app.driveNavigationDrawer.value" :can-admin="app.currentUser.value.isAdmin"
+        @select="openDriveSpace" @close="closeDriveNavigation" @refresh="app.refreshDriveSpaces"
+        @manage="app.adminSection.value = 'spaces'; view = 'admin'" @recycle="openRecycleBin" @history="view = 'history'" />
+      <aside v-else class="context-panel">
         <header class="panel-head">
           <strong>{{ sectionMeta[railSection].title }}</strong>
           <span>{{ sectionMeta[railSection].subtitle }}</span>
@@ -494,33 +513,6 @@ const avatarText = computed(() => {
               <svg viewBox="0 0 24 24"><path d="M12 3 4 6v5c0 4.6 3.2 8.8 8 10 4.8-1.2 8-5.4 8-10V6l-8-3Z"/><path d="m9 12 2 2 4-4"/></svg>
               管理后台
             </button>
-          </template>
-
-          <template v-else-if="railSection === 'drive'">
-            <p v-if="app.driveSpacesLoading.value && !app.driveSpaces.value.length" class="drive-nav-hint">正在读取空间…</p>
-            <div v-if="app.driveSpacesError.value" class="drive-nav-error" role="alert">空间读取失败<button type="button" class="text-button" @click="app.refreshDriveSpaces">重试</button></div>
-            <template v-for="group in driveGroups" :key="group.type">
-              <div v-if="groupedSpaces(group.type).length" class="drive-nav-group">
-                <h2>{{ group.label }}</h2>
-                <button v-for="space in groupedSpaces(group.type)" :key="space.spaceId || space.spaceType" type="button"
-                  :class="['nav-item drive-space-nav', { active: view === 'cloud' && app.selectedDriveSpace.value === spaceSelector(space) }]"
-                  :aria-current="view === 'cloud' && app.selectedDriveSpace.value === spaceSelector(space) ? 'page' : undefined"
-                  :title="space.spaceName" @click="openDriveSpace(space)">
-                  <svg viewBox="0 0 24 24" aria-hidden="true"><path v-if="group.type === 'department'" d="M4 21V3h12v18M16 9h4v12M8 7h4M8 11h4M8 15h4"/><path v-else-if="group.type === 'personal'" d="M6 3h8l5 5v13H6zM14 3v5h5"/><path v-else-if="group.type === 'shared'" d="M4 20V8l8-5 8 5v12H4zM8 12h8M8 16h8"/><path v-else d="M3 6h7l2 2h9v12H3zM9 13h6M12 10v6"/></svg>
-                  <span>{{ group.type === 'personal' ? '我的草稿' : group.type === 'shared' && space.spaceName === '共享空间' ? '公司资料' : space.spaceName }}</span>
-                  <span v-if="space.permission === 'read'" class="drive-nav-lock" aria-label="只读"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg></span>
-                </button>
-              </div>
-            </template>
-            <button v-if="app.currentUser.value.isAdmin" class="nav-item drive-create-link" type="button" @click="app.adminSection.value = 'spaces'; view = 'admin'">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>管理协同空间
-            </button>
-            <span class="drive-nav-separator" />
-            <button class="nav-item" type="button" @click="openRecycleBin">
-              <svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V5h6v2M6 7l1 13h10l1-13M10 11v6M14 11v6"/></svg>
-              回收站
-            </button>
-            <button class="nav-item" type="button" @click="view = 'history'"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14v16H5zM8 8h8M8 12h8M8 16h5"/></svg>成员收发</button>
           </template>
 
           <template v-else-if="railSection === 'knowledge'">
@@ -567,8 +559,8 @@ const avatarText = computed(() => {
           <div class="connection-status">
             <span :class="['connection-dot', app.snapshot.value.status.core && !app.stopped.value ? 'online' : '']" />
             <div>
-              <strong>{{ railSection === 'drive' ? '公司文件空间' : app.stopped.value ? '服务已退出' : app.snapshot.value.status.core ? '本机连接正常' : '正在连接后台服务' }}</strong>
-              <span>{{ railSection === 'drive' ? '只显示当前账号获授权的空间' : '局域网设备与传输服务' }}</span>
+              <strong>{{ app.stopped.value ? '服务已退出' : app.snapshot.value.status.core ? '本机连接正常' : '正在连接后台服务' }}</strong>
+              <span>局域网设备与传输服务</span>
             </div>
           </div>
           <button
@@ -827,6 +819,10 @@ const avatarText = computed(() => {
             :selected-space="app.selectedDriveSpace.value"
             :spaces-loading="app.driveSpacesLoading.value"
             :spaces-error="app.driveSpacesError.value"
+            :sidebar-collapsed="app.driveSidebarCollapsed.value"
+            :file-layout="app.driveFileLayout.value"
+            @toggle-sidebar="toggleDriveNavigation"
+            @layout-change="app.setDriveFileLayout"
             @directory-change="app.currentDriveDirectory.value = $event"
             @refresh-spaces="app.refreshDriveSpaces"
             @upload="handleCloudUpload"

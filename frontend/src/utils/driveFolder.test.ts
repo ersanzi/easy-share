@@ -61,6 +61,16 @@ describe('buildDriveView', () => {
     expect(scoped.files).toEqual([])
   })
 
+  it('快捷筛选平铺全部后代文件，保留排序与搜索且不返回目录占位', () => {
+    const flat = buildDriveView(corpus, { path: '', flat: true, sortKey: 'size', sortDir: 'desc' })
+    expect(flat.files.map(f => f.key)).toEqual(['报告.docx', 'docs/说明.pdf', 'photos/2024/c.png', 'photos/2024/b.jpg', 'photos/a.jpg'])
+    expect(flat.folders).toEqual([])
+    const searched = buildDriveView(corpus, { path: '', flat: true, query: '.jpg' })
+    expect(searched.files.map(f => f.key).sort()).toEqual(['photos/2024/b.jpg', 'photos/a.jpg'])
+    const scoped = buildDriveView(corpus, { path: 'photos/2024', flat: true })
+    expect(scoped.files.map(f => f.name).sort()).toEqual(['b.jpg', 'c.png'])
+  })
+
   it('排序：名称/大小/时间，方向可切换', () => {
     const byName = buildDriveView(corpus, { path: 'photos/2024', sortKey: 'name', sortDir: 'asc' })
     expect(byName.files.map(f => f.name)).toEqual(['b.jpg', 'c.png'])
