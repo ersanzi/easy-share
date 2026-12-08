@@ -1,3 +1,5 @@
+//go:build windows || darwin
+
 // 会议听记的桌面端接线：
 //  1. 小请求（列表/详情/管理/归档）走 Wails 绑定 → desktop.Client → Core JSON 代理；
 //  2. 大文件（音频上传/回放）走同源 fetch /kapi/meetings/*——经 pluginAssetMiddleware

@@ -1,9 +1,11 @@
+//go:build windows || darwin
+
 package desktopapp
 
 // 快捷面板（宿主新表面）：全局热键唤起的独立小窗，加载剪切板插件的 ?panel=1
 // 紧凑形态。本文件是平台无关的共享部分——静态资源监听、消息协议解析、事件脚本；
 // 窗口与热键的平台实现见 panel_windows.go（Win32+WebView2）与
-// panel_darwin.go（NSPanel+WKWebView），其余平台 no-op（panel_other.go）。
+// panel_darwin.go（NSPanel+WKWebView）；桌面目标限定为 Windows/macOS。
 //
 // 面板运行时约定（与 SDK eshare.js 的 eshare.window 注释一致）：
 //   - 页面发 {__eshare:1,id,api,args} 走能力 RPC（同一套权限鉴权，插件身份固定为

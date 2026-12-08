@@ -1,6 +1,9 @@
+//go:build windows || darwin
+
 package desktopapp
 
 import (
+	"errors"
 	"go/build"
 	"os"
 	"path/filepath"
@@ -8,6 +11,37 @@ import (
 	"strings"
 	"testing"
 )
+
+func TestDesktopPackageOnlyTargetsSupportedPlatforms(t *testing.T) {
+	for _, target := range []string{"windows", "darwin", "linux"} {
+		for _, entry := range []struct {
+			name string
+			path string
+		}{
+			{name: "入口", path: testRepositoryRoot(t)},
+			{name: "桌面包", path: testPackageDir(t)},
+		} {
+			t.Run(target+"/"+entry.name, func(t *testing.T) {
+				context := build.Default
+				context.GOOS = target
+				context.GOARCH = "amd64"
+				context.CgoEnabled = target == "darwin"
+				_, err := context.ImportDir(entry.path, build.IgnoreVendor)
+				if target == "linux" {
+					// Linux 运行 Core 与后端回归，不应选中仅 Windows/macOS 的桌面源码。
+					var excluded *build.NoGoError
+					if !errors.As(err, &excluded) {
+						t.Fatalf("Linux 仍选中了桌面目标：%v", err)
+					}
+					return
+				}
+				if err != nil {
+					t.Fatalf("受支持的桌面平台被排除：%v", err)
+				}
+			})
+		}
+	}
+}
 
 func TestDarwinTrayDoesNotImportSystray(t *testing.T) {
 	t.Parallel()

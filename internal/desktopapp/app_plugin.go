@@ -1,3 +1,5 @@
+//go:build windows || darwin
+
 package desktopapp
 
 // 插件系统的桌面端集成。

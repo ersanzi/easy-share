@@ -72,6 +72,8 @@ build/assets_darwin.go          macOS 图标嵌入
 
 根 Go 包只保留可执行入口，桌面实现和测试在 `internal/desktopapp` 同包维护，Core 从 `cmd/core` 独立组装。`assets`、`plugins`、`frontend`、`build` 保留各自资源职责：Go 的 `//go:embed` 不能跨父目录，因此资源目录用薄 Go 文件提供嵌入入口，桌面包直接引用，不复制资源或增加通用资源框架；前端生产资源仍由根 `main.go` 嵌入后交给 `desktopapp.Run`。
 
+桌面支持 Windows/macOS，入口与通用桌面源码均限制为 `windows || darwin`；非 Windows 的 CFAPI/Shell 适配明确归入 Darwin。Linux 后端回归继续覆盖 Core 与共享能力，Go 模块不选中未实现完整平台能力的 Linux 桌面目标。
+
 | 路径 | 职责 |
 | --- | --- |
 | `main.go` | 嵌入 `frontend/dist`，调用 `desktopapp.Run` |

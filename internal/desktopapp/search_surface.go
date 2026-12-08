@@ -1,3 +1,5 @@
+//go:build windows || darwin
+
 // 全局快捷搜索（Everything 式）：第二面板表面——独立热键唤起的搜索小窗，
 // 聚合知识检索（Core 网关 /api/knowledge/query 的 search 模式，仅检索不生成）
 // 与网盘文件按名匹配（个人 + 共享，观察期数据量客户端过滤足够，量大后服务端化）。

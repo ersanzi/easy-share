@@ -328,7 +328,7 @@
 > | 定期同步 | 5 分钟 `Mount.Sync`（可重复 + 幽灵清理） |
 > | 降级 | `cfapi.Available()` 假则跳过（Win10 1709 之前）；任何失败只记日志不拦登录 |
 > | 前端 | 网盘页「本地挂载」按钮 → `OpenCfapiFolder`；未挂载隐藏 |
-> | 非 Windows | `internal/desktopapp/cfmount_app_other.go` 空壳 |
+> | 非 Windows | `internal/desktopapp/cfmount_app_darwin.go` 空壳 |
 >
 > **仍未做**：GUI 观察（资源管理器里的实际外观）、真实云端大文件端到端、
 > 第 7 步本地元数据表、pin/unpin 与释放空间、异步取数。

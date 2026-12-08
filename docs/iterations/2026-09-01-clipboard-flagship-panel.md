@@ -51,7 +51,7 @@
 - 内置插件源码迁入插件工程：`//go:embed all:plugins/clipboard` + `plugin.EnsureBuiltinFS(id, fsys)`（`EnsureBuiltin` 重构为逐目录复用同一逻辑）；`assets/builtin-plugins/` 删除——单一事实源，无同步拷贝。拆分计划补例外记录（见 plans 文档）
 - `internal/clipboard`：`AddOnChange` 多订阅（原 SetOnChange 单槽被面板占用会顶掉 Wails 事件）、`Stats()` 分类计数、新能力 `clipboard.stats`
 - `assets/sdk/eshare.js` 双通道：iframe（window.parent postMessage，原路径不变）+ 原生面板（WebView2 `chrome.webview.postMessage`，**必须发 JSON 字符串**——go-webview2 的 `TryGetWebMessageAsString` 不收对象，发对象直接 E_INVALIDARG；WKWebView script handler）；新增 `eshare.clipboard.stats`、`eshare.window.dismiss()/onShown()`
-- 快捷面板：`internal/desktopapp/panel_surface.go`（消息协议解析/事件脚本/loopback 静态服务——复用 `a.AssetHandler()` mux 起 `127.0.0.1:0`，插件页绝对路径全部兼容）+ `internal/desktopapp/panel_windows.go`（Win32+WebView2，独立线程同悬浮窗模型；热键在面板线程注册；Win+V → Win+Shift+V → Ctrl+Shift+V → Alt+V 回退链）+ `internal/desktopapp/panel_darwin.go/.m/.h`（NSPanel+WKWebView，Carbon RegisterEventHotKey ⌘⇧V，dispatch 主队列模式同托盘）+ `internal/desktopapp/panel_other.go`（no-op）
+- 快捷面板：`internal/desktopapp/panel_surface.go`（消息协议解析/事件脚本/loopback 静态服务——复用 `a.AssetHandler()` mux 起 `127.0.0.1:0`，插件页绝对路径全部兼容）+ `internal/desktopapp/panel_windows.go`（Win32+WebView2，独立线程同悬浮窗模型；热键在面板线程注册；Win+V → Win+Shift+V → Ctrl+Shift+V → Alt+V 回退链）+ `internal/desktopapp/panel_darwin.go/.m/.h`（NSPanel+WKWebView，Carbon RegisterEventHotKey ⌘⇧V，dispatch 主队列模式同托盘）；该轮其余平台的面板占位适配已在 v0.5.9 移除，桌面目标限定为 Windows/macOS。
 - 自动粘贴：面板内成功 `clipboard.write` = 选中 → 收起 → 80ms 后 `SetForegroundWindow` 切回唤起前窗口 → **焦点确认切回才注入 Ctrl+V**（切不回宁可不粘）；目标为本进程窗口时跳过
 - macOS 剪切板监听（批次 3 项）：`listener_darwin.go` + `clipboard_darwin.m`——NSPasteboard changeCount 800ms 轮询、文件>图片>文本优先级与 Windows 对齐、TIFF→PNG、回写三类型；`listener_other.go` 收窄为非 win/darwin
 

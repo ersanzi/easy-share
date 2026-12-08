@@ -41,7 +41,7 @@
 | --- | --- |
 | `internal/desktopapp/search_surface.go` + `internal/desktopapp/search_page.html`（新） | 搜索表面页（go:embed）+ host.search 异步聚合 + host.open/copy 动作 |
 | `internal/desktopapp/panel_windows.go` | 多表面化：kind/spec/存活守卫分离/URL 与热键链按 kind/evalScript；startSearchPanel（Win 实现） |
-| `internal/desktopapp/panel_darwin.go` / `internal/desktopapp/panel_other.go` | darwin 暂 no-op（NSPanel 待真机批次），其余平台 no-op |
+| `internal/desktopapp/panel_darwin.go` | 该轮 Darwin 搜索暂为 no-op（NSPanel 待真机批次）；原其余平台占位适配在 v0.5.9 移除，Linux 不作为桌面目标 |
 | `internal/desktopapp/panel_surface.go` | searchURL 装配、ensurePanelServer 共用、host.* 信封分支 |
 | `internal/desktopapp/app.go` / `internal/desktopapp/app_plugin.go` | /search 路由注册、searchURL 字段、启动即拉起搜索面板 |
 | `internal/knowledge/client.go` + `internal/api/knowledge.go` + `internal/desktop/client.go` | `mode=search` 全链路（仅检索，20s 短超时） |

@@ -38,6 +38,8 @@ frontend/                     Vue 源码、前端构建资源与生成绑定
 
 Wails 命令仍从仓库根运行，桌面测试按 `./internal/desktopapp` 定位。资源目录保留原址，通过 `assets/embed.go`、`plugins/embed.go` 和 `build/assets_windows.go` / `build/assets_darwin.go` 向桌面包提供 SDK、插件与图标；`frontend/embed.go` 嵌入原生表面共用的 `src/style.css`，生产 UI 由根 `main.go` 嵌入。这样满足 `//go:embed` 不允许跨父目录的规则，无需复制素材或另建资源框架。
 
+桌面入口及桌面包使用 `windows || darwin` 构建约束，Linux 运行 Core 和服务端测试。Linux 后端 CI 保持 `go test -count=1 ./internal/... ./cmd/core/...`，不会为未支持的桌面目标引入空实现；Windows/macOS 的完整 Go 回归仍包含桌面测试。`internal/desktopapp/tray_platform_test.go` · `TestDesktopPackageOnlyTargetsSupportedPlatforms` 使用实际 Go 平台选择规则检查两类目标。
+
 ### 启动桌面开发模式
 
 ```powershell

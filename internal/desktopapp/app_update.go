@@ -1,3 +1,5 @@
+//go:build windows || darwin
+
 package desktopapp
 
 // 客户端在线升级的桌面端桥接：绑定方法（App 方法）+ 下载状态机 + 启动自动检查。
