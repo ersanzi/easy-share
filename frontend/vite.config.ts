@@ -1,10 +1,11 @@
 import {defineConfig} from 'vitest/config'
 import vue from '@vitejs/plugin-vue'
 import tailwindcss from '@tailwindcss/vite'
+import { nativeHtmlCompilerOptions } from './vite.native-html'
 
 // https://vitejs.dev/config/
 export default defineConfig({
-  plugins: [vue(), tailwindcss()],
+  plugins: [vue({ template: { compilerOptions: nativeHtmlCompilerOptions } }), tailwindcss()],
   test: {
     environment: 'jsdom',
     // 长表与管理页测试各自持有 jsdom；限制并行避免同时冷启动大量虚拟 DOM 导致误超时。

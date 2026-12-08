@@ -1,5 +1,14 @@
 # EasyShare 故障排查
 
+## 已有 RustFS 的复用与备份（2026-12-07）
+
+- 端口被 EasyShare 占用时，先核对 Compose 标签、实际容器和挂载再隔离原端口。目录属于 root 而镜像以 `rustfs` 用户运行会持续 `Permission denied`；按镜像实际 UID/GID 修正指定目录，不用 root 运行或全盘放宽权限。
+- 同步两份 env、外部 Compose、预签名代理与容量目录；只改 URL 会遗留 `depends_on`、数据卷和整卷备份依赖。服务归属由 `deploy/server-linux/ops.py` · `owned_services` 统一决定。
+- 共享桶备份持久保存原策略，只冻结本产品写入；核验全部正文、头和标签后恢复。`deploy/server-linux/storage_snapshot.py` · `thaw` 在策略被其他管理员修改时拒绝覆盖。版本化桶或未完成分片不能用逻辑快照冒充完整备份。
+- CentOS 7 的 Bash 4.2 在 `set -u` 下展开空数组报未绑定变量；可选环境键追加到已有非空参数数组。语法检查无法发现此运行错误，要实际执行 health 和每日入口。
+
+现场详情、备份位置与验收见[复用记录](iterations/2026-12-07-复用既有RustFS.md)。
+
 ## NPS 隔离试点、新装与真实任务准备（2026-12-05）
 
 - **首装已有证书就被判为旧安装**：证书、固定运维镜像和空数据目录可以先于配置到达。`deploy/server-linux/ops.py` · `initialize` 只放行合法 `acme`、`tls`、`ops-image` 和完全空的普通 `state`、`releases` 目录。部分旧 env、未知内容、非空数据或链接继续拒绝。保留现场资产后按明确迁移处理，不能为了首装成功清空目录。
@@ -501,3 +510,14 @@ Windows hosted runner 可能缺少 Cloud Files 查询能力，或返回 Shell �
 发布登录返回 HTTP 200 仍可能是业务失败，必须同时检查业务 code。管理员口令文件是留存记录，账号实际密码以控制面数据库为准；先离线 bcrypt 校验候选来源，避免反复请求触发锁定。来源不匹配时取得当前口令或重设授权，验证登录成功后同步 CI Secret。不能为了通过发版恢复初始默认密码或关闭认证。
 
 桌面 EXE 有版本资源，但 Windows `FileVersionInfo.ProductVersion` 仍为空时，检查 `build/windows/info.json` 是否包含 `FileVersion` 字符串。仅有 `ProductVersion` 字符串与固定文件版本不足以通过实际读回；改语言编号也不能修复。本轮补齐 `FileVersion` 后实际通过，并补齐原先为 0.0.0.0 的固定产品版本。桌面程序与 NSIS 两份产物都必须通过 [实际版本校验](../scripts/check-windows-product-version.ps1)，不能只检查 wails.json 或安装包。
+
+## 成员投递与统一登录（2026-12-08）
+
+1. **知识票据有效却连到旧服务器**：仅核对登录和用户名不足以发现服务迁移；状态读取和对账必须共用控制面已登记地址规则。未登记地址的兼容不能覆盖已登记地址。证据：`app_knowledge_session.go` · `knowledgeTargetChanged`。
+2. **成员下载完成却打不开所在位置**：成员下载由桌面成员服务保存，不属于普通 Core 任务路径授权。前端传投递 ID，使用 `app_delivery.go` · `MemberOpenLocal` 核验当前账号、本机记录与已保存路径。
+3. **收件通知不能弹出或 COM 激活失败**：Wails Startup 在普通 goroutine 运行，直接调用 InitializeNotifications 没有线程归属保证。Windows 初始化、激活器注册与推送必须归属同一常驻 MTA 线程；go-toast 2.0.3 的 S_FALSE 只能在正文发送前继续一次，不能同时启用 PowerShell 回退造成重复声音。证据：`member_notifications_windows.go` · `startMemberToastThread`。
+4. **头像能识别拖入，快速松手却没有投递**：浏览器外部拖放依赖异步 dragover 确认。Windows 成员入口使用同步 IDropTarget/CF_HDROP，界面渲染确认后才启用对应命中区，不等待 JS 决定系统效果。原生对象按 COM 引用计数管理，回调地址只查表，不还原 Go 堆指针。证据：`member_drop_windows.go` · `memberOleDrop`、`releaseMemberOleTarget`。
+5. **透明子窗口 CreateWindowExW 报参数不正确**：缺少现代 Windows 兼容清单时会禁用分层子窗口；Windows 10/11 程序和原生测试均须嵌入相同兼容声明。不要靠修改系统兼容设置或改父窗口补救。独立外部链接的测试 EXE 在本机还需 `-w`；已链接 PE 不能用资源改写掩盖链接问题。
+6. **原生收件夹具一直等不到第二个文件**：私有活栈保留旧记录，重复文件名可能匹配前次收件人的投递。每次使用唯一名称，并核验当前投递 ID、接收成员及正文摘要。
+7. **管理空间页重复请求或成员目录报缺 tenant 列**：Vue 的原生 search 标签须在实际和预览 Vite 中识别为原生元素，提交函数命名避免与标签冲突。系统目录查询须匹配本项目实际单组织部署 schema，不能猜测上游表字段；仍由控制面验证超级管理员权限。
+8. **运行中的 JAR 阻止重新打包**：只核验并停止本任务私有 JVM 后重打包，不能按进程名终止用户的其它 Java 服务；重启后核验实际嵌入 Mapper 字节并重跑真实目录查询。

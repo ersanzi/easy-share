@@ -18,7 +18,7 @@ import type {
 } from '../types/core'
 
 // 知识问答面板：Core 作网关，令牌不进前端。
-// 状态自包含（同 SettingsPanel 模式）：登录态/健康度/会话消息均为本视图私有。
+// 页面保存展示状态；统一身份与连接恢复由桌面宿主和 Core 管理。
 
 const app = useEasyShare()
 let disposed = false
@@ -42,9 +42,6 @@ const status = ref<KnowledgeStatus>({ configured: false, loggedIn: false, server
 const health = ref<KnowledgeHealth | null>(null)
 const statusLoading = ref(true)
 
-const serverUrl = ref('')
-const username = ref('')
-const password = ref('')
 const loginBusy = ref(false)
 const loginError = ref('')
 
@@ -111,10 +108,10 @@ const refreshStatus = async () => {
   }
 }
 
-// 控制面下发的地址变了 → 宿主已失效旧会话，立刻回登录表单并说明原因
+// 服务目标变化后由宿主重新衔接统一账号，页面只重取连接状态。
 const onTargetChanged = () => {
   resetSessionContent()
-  loginError.value = '知识服务地址已由管理员更新，请重新登录'
+  loginError.value = ''
   void refreshStatus()
 }
 
@@ -136,22 +133,19 @@ const probeHealth = async () => {
 // 宿主用客户端账号自动登录知识服务（或随账号登出清掉会话）后广播此事件：
 // 无需员工再输密码，页面自己切到已登录态。
 const onSessionChanged = async () => {
-  resetSessionContent()
+  const previous = status.value
   const generation = retryGeneration
-  const wasLoggedIn = status.value.loggedIn
   await refreshStatus()
   if (disposed || generation !== retryGeneration) return
+  if (!status.value.loggedIn || previous.username !== status.value.username || previous.serverUrl !== status.value.serverUrl) {
+    resetSessionContent()
+  }
   if (status.value.loggedIn) {
     loginError.value = ''
-    if (wasLoggedIn && activeTab.value === 'documents') void loadDocuments()
+    if (activeTab.value === 'documents') void loadDocuments()
   }
   await probeHealth()
 }
-
-// 已配置过服务器地址时回填登录表单
-watch(() => status.value.serverUrl, value => {
-  if (value && !serverUrl.value) serverUrl.value = value
-}, { immediate: true })
 
 // 同步失效旧代际，避免延后清理把换号后刚发起的状态请求一并作废。
 // 登录态被 Core 清掉（令牌失效/主动退出）时清空会话消息。
@@ -163,35 +157,21 @@ watch(() => status.value.loggedIn, value => {
   }
 }, { flush: 'sync' })
 
-const submitLogin = async () => {
-  if (loginBusy.value) return
-  loginError.value = ''
-  if (!serverUrl.value.trim() || !username.value.trim() || !password.value) {
-    loginError.value = '请填写服务器地址、账号与密码'
-    return
-  }
+const reconnect = async () => {
+  if (loginBusy.value || !accountLoggedIn.value) return
   loginBusy.value = true
+  loginError.value = ''
   const request = ++statusRequest
   try {
-    const result = await core.knowledgeLogin(serverUrl.value.trim(), username.value.trim(), password.value)
+    const result = await core.knowledgeConnect()
     if (disposed || request !== statusRequest) return
     status.value = result
-    password.value = ''
     await probeHealth()
   } catch (e) {
     if (!disposed && request === statusRequest) loginError.value = e instanceof Error ? e.message : String(e)
   } finally {
-    if (!disposed && request === statusRequest) loginBusy.value = false
+    if (!disposed) loginBusy.value = false
   }
-}
-
-const logout = async () => {
-  try {
-    await core.knowledgeLogout()
-  } catch (e) {
-    loginError.value = e instanceof Error ? e.message : String(e)
-  }
-  await refreshStatus()
 }
 
 const scrollToBottom = async () => {
@@ -227,7 +207,7 @@ const ask = async () => {
   }
   last.pending = false
   asking.value = false
-  // 令牌失效时 Core 已清会话：刷新登录态回到登录页
+  // 知识连接失效时由宿主自动衔接客户端账号。
   await refreshStatus()
   await scrollToBottom()
 }
@@ -248,7 +228,7 @@ const openReader = async (fileID: string, versionID: string, blockIds: string[] 
   } catch (e) {
     if (disposed || requestId !== readerRequest) return
     readerError.value = e instanceof Error ? e.message : '读取原文失败，请稍后重试。'
-    // 令牌失效时 Core 已清会话；刷新登录态会关闭阅读页并回到登录表单
+    // 知识连接失效时刷新状态并由宿主重新连接。
     void refreshStatus()
   } finally {
     if (requestId === readerRequest) readerLoading.value = false
@@ -423,17 +403,6 @@ const onMountedPrefill = async () => {
   stopEvents.push(EventsOn('knowledge:session-changed', onSessionChanged))
   await refreshStatus()
   await probeHealth()
-  if (disposed) return
-  // 未配置过服务器时自动填好：服务地址来自登录后下发的服务拓扑（控制面登记，
-  // 未登记则同主机推导），账号预填当前登录名——员工只差输一次密码。
-  if (status.value.configured || status.value.loggedIn) return
-  try {
-    const endpoints = await core.serviceEndpoints()
-    if (endpoints.knowledgeUrl && !serverUrl.value) serverUrl.value = endpoints.knowledgeUrl
-  } catch {
-    // 未登录（理论上进不到这里）/拉取失败：保持手填，不阻塞登录表单
-  }
-  if (!username.value && app.currentUser.value.userName) username.value = app.currentUser.value.userName
 }
 
 onMounted(onMountedPrefill)
@@ -457,53 +426,11 @@ onMounted(onMountedPrefill)
     </div>
     </Transition>
 
-    <!-- 登录表单：未配置或未登录 -->
     <div v-if="!statusLoading && !status.loggedIn" class="card knowledge-login-card">
-      <div class="card-header">
-        <h2>连接公司知识服务器</h2>
-      </div>
-      <p v-if="accountLoggedIn" class="knowledge-login-hint">
-        会先用客户端账号自动登录知识服务；仍要求输密码，可能是知识服务未接入统一登录，或客户端登录已过期（退出后重新登录即可）。
-      </p>
-      <form class="knowledge-login-form" @submit.prevent="submitLogin">
-        <div class="setting-row">
-          <label class="setting-label" for="knowledgeServer">服务器地址</label>
-          <p class="setting-hint">已自动填写公司服务器；如有出入请联系管理员</p>
-          <input
-            id="knowledgeServer"
-            v-model="serverUrl"
-            class="setting-input"
-            type="text"
-            autocomplete="url"
-            placeholder="http://192.168.1.10:8000"
-          />
-        </div>
-        <div class="setting-row">
-          <label class="setting-label" for="knowledgeUser">账号</label>
-          <input
-            id="knowledgeUser"
-            v-model="username"
-            class="setting-input"
-            type="text"
-            autocomplete="username"
-            placeholder="你的账号"
-          />
-        </div>
-        <div class="setting-row">
-          <label class="setting-label" for="knowledgePassword">密码</label>
-          <input
-            id="knowledgePassword"
-            v-model="password"
-            class="setting-input"
-            type="password"
-            autocomplete="current-password"
-            placeholder="你的密码"
-          />
-        </div>
-        <button v-content-motion="loginBusy" class="primary-button knowledge-login-submit" type="submit" :disabled="loginBusy">
-          {{ loginBusy ? '正在连接…' : '登录' }}
-        </button>
-      </form>
+      <div class="card-header"><h2>知识库与 EasyShare 共用账号</h2></div>
+      <p class="knowledge-login-hint">{{ accountLoggedIn ? '当前账号已登录。知识服务连接恢复后，你就可以继续提问和查看文档。' : '请先登录 EasyShare，知识库会自动连接。' }}</p>
+      <button v-content-motion="loginBusy" data-knowledge-reconnect class="primary-button knowledge-login-submit" type="button" :disabled="loginBusy || !accountLoggedIn" @click="reconnect">{{ loginBusy ? '正在连接…' : '重新连接' }}</button>
+      <p class="setting-hint">持续无法连接时，请联系管理员检查知识服务。无需再次输入账号和密码。</p>
     </div>
 
     <!-- 已登录：问答 / 文档 -->
@@ -511,7 +438,7 @@ onMounted(onMountedPrefill)
       <div class="knowledge-session-bar">
         <div class="knowledge-chat-meta">
           <strong>{{ status.username }}</strong>
-          <span class="knowledge-chat-server">{{ status.serverUrl }}</span>
+          <span class="knowledge-chat-server">公司知识库</span>
         </div>
         <div class="knowledge-chat-badges">
           <span
@@ -520,13 +447,12 @@ onMounted(onMountedPrefill)
             title="已随客户端账号自动登录；退出客户端账号后知识会话一并失效"
           >统一登录</span>
           <span
-            v-if="serverIsLoopback"
+            v-if="serverIsLoopback && app.currentUser.value.isAdmin"
             class="knowledge-badge"
-            title="当前连的是本机回环地址，公司部署下连不到知识服务：请联系管理员获取公司地址后重新登录"
+            title="当前连的是本机回环地址，请在管理设置中检查公司知识服务地址"
           >本机地址</span>
           <span v-if="health" class="knowledge-badge" :title="health.records == null ? '索引数量暂未统计' : `${health.records} 个索引块`">{{ health.documents == null ? '文档数量待统计' : `${health.documents} 份文档` }}</span>
           <span v-if="llmLabel" class="knowledge-badge">{{ llmLabel }}</span>
-          <button v-if="!ssoSession" class="text-button" type="button" @click="logout">退出登录</button>
         </div>
       </div>
 
@@ -598,12 +524,12 @@ onMounted(onMountedPrefill)
         <input
           v-model="draft"
           class="knowledge-input"
+          aria-label="向知识库提问"
           type="text"
           maxlength="500"
           placeholder="输入问题，回车发送"
           :disabled="asking"
           ref="inputRef"
-          @keydown.enter.exact.prevent="ask"
         />
         <button class="primary-button" type="submit" :disabled="asking || !draft.trim()">
           {{ asking ? '思考中…' : '提问' }}
@@ -628,7 +554,7 @@ onMounted(onMountedPrefill)
     </template>
 
     <!-- 状态加载中 -->
-    <div v-else class="knowledge-loading">正在获取登录状态…</div>
+    <div v-else class="knowledge-loading">正在连接公司知识库…</div>
 
     <Teleport to="body">
       <Transition v-bind="presenceMotion" name="es-dialog">

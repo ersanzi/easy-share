@@ -1,6 +1,6 @@
 # EasyShare 当前架构
 
-> 更新基线：2026-09-06（云盘 P0 三片 + 全局快捷搜索第二面板表面）。
+> 最后更新：2026-12-08（知识会话恢复、成员投递与 Windows 原生接收）。
 
 ## 1. 进程模型
 
@@ -34,6 +34,8 @@ EasyShare 由两个进程组成（Windows 为 .exe，macOS 为无后缀二进制
 关闭桌面窗口默认隐藏到托盘（OnBeforeClose 拦截），Core 继续运行。托盘菜单"退出"或界面"退出服务"才执行全量关闭。
 
 **账号控制面（RuoYi-Vue-Plus 6.0，Java，服务端部署）**：桌面端与 Core 经控制面取得账号令牌、空间权限和短期预签名 URL，字节直传 RustFS；客户端不持对象存储静态凭据（ADR-0007）。开发环境是 REST :8090、PostgreSQL :5433、Redis :6380 和 plus-ui :8091；企业单机部署默认仅本机监听，通过企业 HTTPS 代理暴露控制面、知识与 S3 三个入口，见 [部署说明](../deploy/server-linux/README.md)。
+
+**同机对象存储复用（2026-12-07）**：Linux 部署支持受管或外部 RustFS。外部模式持久记录 `STORAGE_MODE=external`、内部 S3 端点、专用桶凭据及实际容量目录，Compose 不再包含 RustFS 服务或数据卷依赖。客户端仍使用原 HTTPS 签名域名，控制面和知识走已有内部端点。备份仅冻结 EasyShare 桶并归档全部对象及元信息，不停止共享 RustFS；恢复使用另一个空桶。实现见 `deploy/server-linux/ops.py` · `owned_services` 和 `deploy/server-linux/storage_snapshot.py` · `snapshot`。
 
 **文件身份与发布（2026-11-26）**：逻辑路径、稳定 fileId 与不可变正文分离。单请求先写隐藏暂存键，分片写独立封存键；Complete 封存并核验真实大小、整文件 MD5，事务检查当前权限、预期 fileId/版本，保存旧版后原子切换 `es_file.content_path`。签发 URL 不登记新版本，晚到旧写不能覆盖已发布正文。会话保留完成回执；客户端仅在确认成功后显示完成。旧写协议拒绝使用，单请求与分片统一 commitProtocol=2。正文读取、列表、下载、移动、历史和回收站经控制面解析逻辑指针。
 
@@ -405,6 +407,24 @@ desktop eventStream (Go 协程，指数退避重连)
 `POST /jobs/{job_id}/retry` 接收 `expected_retry_count`，在持久化事务中检查资格并增加次数；桌面通过 Core `/api/knowledge/jobs/{job_id}/retry` 和 `KnowledgeRetryJob` 调用。失败任务保留错误与上次成功版本，重试只更新最新任务状态，不提前抹掉仍可阅读的内容。自动监听任务有退避和重试上限，人工恢复仍须实时权限。
 
 词法检索按内容修订号失效，正文相同块数的替换、删除、来源或权限元数据变化都会使 BM25 重建。目录监听区分扫描失败与文件删除，确认删除才撤下旧知识；改名按内容与记录身份处理。企业个人知识绑定控制面 issuer 与不可变 subject_id，用户名只用于展示；没有可信身份的旧数据不会因同名账号被自动认领。证据：`knowledge/app/kb/revision.py` · `content_revision`、`knowledge/app/auth/identity.py` · `personal_identity`、`knowledge/app/api/routes.py` · `retry_job`。
+
+## 8b. 成员定向投递与历史
+
+控制面 `platform-drive/src/main/java/org/dromara/easyshare/drive/DeliveryController.java` · `DeliveryController` 提供 `/easyshare/delivery`：成员搜索、创建投递、历史游标分页/搜索、待接收及批量状态、按发送人保存接收方式、提醒确认、下载签名、完成/拒收/撤回。部署须先应用 `deploy/ruoyi-db/easyshare-member-delivery.sql`。
+
+发送人来自当前票据；接收人必须是有效且开通网盘的控制面成员，已暂停接收时拒绝投递。个人文件授权只属于该次指定接收人；共享文件同时核验发送人与接收人的下载权限，后续下载继续实时核验。创建时记录不可变正文引用、版本、大小、摘要与双方姓名；重复请求不能改投另一个成员或文件。状态由控制面拥有，正文清理查询投递活引用。
+
+桌面进程的 `internal/delivery/manager.go` · `Manager` 管理上传/下载队列与后台轮询，窗口隐藏时继续运行。上传复用受控发布，队列及本机历史按控制面/账号隔离存储，令牌只留在内存。下载先校验大小/摘要，再独占发布同名新文件；网络失败退避重试，权限拒绝不自动重试。离线历史只显示本机已见记录，恢复连接后重新核验下载资格。Core 继续负责知识网关和局域网传输，不持有成员投递票据。
+
+Wails `app_delivery.go` · `MemberSend` 和 `MemberSendSource` 为文件选择、网盘直投、原生快捷入口提供同一发送能力。Vue 状态集中在 `frontend/src/composables/useEasyShare.ts` · `openMemberPicker`；历史、首次接收、通知和设置分别由成员组件展示。首次按发送人选择自动或检查后下载，首次默认只补缺失偏好；本机目录、提示音、桌面通知及快捷键独立保存。
+
+Windows 使用非激活 WebView2 工具表面，按键与真实拖动阈值展开头像环。头像渲染确认后，同步 OLE `IDropTarget` 命中区才启用；从系统 `IDataObject` 的 `CF_HDROP` 取得完整本机路径，快速松手无需等待浏览器确认拖放。世代、分页、账号、令牌续期与撤权都会重新核验；原件只复制发送，不移动。原生头由 COM 分配，Go 状态按地址查找，最后一次 Release 才释放。Wails Windows 清单声明 Windows 10 兼容，以启用子窗口透明表面。证据：`member_drop_windows.go` · `memberOleFilePaths`、`memberTargetLayouts`、`releaseMemberOleTarget`。AdditionalObjects 文件接口继续用于浏览器备用入口。
+
+macOS 使用 NSPanel 和 Cocoa 文件 URL 拖放，默认 Option；两平台均固定本次拖动的账号/成员快照。Windows 真实鼠标投递、下载与内容核验已通过，带 race/checkptr 的原生运行也通过；Ctrl 组合手势由状态机回归覆盖，尚未完整执行物理组合键验收。macOS 编译和真机验证仍待执行。没有实现第三方聊天进程注入或消息监听；用户已明确暂缓微信文件接入。
+
+成员文件的“打开”和“所在位置”统一传投递 ID，由 `app_delivery.go` · `MemberOpenLocal` 定位当前账号已经下载的文件，不能借用普通 Core 任务路径授权或由前端传任意路径。系统通知只携带账号归属摘要、投递/队列标识，动作再次核验当前账号。Windows 的初始化、COM 激活器与推送归属同一常驻 MTA 线程；收件使用可配置提示音，发送入队和下载完成静音，关闭通知或发送失败时才单独播放提示音。macOS 系统授权只由用户在设置中触发。证据：`member_notifications.go` · `memberNoticeAction`、`member_notifications_windows.go` · `startMemberToastThread`。
+
+知识状态读取和会话对账共用 `app_knowledge_session.go` · `knowledgeTargetChanged`。控制面已登记的知识地址是权威值，即使旧地址的 SSO 票据仍有效，也须迁移到新地址；未登记时保留本地联调和明确远端地址的兼容规则。迁移、Core 重启和知识票据丢失都使用当前客户端票据恢复，不要求单独输入知识口令。证据：`app_knowledge_live_test.go` · `TestLiveKnowledgeSSOSurvivesCoreRestart`。
 
 ## 9. 跨平台抽象
 

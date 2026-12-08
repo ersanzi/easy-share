@@ -2,6 +2,7 @@
 import { presenceMotion, vContentMotion } from '../directives/contentMotion'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { core } from '../services/core'
+import MemberSettings from './MemberSettings.vue'
 import { QUOTA_UNSET } from '../types/core'
 import type { AuthUser, McpConnection, Space, UpdateCheckResult, UpdateProgress } from '../types/core'
 import { usePlugins } from '../composables/usePlugins'
@@ -500,6 +501,7 @@ onBeforeUnmount(() => {
       </div>
 
       <div class="settings-column settings-column-side">
+      <MemberSettings />
       <!-- 账号资料 -->
       <div class="card settings-card">
         <div class="card-header">

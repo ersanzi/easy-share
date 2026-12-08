@@ -25,6 +25,7 @@ import (
 	"easyshare/internal/clipboard"
 	"easyshare/internal/cloud"
 	"easyshare/internal/config"
+	"easyshare/internal/delivery"
 	"easyshare/internal/desktop"
 	"easyshare/internal/drive"
 	"easyshare/internal/driveerr"
@@ -75,6 +76,13 @@ type App struct {
 	// knowledgeSyncMu 串行化「按账号同步知识会话」与「登出清理」：两者都要跨进程改
 	// knowledge.json，交错执行会让已登出的账号把知识会话重新登回去。
 	knowledgeSyncMu sync.Mutex
+	// 成员收发服务随桌面进程常驻，账号历史按控制面与用户隔离。
+	memberMu                sync.Mutex
+	memberManager           *delivery.Manager
+	memberNotificationOnce  sync.Once
+	memberNotificationErr   error
+	memberNotificationPush  func(context.Context, runtime.NotificationOptions, bool) error
+	memberNotificationClose context.CancelFunc
 	// trayUserCh 把登录态推给托盘悬浮窗（模式同 trayStatusCh）。
 	trayUserCh chan AuthUser
 	// mounts 管「此电脑」里两个云端空间的 WebDAV 端点与条目，见 spacemount.go。
@@ -151,6 +159,8 @@ func NewApp() *App {
 	}
 	// 全局搜索表面页（go:embed 自包含 HTML，面板窗口经 loopback 加载）
 	app.assetMux.Handle("GET /search", http.HandlerFunc(app.serveSearchPage))
+	app.assetMux.Handle("GET /member-quick", http.HandlerFunc(app.serveMemberQuickPage))
+	app.assetMux.Handle("GET /member-quick.css", http.HandlerFunc(app.serveMemberQuickStyle))
 	return app
 }
 
@@ -194,6 +204,8 @@ func (a *App) Startup(ctx context.Context) {
 	// 恢复上次登录的账号会话（令牌落盘、只存用户级 AppData）。失败/过期时静默回到登录页。
 	a.restoreAccountSession()
 	a.startAccountProfileRefresh()
+	a.ensureMemberNotifications()
+	a.startMemberDelivery()
 
 	go a.watchdog()
 	go a.eventStream()
@@ -233,6 +245,8 @@ func (a *App) ProcessDroppedFiles(paths []string) FilesDroppedEvent {
 
 func (a *App) Shutdown(_ context.Context) {
 	a.logger.Printf("desktop window closing")
+	a.stopMemberDelivery()
+	a.stopMemberNotifications()
 	if a.clipboardService != nil {
 		a.clipboardService.Stop()
 	}
@@ -662,17 +676,12 @@ func (a *App) reconcileKnowledgeSession() string {
 	if target == "" {
 		return ""
 	}
-	status, err := a.KnowledgeStatus()
+	status, err := a.knowledgeStatusRaw()
 	if err != nil || !status.LoggedIn || status.ServerURL == "" {
 		return target
 	}
-	if account.SameServerURL(status.ServerURL, target) {
+	if !knowledgeTargetChanged(status, endpoints) {
 		return status.ServerURL
-	}
-	if !endpoints.KnowledgeURLAuthoritative {
-		if account.IsLoopbackURL(endpoints.PlatformBaseURL) || !account.IsLoopbackURL(status.ServerURL) {
-			return status.ServerURL
-		}
 	}
 	if err := a.KnowledgeLogout(); err != nil {
 		// 旧会话清不掉不阻断后续注册：注册成功会整体覆盖它。
@@ -680,12 +689,7 @@ func (a *App) reconcileKnowledgeSession() string {
 		return target
 	}
 	a.logger.Printf("knowledge session target changed: %s -> %s (旧令牌已失效)", status.ServerURL, target)
-	if a.ctx != nil {
-		runtime.EventsEmit(a.ctx, "knowledge:target-changed", map[string]string{
-			"previous": status.ServerURL,
-			"target":   target,
-		})
-	}
+	a.emitKnowledgeEvent("knowledge:target-changed", map[string]string{"previous": status.ServerURL, "target": target})
 	return target
 }
 
@@ -694,49 +698,49 @@ func (a *App) reconcileKnowledgeSession() string {
 // 员工不再二次输入知识账号口令，功能权限矩阵也才在知识服务端真正生效
 // （令牌解析不出控制面身份时按本地账号处理，不受矩阵管辖）。
 func (a *App) syncKnowledgeAccess() {
-	a.knowledgeSyncMu.Lock()
-	defer a.knowledgeSyncMu.Unlock()
-	a.registerKnowledgeSSO(a.reconcileKnowledgeSession())
+	if _, err := a.KnowledgeConnect(); err != nil && a.logger != nil {
+		a.logger.Printf("knowledge automatic connection: %v", err)
+	}
 }
 
 // registerKnowledgeSSO 用当前账号令牌登记知识会话。知识服务没接统一登录（旧部署、
 // 未配置控制面）时探测失败，保持未登录；不能继续借用上一账号的知识会话。
-func (a *App) registerKnowledgeSSO(serverURL string) {
+func (a *App) registerKnowledgeSSO(serverURL string) (knowledge.StatusView, error) {
 	serverURL = strings.TrimSpace(serverURL)
 	if serverURL == "" {
-		return
+		return knowledge.StatusView{}, fmt.Errorf("公司尚未配置知识服务，请联系管理员")
 	}
 	a.accountMu.RLock()
 	session := a.accountSession
+	token := ""
+	if session != nil {
+		token = session.Token
+	}
 	a.accountMu.RUnlock()
-	if session == nil || session.Token == "" {
-		return
+	if session == nil || token == "" {
+		return knowledge.StatusView{}, account.ErrUnauthorized
 	}
 	client, err := a.coreClient()
 	if err != nil {
-		return
+		return knowledge.StatusView{}, err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(a.knowledgeContext(), 20*time.Second)
 	defer cancel()
-	status, err := client.KnowledgeRegisterSSO(ctx, serverURL, session.Token)
+	status, err := client.KnowledgeRegisterSSO(ctx, serverURL, token)
 	if err != nil {
-		a.logger.Printf("knowledge sso register (%s): %v", serverURL, err)
-		return
+		return knowledge.StatusView{}, err
 	}
-	// 探测期间账号可能已登出或换人：这张令牌已不代表当前账号，撤销刚登记的会话。
-	a.accountMu.RLock()
-	current := a.accountSession
-	a.accountMu.RUnlock()
-	if current != session {
-		if err := a.KnowledgeLogout(); err != nil {
+	if !a.knowledgeAccountCurrent(session) {
+		if err := client.KnowledgeLogout(ctx); err != nil && a.logger != nil {
 			a.logger.Printf("revoke stale knowledge sso: %v", err)
 		}
-		return
+		return knowledge.StatusView{}, staleProfileError()
 	}
-	a.logger.Printf("knowledge sso ready: user=%s server=%s", status.Username, status.ServerURL)
-	if a.ctx != nil {
-		runtime.EventsEmit(a.ctx, "knowledge:session-changed")
+	if a.logger != nil {
+		a.logger.Printf("knowledge sso ready: user=%s server=%s", status.Username, status.ServerURL)
 	}
+	a.emitKnowledgeEvent("knowledge:session-changed")
+	return status, nil
 }
 
 // clearKnowledgeSSO 只清统一登录得来的知识会话；用户手动登录的知识账号保持不动。
@@ -748,7 +752,7 @@ func (a *App) clearKnowledgeSSO() {
 
 // 调用方持有 knowledgeSyncMu，使身份提交与跨进程注销处于同一顺序。
 func (a *App) clearKnowledgeSSOLocked() {
-	status, err := a.KnowledgeStatus()
+	status, err := a.knowledgeStatusRaw()
 	if err != nil || !status.LoggedIn || status.Mode != knowledge.ModeSSO {
 		return
 	}
@@ -2855,13 +2859,26 @@ func (a *App) CloudRestoreVersion(key string, versionID int64) error {
 
 // KnowledgeStatus 获取知识登录态（是否配置/登录、服务器地址、用户名）。
 func (a *App) KnowledgeStatus() (knowledge.StatusView, error) {
-	client, err := a.coreClient()
+	status, err := a.knowledgeStatusRaw()
 	if err != nil {
-		return knowledge.StatusView{}, err
+		return status, err
 	}
-	result, err := client.KnowledgeStatus(a.ctx)
-	a.reportError("knowledge status", err)
-	return result, err
+	a.accountMu.RLock()
+	session := a.accountSession
+	unified := session != nil && (a.features.Knowledge || a.features.Meeting)
+	userName := ""
+	if session != nil {
+		userName = session.User.UserName
+	}
+	a.accountMu.RUnlock()
+	if unified && (!status.LoggedIn || status.Mode != knowledge.ModeSSO || status.Username != userName) {
+		return a.KnowledgeConnect()
+	}
+	// 已登录不代表仍属于当前公司知识服务；控制面迁移地址后同样自动重新登记。
+	if unified && knowledgeTargetChanged(status, a.ServiceEndpoints()) {
+		return a.KnowledgeConnect()
+	}
+	return status, nil
 }
 
 // KnowledgeLogin 登录知识服务；服务器地址形如 http://192.168.1.10:8000。
@@ -2887,46 +2904,30 @@ func (a *App) KnowledgeLogout() error {
 
 // KnowledgeHealth 探测知识服务健康度（文档规模/LLM 状态）。
 func (a *App) KnowledgeHealth() (knowledge.Health, error) {
-	client, err := a.coreClient()
-	if err != nil {
-		return knowledge.Health{}, err
-	}
-	result, err := client.KnowledgeHealth(a.ctx)
-	a.reportError("knowledge health", err)
-	return result, err
+	return knowledgeRequest(a, func(client *desktop.Client) (knowledge.Health, error) {
+		return client.KnowledgeHealth(a.knowledgeContext())
+	})
 }
 
 // KnowledgeAsk 向知识服务提问；多跳检索链路可能较慢，属预期行为。
 func (a *App) KnowledgeAsk(question string) (knowledge.Answer, error) {
-	client, err := a.coreClient()
-	if err != nil {
-		return knowledge.Answer{}, err
-	}
-	result, err := client.KnowledgeAsk(a.ctx, question)
-	a.reportError("knowledge ask", err)
-	return result, err
+	return knowledgeRequest(a, func(client *desktop.Client) (knowledge.Answer, error) {
+		return client.KnowledgeAsk(a.knowledgeContext(), question)
+	})
 }
 
 // KnowledgeDocuments 拉知识库文档清单（最近更新排序）。
 func (a *App) KnowledgeDocuments(limit int) (knowledge.DocumentList, error) {
-	client, err := a.coreClient()
-	if err != nil {
-		return knowledge.DocumentList{}, err
-	}
-	result, err := client.KnowledgeDocuments(a.ctx, limit)
-	a.reportError("knowledge documents", err)
-	return result, err
+	return knowledgeRequest(a, func(client *desktop.Client) (knowledge.DocumentList, error) {
+		return client.KnowledgeDocuments(a.knowledgeContext(), limit)
+	})
 }
 
 // KnowledgeDocument 读取知识文档阅读页数据（结构化正文 + 元数据）。
 func (a *App) KnowledgeDocument(fileID, versionID string) (knowledge.DocumentView, error) {
-	client, err := a.coreClient()
-	if err != nil {
-		return knowledge.DocumentView{}, err
-	}
-	result, err := client.KnowledgeDocument(a.ctx, fileID, versionID)
-	a.reportError("knowledge document", err)
-	return result, err
+	return knowledgeRequest(a, func(client *desktop.Client) (knowledge.DocumentView, error) {
+		return client.KnowledgeDocument(a.knowledgeContext(), fileID, versionID)
+	})
 }
 
 // KnowledgeDownload 下载知识文档原件到用户选择的位置；返回保存路径（取消时为空）。
@@ -3036,6 +3037,9 @@ func (a *App) trayReady() {
 }
 
 func (a *App) showWindow() {
+	if a.ctx == nil || a.ctx.Value("frontend") == nil {
+		return
+	}
 	runtime.WindowShow(a.ctx)
 	runtime.WindowUnminimise(a.ctx)
 }

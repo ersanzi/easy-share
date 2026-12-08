@@ -13,6 +13,11 @@ IMAGE=$(cat "$IMAGE_FILE")
 docker image inspect "$IMAGE" >/dev/null 2>&1 || { printf '%s\n' 'Pinned operations image is not available locally.' >&2; exit 1; }
 MOUNTS=(--mount "type=bind,src=$ROOT,dst=$ROOT" --mount "type=bind,src=$BACKUP_ROOT,dst=$BACKUP_ROOT")
 if test "$TARGET_ROOT" != "$ROOT"; then MOUNTS+=(--mount "type=bind,src=$TARGET_ROOT,dst=$TARGET_ROOT"); fi
+# 仅透传显式空目标恢复所需的两个凭据键名，不把值放在命令行或输出中。
+for name in RESTORE_RUSTFS_ACCESS_KEY RESTORE_RUSTFS_SECRET_KEY; do
+  # CentOS 7 的 Bash 4.2 在 set -u 下不能展开空数组，复用始终非空的 Docker 参数数组。
+  if [[ -n "${!name:-}" ]]; then MOUNTS+=(--env "$name"); fi
+done
 exec docker run --rm --read-only --network host --hostname "$(hostname)" --user 0:0 \
   --security-opt no-new-privileges:true --tmpfs /tmp:mode=1777 \
   --mount type=bind,src=/var/run/docker.sock,dst=/var/run/docker.sock \

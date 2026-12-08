@@ -29,6 +29,7 @@ const adminAssignRoles = vi.fn()
 const adminSavePermissionRole = vi.fn()
 const adminDeletePermissionRole = vi.fn()
 const adminListUsers = vi.fn()
+const adminQueryUsers = vi.fn()
 const sharedFileList = vi.fn()
 const fileMemberList = vi.fn()
 const fileMemberReplace = vi.fn()
@@ -58,7 +59,8 @@ const defaultUserRows = [{
 vi.mock('../../services/core', () => ({
   core: {
     currentUser: () => currentUser(),
-    adminListUsers: () => adminListUsers(),
+    adminListUsers: (...args: unknown[]) => adminListUsers(...args),
+    adminQueryUsers: (...args: unknown[]) => adminQueryUsers(...args),
     adminRegisterEnabled: () => Promise.resolve(false),
     adminListSpaces: () => adminListSpaces(),
     adminSharedMembers: () => adminSharedMembers(),
@@ -109,7 +111,7 @@ const mountSpaces = async () => {
 
 describe('管理员模型服务配置', () => {
   it('首次配置能提交三类服务地址、模型和密钥，并解释向量兼容限制', async () => {
-    const w = mount(AdminPanel); await flushPromises()
+    const w = mount(AdminPanel); await flushPromises(); await w.findAll('.admin-tab').find(tab => tab.text() === '知识与 AI')!.trigger('click')
     expect(w.get('#embeddingCompatibility').text()).toContain('已有索引')
     expect(w.get('#embeddingCompatibility').text()).toContain('自动识别，无需填写')
     expect(w.find('input[name="embeddingDim"]').exists()).toBe(false)
@@ -136,7 +138,7 @@ describe('管理员模型服务配置', () => {
   it('已识别的维度不会在模型切换时作为手动覆盖提交', async () => {
     adminAiConfigGet.mockResolvedValue({ ...emptyAiConfig, embeddingBaseUrl: 'https://embedding.example/v1',
       embeddingModel: 'existing', embeddingDim: 1536, embeddingApiKeySet: true })
-    const w = mount(AdminPanel); await flushPromises()
+    const w = mount(AdminPanel); await flushPromises(); await w.findAll('.admin-tab').find(tab => tab.text() === '知识与 AI')!.trigger('click')
     await w.get('#embeddingModel').setValue('different')
     await w.get('form[aria-labelledby="adminAiHeading"]').trigger('submit'); await flushPromises()
     expect(adminAiConfigSave.mock.calls[0][0]).toMatchObject({ embeddingModel: 'different', embeddingDim: null })
@@ -146,7 +148,7 @@ describe('管理员模型服务配置', () => {
     adminAiConfigGet.mockResolvedValue({ ...emptyAiConfig, apiKeySet: true, apiKeyMasked: '****1234',
       embeddingApiKeySet: true, embeddingApiKeyMasked: '****5678', embeddingModel: 'existing' })
     adminAiConfigSave.mockRejectedValue(new Error('已有索引不能切换模型'))
-    const w = mount(AdminPanel); await flushPromises()
+    const w = mount(AdminPanel); await flushPromises(); await w.findAll('.admin-tab').find(tab => tab.text() === '知识与 AI')!.trigger('click')
     expect(w.text()).toContain('****5678')
     expect((w.get('#embeddingApiKey').element as HTMLInputElement).value).toBe('')
     await w.get('#embeddingModel').setValue('different')
@@ -171,6 +173,7 @@ describe('管理员模型服务配置', () => {
     currentUser.mockResolvedValue({ loggedIn: true, isAdmin: true, userId: 'new-admin', adminScope: 'all' })
     identityEvents.get('auth:restored')!(); await flushPromises()
     old.resolve({ ...emptyAiConfig, llmModel: 'old-account-model' }); await flushPromises()
+    await w.findAll('.admin-tab').find(tab => tab.text() === '知识与 AI')!.trigger('click')
     expect((w.get('#aiLlmModel').element as HTMLInputElement).value).toBe('new-account-model')
   })
 })
@@ -195,6 +198,7 @@ beforeEach(() => {
   })
   adminPermissionMembers.mockResolvedValue([])
   adminListUsers.mockResolvedValue({ total: 1, rows: defaultUserRows })
+  adminQueryUsers.mockImplementation(query => adminListUsers(query.pageNum, query.pageSize))
   sharedFileList.mockResolvedValue([])
   fileMemberList.mockResolvedValue([])
   fileMemberCandidates.mockResolvedValue([])
@@ -213,6 +217,43 @@ beforeEach(() => {
     committedBytes: 10 * GB,
     usedBytes: 2 * GB,
     unlimitedCount: 0,
+  })
+})
+
+describe('成员目录分页与失败恢复', () => {
+  it('超过一百位成员仍可管理最后一页，联合查找会回到第一页', async () => {
+    const rows = Array.from({ length: 105 }, (_, index) => ({ ...defaultUserRows[0], userId: String(1876001234567890000n + BigInt(index)), userName: `member_${index}`, nickName: `成员 ${index + 1}` }))
+    adminListUsers.mockResolvedValue({ total: rows.length, rows: rows.slice(0, 1) })
+    adminQueryUsers.mockImplementation(query => {
+      const matching = rows.filter(row => (!query.status || row.status === query.status) && `${row.userName} ${row.nickName}`.includes(query.keyword))
+      const start = (query.pageNum - 1) * query.pageSize
+      return Promise.resolve({ total: matching.length, rows: matching.slice(start, start + query.pageSize) })
+    })
+    const wrapper = mount(AdminPanel); await flushPromises()
+    await wrapper.findAll('.admin-tab').find(tab => tab.text() === '成员')!.trigger('click'); await flushPromises()
+    for (let index = 0; index < 3; index++) { await wrapper.findAll('.admin-user-pagination button').find(button => button.text() === '下一页')!.trigger('click'); await flushPromises() }
+    expect(wrapper.findAll('.admin-row')).toHaveLength(15)
+    expect(wrapper.text()).toContain('成员 105')
+    expect(adminQueryUsers).toHaveBeenLastCalledWith({ pageNum: 4, pageSize: 30, keyword: '', status: '' })
+    await wrapper.get('input[name="keyword"]').setValue('member_104')
+    await wrapper.get('select[name="status"]').setValue('0')
+    await wrapper.get('.admin-member-search form').trigger('submit'); await flushPromises()
+    expect(adminQueryUsers).toHaveBeenLastCalledWith({ pageNum: 1, pageSize: 30, keyword: 'member_104', status: '0' })
+    expect(wrapper.findAll('.admin-row')).toHaveLength(1)
+  })
+
+  it('翻页失败时收起旧成员的修改入口，重试保持原来的查询条件', async () => {
+    adminQueryUsers.mockResolvedValue({ total: 55, rows: defaultUserRows })
+    const wrapper = mount(AdminPanel); await flushPromises()
+    await wrapper.findAll('.admin-tab').find(tab => tab.text() === '成员')!.trigger('click'); await flushPromises()
+    adminQueryUsers.mockRejectedValueOnce(new Error('目录连接中断'))
+    await wrapper.findAll('.admin-user-pagination button').find(button => button.text() === '下一页')!.trigger('click'); await flushPromises()
+    expect(wrapper.get('.admin-directory-error').text()).toContain('目录连接中断')
+    expect(wrapper.find('.admin-row-actions').exists()).toBe(false)
+    await wrapper.get('.admin-directory-error button').trigger('click'); await flushPromises()
+    expect(adminQueryUsers).toHaveBeenLastCalledWith({ pageNum: 2, pageSize: 30, keyword: '', status: '' })
+    expect(wrapper.find('.admin-directory-error').exists()).toBe(false)
+    expect(wrapper.find('.admin-row-actions').exists()).toBe(true)
   })
 })
 
@@ -305,7 +346,8 @@ describe('AdminPanel 空间分配', () => {
     await new Promise(resolve => setTimeout(resolve, 0))
     await new Promise(resolve => setTimeout(resolve, 0))
 
-    // 停在账号页签（默认页签），不切到空间页签
+    await wrapper.findAll('.admin-tab').find(tab => tab.text() === '成员')!.trigger('click')
+    // 成员页签显示真实配额，不切到空间页签。
     const cell = wrapper.find('.admin-space-cell')
     expect(cell.classes()).toContain('granted')
     expect(cell.text()).toBe('3.00 GB / 10.00 GB')
@@ -462,7 +504,7 @@ describe('AdminPanel 权限角色', () => {
 
     const wrapper = await mountPermissions()
     const labels = wrapper.findAll('.admin-tab').map(t => t.text())
-    expect(labels).toEqual(['权限', '治理'])
+    expect(labels).toEqual(['权限', '安全与审计'])
     expect(wrapper.text()).not.toContain('新建角色')
     // 角色列只读展示，不出现勾选菜单
     expect(wrapper.find('.perm-role-details').exists()).toBe(false)
@@ -740,12 +782,13 @@ describe('AdminPanel 治理集成', () => {
     const permission = tabs.find(tab => tab.text() === '权限')!
     ;(permission.element as HTMLButtonElement).focus()
     await w.get('[role="tablist"]').trigger('keydown', { key: 'ArrowRight' }); await flushPromises()
-    expect(tabs.find(tab => tab.text() === '治理')!.attributes('aria-selected')).toBe('true')
+    await w.get('[role="tablist"]').trigger('keydown', { key: 'ArrowRight' }); await flushPromises()
+    expect(tabs.find(tab => tab.text() === '安全与审计')!.attributes('aria-selected')).toBe('true')
     expect(w.get('.permission-governance').isVisible()).toBe(true)
     await w.get('input[name="knowledge"]').setValue(true)
-    await tabs.find(tab => tab.text() === '账号')!.trigger('click')
+    await tabs.find(tab => tab.text() === '成员')!.trigger('click')
     expect(w.get('.permission-governance').isVisible()).toBe(false)
-    await tabs.find(tab => tab.text() === '治理')!.trigger('click'); await flushPromises()
+    await tabs.find(tab => tab.text() === '安全与审计')!.trigger('click'); await flushPromises()
     expect((w.get('input[name="knowledge"]').element as HTMLInputElement).checked).toBe(true)
     expect(adminPermissionBaseline).toHaveBeenCalledTimes(1)
   })
@@ -753,20 +796,20 @@ describe('AdminPanel 治理集成', () => {
     const old = deferred<{ revision: number; knowledge: boolean; meeting: boolean; drive: boolean; shared: boolean; plugin: boolean }>()
     adminPermissionBaseline.mockReturnValueOnce(old.promise)
     const w = mount(AdminPanel); await flushPromises()
-    await w.findAll('.admin-tab').find(tab => tab.text() === '治理')!.trigger('click'); await flushPromises()
+    await w.findAll('.admin-tab').find(tab => tab.text() === '安全与审计')!.trigger('click'); await flushPromises()
     currentUser.mockResolvedValue({ loggedIn: true, isAdmin: true, userId: '2', adminScope: 'all' })
     identityEvents.get('auth:restored')!(); await flushPromises()
     expect(w.find('.permission-governance').exists()).toBe(false)
     old.resolve({ revision: 99, knowledge: true, meeting: true, drive: true, shared: true, plugin: true }); await flushPromises()
-    await w.findAll('.admin-tab').find(tab => tab.text() === '治理')!.trigger('click'); await flushPromises()
+    await w.findAll('.admin-tab').find(tab => tab.text() === '安全与审计')!.trigger('click'); await flushPromises()
     expect(w.text()).not.toContain('版本 99')
     expect((w.get('input[name="knowledge"]').element as HTMLInputElement).checked).toBe(false)
   })
   it('范围管理员可进入审计与摘要，登录失效立即卸载治理', async () => {
     currentUser.mockResolvedValue({ loggedIn: true, isAdmin: false, userId: '2', adminScope: 'dept' })
     const w = mount(AdminPanel); await flushPromises()
-    expect(w.findAll('.admin-tab').map(tab => tab.text())).toEqual(['权限', '治理'])
-    await w.findAll('.admin-tab').find(tab => tab.text() === '治理')!.trigger('click'); await flushPromises()
+    expect(w.findAll('.admin-tab').map(tab => tab.text())).toEqual(['权限', '安全与审计'])
+    await w.findAll('.admin-tab').find(tab => tab.text() === '安全与审计')!.trigger('click'); await flushPromises()
     expect(w.text()).toContain('只读摘要'); expect(adminPermissionBaseline).not.toHaveBeenCalled()
     identityEvents.get('auth:expired')!(); await flushPromises()
     expect(w.find('.permission-governance').exists()).toBe(false)

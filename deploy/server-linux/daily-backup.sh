@@ -107,6 +107,8 @@ config_value() {
 }
 PROJECT=$(config_value COMPOSE_PROJECT_NAME) || fail 'Missing/duplicate Compose project identity.'
 RUNTIME=$(config_value KNOWLEDGE_RUNTIME) || fail 'Missing/duplicate knowledge runtime identity.'
+STORAGE_MODE=$(config_value STORAGE_MODE) || STORAGE_MODE=managed
+[[ "$STORAGE_MODE" == managed || "$STORAGE_MODE" == external ]] || fail 'Invalid storage ownership.'
 [[ "$PROJECT" =~ ^[a-z0-9][a-z0-9_-]{0,47}$ && "$RUNTIME" == container ]] || fail 'This entry requires a valid independent container installation.'
 docker info >/dev/null 2>&1 || fail 'Docker is unavailable; no daemon restart attempted.'
 
@@ -123,7 +125,9 @@ measure() {
   if (( allocated > apparent )); then printf '%s\n' "$allocated"; else printf '%s\n' "$apparent"; fi
 }
 SOURCE_BYTES=$(measure "$ROOT")
-for service in postgres redis rustfs; do
+SERVICES=(postgres redis)
+if [[ "$STORAGE_MODE" == managed ]]; then SERVICES+=(rustfs); fi
+for service in "${SERVICES[@]}"; do
   case "$service" in postgres) mount_destination=/var/lib/postgresql/data ;; *) mount_destination=/data ;; esac
   ids=$(docker ps -aq --filter "label=com.docker.compose.project=$PROJECT" --filter "label=com.docker.compose.service=$service") || fail 'Cannot inspect selected service identity.'
   [[ "$ids" =~ ^[0-9a-f]{12,64}$ ]] || fail "Expected exactly one selected $service container."
@@ -138,6 +142,13 @@ for service in postgres redis rustfs; do
   volume_bytes=$(measure "$mountpoint")
   SOURCE_BYTES=$(( SOURCE_BYTES + volume_bytes ))
 done
+if [[ "$STORAGE_MODE" == external ]]; then
+  # 仅估算 EasyShare 自己的桶；不枚举、归档或停止共享 RustFS 的其他业务数据。
+  usage=$("$ROOT/easysharectl" storage-usage) || fail 'Cannot measure the selected external object bucket.'
+  object_bytes=$(printf '%s\n' "$usage" | awk '/"bytes"[[:space:]]*:/ {line=$0; sub(/^.*"bytes"[[:space:]]*:[[:space:]]*/,"",line); sub(/[^0-9].*$/, "",line); if (line ~ /^[0-9]+$/) {count++; value=line}} END {if(count!=1) exit 1; print value}') || fail 'Invalid external bucket size result.'
+  [[ "$object_bytes" =~ ^[0-9]+$ ]] || fail 'Unsupported external bucket size.'
+  SOURCE_BYTES=$(( SOURCE_BYTES + object_bytes ))
+fi
 ESTIMATED_BYTES=$(( SOURCE_BYTES * 2 + 1073741824 ))
 (( ESTIMATED_BYTES > SOURCE_BYTES )) || fail 'Source size exceeds supported arithmetic range.'
 capacity=$(df -P -B1 -- "$BACKUP_ROOT" | awk 'NR==2 {print $2 " " $4}') || fail 'Cannot inspect backup filesystem capacity.'

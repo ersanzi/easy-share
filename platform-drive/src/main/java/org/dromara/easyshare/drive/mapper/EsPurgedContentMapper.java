@@ -35,6 +35,10 @@ public interface EsPurgedContentMapper {
             SELECT 1 FROM es_file_version
             WHERE space_type = #{space} AND owner_id = #{owner} AND storage_path = #{key}
             UNION ALL
+            SELECT 1 FROM es_delivery
+            WHERE space_type = #{space} AND owner_id = #{owner} AND content_path = #{key}
+              AND state IN ('pending', 'downloaded')
+            UNION ALL
             SELECT 1 FROM es_upload_session
             WHERE space_type = #{space} AND owner_id = #{owner}
               AND (status IS NULL OR status NOT IN ('1', '2'))

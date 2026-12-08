@@ -1,0 +1,88 @@
+# 复用同机已有 S3；此项目不创建、启停或挂载共享 RustFS 的运行数据卷。
+services:
+  postgres:
+    image: postgres:16
+    container_name: easyshare-ruoyi-pg
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:?required}
+      POSTGRES_USER: ${POSTGRES_USER:?required}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?required}
+      TZ: Asia/Shanghai
+    ports:
+    - 127.0.0.1:5433:5432
+    volumes:
+    - ruoyi-pg-data:/var/lib/postgresql/data
+    healthcheck:
+      test:
+      - CMD-SHELL
+      - pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+  redis:
+    image: redis:7
+    container_name: easyshare-ruoyi-redis
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?required}
+    command:
+    - sh
+    - -ec
+    - exec redis-server --requirepass "$$REDIS_PASSWORD" --appendonly yes
+    ports:
+    - 127.0.0.1:6380:6379
+    volumes:
+    - ruoyi-redis-data:/data
+    healthcheck:
+      test:
+      - CMD-SHELL
+      - REDISCLI_AUTH=$$REDIS_PASSWORD redis-cli ping | grep -qx PONG
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+  ruoyi:
+    image: eclipse-temurin:21-jre-jammy
+    container_name: easyshare-ruoyi
+    labels:
+      com.easyshare.jar-sha256: ${RELEASE_SHA256:-unreleased}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      TZ: Asia/Shanghai
+      JAVA_TOOL_OPTIONS: -Xmx1g
+      SATOKEN_JWTSECRETKEY: ${SA_TOKEN_JWT_SECRET_KEY:?explicit JWT signing key required}
+      RUSTFS_ACCESS_KEY: ${RUSTFS_ACCESS_KEY:?required}
+      RUSTFS_SECRET_KEY: ${RUSTFS_SECRET_KEY:?required}
+      RUSTFS_BUCKET: ${RUSTFS_BUCKET:?required}
+      RUSTFS_ENDPOINT: ${RUSTFS_ENDPOINT:?required}
+      RUSTFS_INTERNAL_ENDPOINT: ${RUSTFS_INTERNAL_ENDPOINT:?required}
+      RUSTFS_CAPACITY_PATH: /storage-capacity
+      SPRING_DATASOURCE_DYNAMIC_DATASOURCE_MASTER_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:?required}
+      SPRING_DATASOURCE_DYNAMIC_DATASOURCE_MASTER_DRIVERCLASSNAME: org.postgresql.Driver
+      SPRING_DATASOURCE_DYNAMIC_DATASOURCE_MASTER_USERNAME: ${POSTGRES_USER:?required}
+      SPRING_DATASOURCE_DYNAMIC_DATASOURCE_MASTER_PASSWORD: ${POSTGRES_PASSWORD:?required}
+      SPRING_DATA_REDIS_HOST: redis
+      SPRING_DATA_REDIS_PORT: '6379'
+      SPRING_DATA_REDIS_PASSWORD: ${REDIS_PASSWORD:?required}
+    volumes:
+    - ./control-plane/ruoyi-admin.jar:/app/ruoyi-admin.jar:ro
+    - ./control-plane/easyshare-drive.yml:/app/easyshare-drive.yml:ro
+    - ${RUSTFS_CAPACITY_SOURCE:?required}:/storage-capacity:ro
+    command:
+    - java
+    - -jar
+    - /app/ruoyi-admin.jar
+    - --server.port=8090
+    - --captcha.enable=false
+    - --api-decrypt.enabled=false
+    - --spring.config.additional-location=file:/app/easyshare-drive.yml
+    ports:
+    - 127.0.0.1:${CONTROL_PORT:?required}:8090
+    restart: unless-stopped
+volumes:
+  ruoyi-pg-data: null
+  ruoyi-redis-data: null

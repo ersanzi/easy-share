@@ -68,12 +68,7 @@ func (client *Client) slowRequestRaw(ctx context.Context, method, path string, p
 	}
 	defer response.Body.Close()
 	if response.StatusCode >= 300 {
-		var apiError api.ErrorResponse
-		_ = json.NewDecoder(response.Body).Decode(&apiError)
-		if apiError.Message != "" {
-			return fmt.Errorf("%s", apiError.Message)
-		}
-		return fmt.Errorf("core 返回状态 %d", response.StatusCode)
+		return responseError(response)
 	}
 	if output == nil {
 		return nil
@@ -105,9 +100,7 @@ func (client *Client) do(ctx context.Context, httpClient *http.Client, method, p
 	}
 	defer response.Body.Close()
 	if response.StatusCode >= 300 {
-		var apiError api.ErrorResponse
-		_ = json.NewDecoder(response.Body).Decode(&apiError)
-		return fmt.Errorf("%s", apiError.Message)
+		return responseError(response)
 	}
 	if output != nil {
 		return json.NewDecoder(response.Body).Decode(output)

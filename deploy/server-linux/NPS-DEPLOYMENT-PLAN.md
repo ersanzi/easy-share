@@ -2,7 +2,7 @@
 
 ## 当前目标
 
-使用现有服务器做隔离试点，实际目录为 `/data/easyshare`。不保留 `/home` 入口，不重启或升级现有 Docker，不复用现有业务的数据库、Redis 或 RustFS。CentOS 7 的系统维护问题保留在正式上线验收中；容器化解决应用运行时依赖，不能替代宿主系统维护。
+使用现有服务器做试点，应用目录为 `/data/easyshare`，数据库和 Redis 保留独立。2026-12-07 已按用户要求复用 `/home/dataspace/service/docker-compose.yaml` 的 RustFS，清理 EasyShare 创建的 3 个 RustFS 容器和 6 个专属卷；应用使用独立 `easyshare` 桶及受限凭据。现场结果见[切换记录](../../docs/iterations/2026-12-07-复用既有RustFS.md)。CentOS 7 的宿主维护继续按正式上线验收处理。
 
 现场已核实 48 核、约 125GB 内存、约 1.7TB XFS 数据盘（已用约 66GB）。`/data` 已持久挂载，Docker 数据根是 `/data/docker_home`，项目卷也落在大盘。另有未挂载设备，未操作。
 
@@ -12,7 +12,7 @@
 | --- | --- | --- |
 | 账号、网盘、管理、插件与更新 API | `https://drive.zhizhou.sinenux.cn:11080` | `ruoyi:8090` |
 | 知识问答与听记 | `https://knowledge.zhizhou.sinenux.cn:11080` | `knowledge:8000` |
-| 签名后的对象上传下载 | `https://objects.zhizhou.sinenux.cn:11080` | `rustfs:9000` |
+| 签名后的对象上传下载 | `https://objects.zhizhou.sinenux.cn:11080` | `192.168.1.209:19000` |
 
 三条 DNS 已核验均为 `47.96.128.231`。NPS 已复用现有在线客户端 4，新规则 484 将 `11080 → 192.168.1.209:11080`，名称 `知舟 HTTPS`，开放且客户端在线。目标端口在新装前已核验空闲，当前由独立 TLS 入口监听。已有 SSH 11063 及其他业务映射未修改。
 
@@ -48,17 +48,17 @@ flowchart LR
 /data/easyshare-backups/         本机一致性备份，位于安装目录之外
 ```
 
-PG/Redis/RustFS 使用独立项目卷，物理位置在 `/data/docker_home`。复制安装目录本身不足以恢复这些卷，必须使用完整备份入口。容器日志限制大小与轮转；所有组件的镜像内容 ID、JAR 和源码快照 SHA-256 随发布记录。
+PG/Redis 使用独立项目卷，物理位置在 `/data/docker_home`。RustFS 由指定 Compose 管理，实际数据目录为 `/home/rustfs2/data`，控制面只读挂载以探测容量。仅复制安装目录不足以恢复数据，需完整备份入口；外部模式仅归档本产品桶。容器日志限制大小与轮转，运行镜像和发布正文保留摘要。
 
 工作区当前未提交，不允许 `git archive HEAD` 忽略修复后假装发布了新代码。本次使用明示 `workspace-snapshot` 的源码包和文件清单，保留真实 `git_head`，不把源码快照冒充 Git 提交。正式发布仍需用户明确要求后整理提交与双仓推送。
 
 ## 当前主机的运行方式
 
-`compose.container.yaml` 运行 PG、Redis、RustFS、Java 与知识服务。知识容器使用 Python 3.12 镜像、10001 非 root 账号、只读源码和可写持久状态；无需在 CentOS 7 安装新版 Python/systemd。宿主现有 Compose 1.29 可用于诊断，运维镜像带有兼容的 Docker CLI 与 Compose。
+`compose.external.container.yaml` 运行独立 PG、Redis、Java 与知识服务，RustFS 由原部署管理。知识容器使用 Python 3.12、10001 非 root 账号、只读源码和可写状态，无需在宿主安装新版 Python/systemd；运维镜像提供 Docker CLI 与 Compose。
 
 `easysharectl` 在短生命周期 root 运维容器中调用同一 `ops.py`；仅此工具挂载 Docker socket，业务服务不挂载。工具镜像固定内容 ID，不在每次运行时拉可变 tag。它复用排他锁、停写、完整备份、失败保留现场与空目标恢复机制。
 
-控制面 8090、知识 8000 和对象诊断 19000 仅监听回环；PG/Redis 和 RustFS 管理台不向宿主开放。TLS 入口独立运行并只绑定目标 LAN 地址的 11080。新装前检查端口、项目、已有卷与目录，禁止覆盖已有业务。
+控制面 8090、知识 8000 仅监听回环，PG/Redis 不向宿主开放。S3 与管理台沿用已有服务的 19000/19001 映射，客户端继续使用三域 HTTPS。TLS 入口独立运行并绑定 LAN 11080；切换保留原 Compose、域名和证书。
 
 镜像在开发侧构建/获取、记录摘要后离线投递。现场 Docker Hub 连通性未通过，PyPI 与 ACME 目录连通；因此不把目标机器能实时下载镜像当作部署前提。所有导入先核对 SHA-256 与 CPU 架构。
 
@@ -72,7 +72,7 @@ PG/Redis/RustFS 使用独立项目卷，物理位置在 `/data/docker_home`。�
 
 ## 备份、恢复与维护
 
-本机备份采用一个停写窗口：暂停知识、控制面、对象与 Redis，导出并关闭 PG，归档全部数据卷、知识持久状态、精确代码/引擎/依赖、配置、JAR 与 SQL。只有校验全部内容且服务按原状态恢复后才发布备份清单。失败目录保留，不能改名冒充成功。
+本机备份暂停本产品写入服务，临时对 `easyshare` 桶拒绝写入和删除，共享 RustFS 保持运行。格式 2 归档 PG/Redis、全部桶对象与元信息、知识状态、代码/依赖、配置/JAR/SQL；校验并解冻成功后才发布。旧格式 1 整卷备份继续可校验和恢复。外部逻辑备份要求桶从未启用 S3 版本化且无未完成分片，恢复必须指定另一个空桶，细节见部署 README。
 
 初期备份放 `/data/easyshare-backups`。这支持误操作、更新与应用故障恢复，不覆盖整个磁盘/机器损坏；正式使用前补异机副本。无 NAS 时先完成本机空目标恢复并记录 RPO/RTO，后续接收机使用同样的镜像工具验证备份。旧 `copy-backup` 的远端脚本要求 Python3，Docker-only 接收端使用运输后 `easysharectl verify-backup`，不能直接套用旧远端命令。
 
@@ -81,6 +81,8 @@ PG/Redis/RustFS 使用独立项目卷，物理位置在 `/data/docker_home`。�
 正式发布流程是接收候选包、校验、停旧写入、排空旧签名、迁移、启动并核验版本、端到端读回。备份/部署/恢复共享排他锁，不能同时运行。健康与备份状态使用现有 JSON/Prometheus 出口；服务恢复、证书到期、数据盘剩余和备份超期均须纳入运维。
 
 ## 验收与当前状态
+
+2026-12-07 最新状态：外部存储已切换，旧实例及停止的演练容器已清理；旧演练目录保留为离线记录，Compose 已退役。真实新正文公网读写、两平台更新包下载/摘要、共享桶备份与每日入口均通过，122 项部署回归通过。下列恢复与隔离栈描述是前期验收记录，当前对象存储及演练状态以[复用记录](../../docs/iterations/2026-12-07-复用既有RustFS.md)为准。
 
 - 已完成现场只读核实、大盘目录准备、DNS 解析核验。
 - 已实现并回归管理员三类模型配置、公开/内部存储端点分离、知识引擎发布与移机导入。

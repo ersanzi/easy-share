@@ -2,7 +2,7 @@ import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vu
 import { core } from '../services/core'
 import { useConfirm } from './useConfirm'
 import { taskCanRetry } from '../utils/tasks'
-import type { AuthUser, CoreSnapshot, TransferTask, Space, SpaceType, RetryActionState } from '../types/core'
+import type { AuthUser, CoreSnapshot, TransferTask, Space, SpaceType, RetryActionState, DeliveryMember, DeliveryPage, DeliveryRecord, DeliverySettings, DeliveryPreference, DeliveryProgress, CloudFile } from '../types/core'
 import { EventsOff, EventsOn, OnFileDrop, OnFileDropOff } from '../../wailsjs/runtime/runtime'
 
 const emptySnapshot = (): CoreSnapshot => ({
@@ -44,7 +44,10 @@ const retainTaskRows = (previous: TransferTask[], incoming: TransferTask[]) => {
   return tasks.length === previous.length && tasks.every((task, index) => task === previous[index]) ? previous : tasks
 }
 
-export function useEasyShare() {
+// 页面共用主窗口状态与监听；知识/听记切页不能重复注册拖放和重置账号态。
+let sharedState: ReturnType<typeof createEasyShare> | undefined
+export function useEasyShare() { return sharedState ??= createEasyShare() }
+function createEasyShare() {
   // Core 快照以不可变行替换；避免每次进度事件递归追踪整张任务表。
   const snapshot = shallowRef<CoreSnapshot>(emptySnapshot())
   const loading = ref(true)
@@ -267,6 +270,15 @@ export function useEasyShare() {
 
   const handleFilesDropped = async (_x: number, _y: number, paths: string[]) => {
     if (inactive() || !paths || !paths.length) return
+    if (currentUser.value.features?.drive && (memberPickerOpen.value || memberDragArmed.value || activeView.value === 'history')) {
+      const element = document.elementFromPoint?.(_x, _y)?.closest<HTMLElement>('[data-member-id]')
+      memberFiles.value = paths
+      if (element?.dataset.memberId && memberDirectory.value.some(member => member.userId === element.dataset.memberId)) {
+        await sendMemberFiles(element.dataset.memberId)
+      } else await openMemberPicker(paths)
+      memberDragArmed.value = false
+      return
+    }
     // 网盘页：拖入直接上传到云端
     if (activeView.value === 'cloud') {
       try {
@@ -404,6 +416,132 @@ export function useEasyShare() {
     void syncAuth().then(() => { if (!disposed) void refreshDriveSpaces() })
   }
 
+  // 成员收发状态集中在此处；后台 Go 服务负责传输与隐藏窗口时的提醒。
+  const memberDirectory = shallowRef<DeliveryMember[]>([])
+  const memberPickerOpen = ref(false)
+  const memberFiles = ref<string[]>([])
+  const memberSource = shallowRef<CloudFile | null>(null)
+  const memberDirectoryLoading = ref(false)
+  const memberSending = ref(false)
+  const memberError = ref('')
+  const memberHistory = shallowRef<DeliveryPage>({ items: [], nextCursor: '', outgoing: [] })
+  const memberHistoryLoading = ref(false)
+  const memberDirection = ref('all')
+  const memberKeyword = ref('')
+  const memberInbox = shallowRef<DeliveryRecord[]>([])
+  const memberPreferences = shallowRef<DeliveryPreference[]>([])
+  const memberSettings = ref<DeliverySettings>({ saveDir: '', receiveMode: 'ask', sound: true, notifications: true, quickSend: true, shortcut: /Mac/.test(navigator.platform) ? 'Alt' : 'Ctrl' })
+  const memberNotificationAllowed = ref<boolean | null>(null)
+  const memberProgress = shallowRef<Record<string, DeliveryProgress>>({})
+  const memberNotice = ref<DeliveryRecord | null>(null)
+  const memberNoticeText = ref('')
+  const memberBusy = ref('')
+  const memberDragArmed = ref(false)
+  let memberGeneration = 0, directoryRequest = 0, historyRequest = 0
+  const firstMemberReceipt = computed(() => memberSettings.value.receiveMode === 'ask' ? memberInbox.value.find(row => row.state === 'pending' && row.canDownload && !row.receiveMode && !['deferred', 'downloading', 'failed', 'saved', 'downloaded'].includes(row.localState)) ?? null : null)
+  const pendingMemberCount = computed(() => memberInbox.value.filter(row => row.state === 'pending' && row.canDownload).length)
+  const loadMemberDirectory = async (keyword = '') => {
+    const request = ++directoryRequest, generation = memberGeneration
+    memberDirectoryLoading.value = true; memberError.value = ''
+    try { const list = await core.memberList(keyword); if (!disposed && generation === memberGeneration && request === directoryRequest) memberDirectory.value = list ?? [] }
+    catch (e) { if (!disposed && generation === memberGeneration && request === directoryRequest) memberError.value = errorMessage(e) }
+    finally { if (!disposed && request === directoryRequest) memberDirectoryLoading.value = false }
+  }
+  const openMemberPicker = async (paths: string[] = []) => {
+    if (!currentUser.value.features?.drive) return
+    memberSource.value = null
+    memberFiles.value = paths; memberPickerOpen.value = true; memberError.value = ''
+    await loadMemberDirectory()
+  }
+  const openCloudMemberPicker = async (file: CloudFile) => {
+    if (!currentUser.value.features?.drive || typeof file.fileId !== 'string' || !/^\d+$/.test(file.fileId)) return
+    const version = Number(file.versionId ?? 0)
+    if (!Number.isSafeInteger(version) || version < 0) return
+    memberSource.value = file
+    memberFiles.value = [file.name]; memberPickerOpen.value = true; memberError.value = ''
+    await loadMemberDirectory()
+  }
+  const chooseMemberFiles = async () => {
+    try { const paths = await core.memberChooseFiles(); if (paths?.length) await openMemberPicker(paths) }
+    catch (e) { memberError.value = errorMessage(e) }
+  }
+  const sendMemberFiles = async (id: string) => {
+    const member = memberDirectory.value.find(item => item.userId === id)
+    if (!member || memberSending.value || !memberFiles.value.length) return
+    const generation = memberGeneration; memberSending.value = true; memberError.value = ''
+    try {
+      if (memberSource.value) {
+        const file = memberSource.value
+        await core.memberSendSource(member.userId, String(file.fileId), Number(file.versionId ?? 0), file.name, file.size)
+      } else await core.memberSend(member, memberFiles.value)
+      if (generation !== memberGeneration || disposed) return
+      memberNoticeText.value = `已加入发送队列，正在发送给${member.nickName || member.userName}`
+      memberPickerOpen.value = false; memberFiles.value = []; memberSource.value = null; void loadMemberHistory()
+    } catch (e) { if (generation === memberGeneration) memberError.value = errorMessage(e) }
+    finally { if (generation === memberGeneration) memberSending.value = false }
+  }
+  const loadMemberHistory = async (more = false) => {
+    if (!currentUser.value.features?.drive || typeof core.memberHistory !== 'function') return
+    const request = ++historyRequest, generation = memberGeneration
+    memberHistoryLoading.value = true; memberError.value = ''
+    try {
+      const page = await core.memberHistory(memberDirection.value, more ? memberHistory.value.nextCursor : '', memberKeyword.value)
+      if (disposed || generation !== memberGeneration || request !== historyRequest) return
+      memberHistory.value = { items: more ? [...memberHistory.value.items, ...(page.items ?? [])] : page.items ?? [], nextCursor: page.nextCursor ?? '', outgoing: page.outgoing ?? [], offlineMessage: page.offlineMessage ?? '' }
+    } catch (e) { if (generation === memberGeneration && request === historyRequest) memberError.value = errorMessage(e) }
+    finally { if (!disposed && request === historyRequest) memberHistoryLoading.value = false }
+  }
+  const refreshMemberInbox = async () => {
+    if (!currentUser.value.features?.drive || typeof core.memberInbox !== 'function') return
+    const generation = memberGeneration
+    try { const rows = await core.memberInbox(); if (!disposed && generation === memberGeneration) memberInbox.value = rows ?? [] }
+    catch (e) { if (generation === memberGeneration && activeView.value === 'history') memberError.value = errorMessage(e) }
+  }
+  const loadMemberSettings = async (raise = false) => {
+    if (!currentUser.value.features?.drive || typeof core.memberSettings !== 'function') return
+    const generation = memberGeneration
+    try {
+      const [settings, preferences, authorization] = await Promise.allSettled([core.memberSettings(), core.memberPreferences(), typeof core.memberNotificationAllowed === 'function' ? core.memberNotificationAllowed() : Promise.resolve(null)])
+      if (disposed || generation !== memberGeneration) return
+      if (settings.status === 'fulfilled') memberSettings.value = settings.value
+      if (preferences.status === 'fulfilled') memberPreferences.value = preferences.value ?? []
+      memberNotificationAllowed.value = authorization.status === 'fulfilled' ? authorization.value : null
+      if (settings.status === 'rejected') throw settings.reason
+      if (preferences.status === 'rejected') throw preferences.reason
+    } catch (e) { if (generation === memberGeneration) { memberError.value = errorMessage(e); if (raise) throw e } }
+  }
+  const memberOperation = async (id: string, operation: () => Promise<unknown>) => {
+    if (memberBusy.value) return false
+    const generation = memberGeneration; memberBusy.value = id; memberError.value = ''
+    try { await operation(); if (generation !== memberGeneration || disposed) return false; await Promise.all([refreshMemberInbox(), loadMemberHistory()]); return true }
+    catch (e) { if (generation === memberGeneration) memberError.value = errorMessage(e); return false }
+    finally { if (generation === memberGeneration) memberBusy.value = '' }
+  }
+  const downloadMemberFile = (id: string) => memberOperation(id, () => core.memberDownload(id))
+  const acceptFirstMember = async (row: DeliveryRecord, mode: 'manual' | 'auto') => {
+    await memberOperation(row.deliveryId, async () => { await core.memberSetPreference(row.senderId, mode); await core.memberDownload(row.deliveryId); await loadMemberSettings() })
+  }
+  const deferMemberFile = (id: string) => memberOperation(id, () => core.memberDefer(id))
+  const changeMemberRecord = (id: string, action: 'reject' | 'revoke') => memberOperation(id, () => core.memberAction(id, action))
+  const retryMemberSend = (id: string) => memberOperation(id, () => core.memberRetry(id))
+  const cancelMemberSend = (id: string) => memberOperation(id, () => core.memberCancel(id))
+  const filterMemberHistory = (direction: string) => { memberDirection.value = direction; void loadMemberHistory() }
+  const searchMemberHistory = (keyword: string) => { memberKeyword.value = keyword; void loadMemberHistory() }
+  const resetMemberState = () => {
+    ++memberGeneration; ++historyRequest; ++directoryRequest
+    memberDirectory.value = []; memberFiles.value = []; memberSource.value = null; memberPickerOpen.value = false; memberSending.value = false
+    memberInbox.value = []; memberHistory.value = { items: [], outgoing: [], nextCursor: '' }; memberPreferences.value = []
+    memberNotice.value = null; memberNoticeText.value = ''; memberError.value = ''; memberBusy.value = ''; memberProgress.value = {}
+    memberNotificationAllowed.value = null
+  }
+  watch(() => `${currentUser.value.loggedIn}:${currentUser.value.userId}:${currentUser.value.features?.drive}`, () => {
+    resetMemberState(); void loadMemberSettings(); void refreshMemberInbox()
+  })
+  const onMemberChanged = () => { void refreshMemberInbox(); if (activeView.value === 'history') void loadMemberHistory() }
+  const onMemberReceived = (row: DeliveryRecord) => { if (!currentUser.value.loggedIn || row.recipientId !== currentUser.value.userId) return; memberNotice.value = row; memberNoticeText.value = `${row.senderName}向你发送了《${row.fileName}》`; onMemberChanged() }
+  const onMemberCompleted = (row: DeliveryRecord) => { if (!currentUser.value.loggedIn || row.recipientId !== currentUser.value.userId) return; memberNotice.value = row; memberNoticeText.value = `《${row.fileName}》已下载`; onMemberChanged() }
+  const onMemberDrag = (event: DragEvent) => { const key = memberSettings.value.shortcut; memberDragArmed.value = memberSettings.value.quickSend && (key === 'Ctrl' ? event.ctrlKey : key === 'Alt' ? event.altKey : key === 'Shift' ? event.shiftKey : event.metaKey) }
+  const onMemberDragEnd = () => { memberDragArmed.value = false }
   onMounted(() => {
     disposed = false
     document.addEventListener('visibilitychange', handleVisibility)
@@ -416,6 +554,14 @@ export function useEasyShare() {
     EventsOn('auth:expired', handleAuthExpired)
     EventsOn('auth:user-updated', handleUserUpdated)
     EventsOn('auth:restored', handleAuthRestored)
+    EventsOn('delivery:changed', onMemberChanged)
+    EventsOn('delivery:received', onMemberReceived)
+    EventsOn('delivery:completed', onMemberCompleted)
+    EventsOn('delivery:open-picker', (input: { ownerId: string; paths: string[] }) => { if (input.ownerId === currentUser.value.userId) void openMemberPicker(input.paths) })
+    EventsOn('delivery:queued', (input: { ownerId: string; recipientName: string; fileCount: number }) => { if (input.ownerId === currentUser.value.userId) memberNoticeText.value = `正在发送 ${input.fileCount} 个文件给${input.recipientName}` })
+    EventsOn('delivery:progress', (progress: DeliveryProgress) => { memberProgress.value = { ...memberProgress.value, [progress.id]: progress } })
+    document.addEventListener('dragover', onMemberDrag)
+    document.addEventListener('dragend', onMemberDragEnd)
 
     void core.logDirectory()
       .then(path => { if (!disposed && path) logDirectory.value = path })
@@ -438,6 +584,10 @@ export function useEasyShare() {
   })
   onBeforeUnmount(() => {
     disposed = true
+    sharedState = undefined; resetMemberState()
+    for (const event of ['delivery:changed', 'delivery:received', 'delivery:completed', 'delivery:open-picker', 'delivery:progress', 'delivery:queued']) EventsOff(event)
+    document.removeEventListener('dragover', onMemberDrag)
+    document.removeEventListener('dragend', onMemberDragEnd)
     ++retryGeneration
     stopPolling()
     EventsOff('core-event')
@@ -454,6 +604,12 @@ export function useEasyShare() {
       ['pending', 'accepted', 'running', 'queued', 'paused', 'waiting_network'].includes(t.status)))
 
   return {
+    memberDirectory, memberPickerOpen, memberFiles, memberDirectoryLoading, memberSending, memberError, memberHistory,
+    memberHistoryLoading, memberDirection, memberInbox, memberSettings, memberPreferences, memberProgress, memberNotice, memberNotificationAllowed,
+    memberNoticeText, memberBusy, firstMemberReceipt, pendingMemberCount,
+    loadMemberDirectory, openMemberPicker, openCloudMemberPicker, chooseMemberFiles, sendMemberFiles, loadMemberHistory, refreshMemberInbox,
+    loadMemberSettings, downloadMemberFile, acceptFirstMember, deferMemberFile, changeMemberRecord, retryMemberSend,
+    cancelMemberSend, filterMemberHistory, searchMemberHistory,
     snapshot,
     loading,
     error,

@@ -741,6 +741,13 @@ export interface ManagedUserPage {
   rows: ManagedUser[]
 }
 
+export interface ManagedUserQuery {
+  pageNum: number
+  pageSize: number
+  keyword: string
+  status: '' | '0' | '1'
+}
+
 // 知识服务聚合统计（管理员汇总页；days 为观察窗口）
 export interface KnowledgeStats {
   days: number
@@ -903,3 +910,23 @@ export interface PluginUpdateNotice {
   name: string
   version: string
 }
+// 团队定向投递：身份使用字符串，正文键与签名地址只在桌面进程中存在。
+export interface DeliveryMember { userId: string; userName: string; nickName: string; deptName: string; avatar: string }
+export interface DeliveryRecord {
+  deliveryId: string; batchId: string; senderId: string; recipientId: string
+  senderName: string; recipientName: string; fileName: string; fileSize: number; contentMd5: string
+  state: 'pending' | 'downloaded' | 'rejected' | 'revoked'; createdAt: string; notifiedAt: string; completedAt: string
+  receiveMode: '' | 'manual' | 'auto' | 'blocked'; canDownload: boolean
+  localPath: string; localState: string; localError: string
+}
+export interface DeliveryOutgoing {
+  requestId: string; batchId: string; recipientId: string; recipientName: string; fileName: string
+  localPath: string; size: number; state: string; error: string; createdAt: string; attempts: number
+}
+export interface DeliveryPage { items: DeliveryRecord[]; nextCursor: string; outgoing: DeliveryOutgoing[]; offlineMessage?: string }
+export interface DeliveryPreference { senderId: string; senderName: string; mode: 'manual' | 'auto' | 'blocked' }
+export interface DeliverySettings {
+  saveDir: string; receiveMode: 'ask' | 'manual' | 'auto'; sound: boolean; notifications: boolean
+  quickSend: boolean; shortcut: 'Ctrl' | 'Alt' | 'Shift' | 'Command'
+}
+export interface DeliveryProgress { kind: 'send' | 'receive'; id: string; done: number; total: number }

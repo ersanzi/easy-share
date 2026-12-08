@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="zh-CN" class="member-native"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/member-quick.css"><title>发送给成员</title></head>
+<body class="member-native-body"><main class="member-native-ring" aria-label="拖放给团队成员"><div class="member-native-center"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6zM14 3v5h5M9 12h6M9 16h4"/></svg><strong id="member-native-count">拖到头像</strong><span id="member-native-hint">松手发送</span></div><div id="member-native-people"></div><p class="member-native-footer" id="member-native-footer">Tab 更多成员 · Esc 取消</p></main>
+<script>
+let memberConfig={members:[],nonce:0},memberPage=0;
+const memberPeople=document.getElementById('member-native-people');
+window.memberNativeConfig=function(config){memberConfig=config;memberPage=0;renderMembers()};
+window.memberNativePage=function(page){memberPage=page;renderMembers()};
+window.memberNativeHover=function(userId){document.querySelectorAll('.member-native-person').forEach(node=>node.classList.toggle('over',node.dataset.memberId===userId))};
+function renderMembers(){
+ const count=Math.max(1,Math.ceil(memberConfig.members.length/6));memberPage=((memberPage%count)+count)%count;
+ memberPeople.replaceChildren();const list=memberConfig.members.slice(memberPage*6,memberPage*6+6);
+ list.forEach((member,index)=>{const angle=-Math.PI/2+index*Math.PI*2/Math.max(list.length,1);const button=document.createElement('button');button.type='button';button.className='member-native-person';button.dataset.memberId=member.userId;button.style.setProperty('--orbit-x',Math.round(Math.cos(angle)*119)+'px');button.style.setProperty('--orbit-y',Math.round(Math.sin(angle)*113)+'px');
+ const avatar=document.createElement('span');avatar.className='member-avatar';avatar.textContent=Array.from(member.nickName||member.userName)[0]||'?';const name=document.createElement('span');name.className='member-native-name';name.textContent=member.nickName||member.userName;button.append(avatar,name);memberPeople.append(button)});
+ document.getElementById('member-native-hint').textContent=list.length?'松手发送':'正在读取成员…';document.getElementById('member-native-footer').textContent=count>1?'Tab 更多成员 · '+(memberPage+1)+'/'+count+' · Esc 取消':'Esc 取消';
+ if(window.chrome?.webview?.postMessage)chrome.webview.postMessage(JSON.stringify({type:'member-rendered',nonce:memberConfig.nonce,page:memberPage}));
+}
+const fileDrag=e=>Array.from(e.dataTransfer?.types||[]).includes('Files');
+document.addEventListener('dragover',e=>{e.preventDefault();document.querySelectorAll('.member-native-person.over').forEach(node=>node.classList.remove('over'));const target=e.target.closest('[data-member-id]');if(target&&fileDrag(e)){target.classList.add('over');e.dataTransfer.dropEffect='copy'}else if(e.dataTransfer)e.dataTransfer.dropEffect='none'});
+document.addEventListener('drop',e=>{e.preventDefault();const target=e.target.closest('[data-member-id]');if(!target||!fileDrag(e))return;const files=Array.from(e.dataTransfer.files);if(files.length&&window.chrome?.webview?.postMessageWithAdditionalObjects)chrome.webview.postMessageWithAdditionalObjects(JSON.stringify({type:'member-drop',recipient:target.dataset.memberId,nonce:memberConfig.nonce}),files)});
+document.addEventListener('dragleave',e=>{e.target.closest?.('[data-member-id]')?.classList.remove('over')});
+</script></body></html>

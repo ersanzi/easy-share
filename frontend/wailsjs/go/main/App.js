@@ -82,6 +82,10 @@ export function AdminPermissionRoles() {
   return window['go']['main']['App']['AdminPermissionRoles']();
 }
 
+export function AdminQueryUsers(arg1) {
+  return window['go']['main']['App']['AdminQueryUsers'](arg1);
+}
+
 export function AdminRegisterEnabled() {
   return window['go']['main']['App']['AdminRegisterEnabled']();
 }
@@ -318,6 +322,10 @@ export function KnowledgeAsk(arg1) {
   return window['go']['main']['App']['KnowledgeAsk'](arg1);
 }
 
+export function KnowledgeConnect() {
+  return window['go']['main']['App']['KnowledgeConnect']();
+}
+
 export function KnowledgeDocument(arg1, arg2) {
   return window['go']['main']['App']['KnowledgeDocument'](arg1, arg2);
 }
@@ -484,6 +492,82 @@ export function MeetingVoiceprintsGet() {
 
 export function MeetingsList(arg1) {
   return window['go']['main']['App']['MeetingsList'](arg1);
+}
+
+export function MemberAction(arg1, arg2) {
+  return window['go']['main']['App']['MemberAction'](arg1, arg2);
+}
+
+export function MemberCancel(arg1) {
+  return window['go']['main']['App']['MemberCancel'](arg1);
+}
+
+export function MemberChooseDirectory() {
+  return window['go']['main']['App']['MemberChooseDirectory']();
+}
+
+export function MemberChooseFiles() {
+  return window['go']['main']['App']['MemberChooseFiles']();
+}
+
+export function MemberDefer(arg1) {
+  return window['go']['main']['App']['MemberDefer'](arg1);
+}
+
+export function MemberDownload(arg1) {
+  return window['go']['main']['App']['MemberDownload'](arg1);
+}
+
+export function MemberHistory(arg1, arg2, arg3) {
+  return window['go']['main']['App']['MemberHistory'](arg1, arg2, arg3);
+}
+
+export function MemberInbox() {
+  return window['go']['main']['App']['MemberInbox']();
+}
+
+export function MemberList(arg1) {
+  return window['go']['main']['App']['MemberList'](arg1);
+}
+
+export function MemberNotificationAllowed() {
+  return window['go']['main']['App']['MemberNotificationAllowed']();
+}
+
+export function MemberOpenLocal(arg1, arg2) {
+  return window['go']['main']['App']['MemberOpenLocal'](arg1, arg2);
+}
+
+export function MemberPreferences() {
+  return window['go']['main']['App']['MemberPreferences']();
+}
+
+export function MemberRequestNotifications() {
+  return window['go']['main']['App']['MemberRequestNotifications']();
+}
+
+export function MemberRetry(arg1) {
+  return window['go']['main']['App']['MemberRetry'](arg1);
+}
+
+export function MemberSaveSettings(arg1) {
+  return window['go']['main']['App']['MemberSaveSettings'](arg1);
+}
+
+export function MemberSend(arg1, arg2) {
+  return window['go']['main']['App']['MemberSend'](arg1, arg2);
+}
+
+export function MemberSendSource(arg1, arg2, arg3, arg4, arg5) {
+  return window['go']['main']['App']['MemberSendSource'](arg1, arg2, arg3, arg4, arg5);
+}
+
+export function MemberSetPreference(arg1, arg2) {
+  return window['go']['main']['App']['MemberSetPreference'](arg1, arg2);
+}
+
+export function MemberSettings() {
+  return window['go']['main']['App']['MemberSettings']();
 }
 
 export function MySpaces() {

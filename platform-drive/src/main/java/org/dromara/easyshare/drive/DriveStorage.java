@@ -199,6 +199,15 @@ public class DriveStorage {
             .url().toExternalForm();
     }
 
+    /** 成员收发不把地址交给页面；一分钟下载窗口降低撤回后的旧签名存活时间。 */
+    public String presignDeliveryGetAt(String prefix, String relative) {
+        ensureReady();
+        String key = DriveKeys.keyAt(prefix, relative);
+        return presigner.presignGetObject(b -> b.signatureDuration(Duration.ofSeconds(60))
+            .getObjectRequest(r -> r.bucket(properties.getBucket()).key(key)))
+            .url().toExternalForm();
+    }
+
     /** 知识服务专用正文下载地址，仍按目录映射定位已发布内容。 */
     public String presignInternalGetAt(String prefix, String relative) {
         ensureReady();

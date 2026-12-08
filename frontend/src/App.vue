@@ -6,6 +6,11 @@ import AdminPanel from './components/AdminPanel.vue'
 import CloudPanel from './components/CloudPanel.vue'
 import ConfirmDialog from './components/ConfirmDialog.vue'
 import DevicePicker from './components/DevicePicker.vue'
+import MemberPicker from './components/MemberPicker.vue'
+import MemberReceiveDialog from './components/MemberReceiveDialog.vue'
+import MemberHistory from './components/MemberHistory.vue'
+import MemberNotification from './components/MemberNotification.vue'
+import { core } from './services/core'
 import KnowledgePanel from './components/KnowledgePanel.vue'
 import LoginView from './components/LoginView.vue'
 import MeetingsPanel from './components/MeetingsPanel.vue'
@@ -34,7 +39,7 @@ import {
 import { WindowMinimise, Quit, WindowToggleMaximise, WindowIsMaximised, EventsOn } from '../wailsjs/runtime/runtime'
 
 // 内置视图 + 动态插件视图（plugin:{id}）
-type BuiltinView = 'overview' | 'devices' | 'transfers' | 'cloud' | 'knowledge' | 'meetings' | 'admin' | 'plugins' | 'settings'
+type BuiltinView = 'overview' | 'devices' | 'transfers' | 'history' | 'cloud' | 'knowledge' | 'meetings' | 'admin' | 'plugins' | 'settings'
 type View = BuiltinView | `plugin:${string}`
 
 // ─── 三段式信息架构（对标 WPS / 钉钉：图标轨切产品域，上下文面板列域内入口）───
@@ -81,7 +86,7 @@ const openSection = (id: SectionId) => { view.value = sectionVisible(id) ? secti
 const initialView = (() => {
   if (typeof window === 'undefined') return 'overview'
   const scene = new URLSearchParams(window.location.search).get('scene') ?? ''
-  const views: View[] = ['overview', 'devices', 'transfers', 'cloud', 'knowledge', 'meetings', 'admin', 'plugins', 'settings']
+  const views: View[] = ['overview', 'devices', 'transfers', 'history', 'cloud', 'knowledge', 'meetings', 'admin', 'plugins', 'settings']
   return (views.includes(scene as View) ? scene : 'overview') as View
 })()
 
@@ -142,7 +147,7 @@ const toggleMaximise = async () => {
 onMounted(() => {
   void syncMaximised()
   stopPetNavigation = EventsOn('desktop:open-view', (target: string) => {
-    if (target === 'settings' || target === 'transfers') view.value = target
+    if (target === 'settings' || target === 'transfers' || target === 'history') view.value = target
   })
 })
 let stopPetNavigation: (() => void) | undefined
@@ -212,7 +217,11 @@ const relayRecentLabel = (task: TransferTask) => {
 
 
 // 同步当前页面到 composable，供拖拽路由判断（网盘页拖入直接上传）
-watch(view, value => { app.activeView.value = value })
+watch(view, value => { app.activeView.value = value; if (value === 'history') { void app.loadMemberHistory(); void app.refreshMemberInbox() } })
+const openMemberPath = async (id: string, folder = false) => {
+  try { await core.memberOpenLocal(id, folder) }
+  catch (e) { app.memberError.value = e instanceof Error ? e.message : String(e) }
+}
 // 「管理」入口：超管（RuoYi superadmin）或控制面下发的子管理员（任一管理范围档位：
 // dept / dept_children / specified / all）。子管理员进管理页只能看到权限矩阵，
 // 成员列表由控制面按范围档位裁剪，账号/空间等超管页由 AdminPanel 自己裁掉。
@@ -384,6 +393,9 @@ const avatarText = computed(() => {
       @confirm="settle(true)"
       @cancel="settle(false)"
     />
+    <MemberPicker v-if="app.memberPickerOpen.value" :files="app.memberFiles.value" :members="app.memberDirectory.value" :loading="app.memberDirectoryLoading.value" :sending="app.memberSending.value" :error="app.memberError.value" @pick="app.sendMemberFiles" @search="app.loadMemberDirectory" @choose="app.chooseMemberFiles" @cancel="app.memberPickerOpen.value = false" />
+    <MemberReceiveDialog v-if="app.firstMemberReceipt.value && !app.memberPickerOpen.value && !confirmState.open" :key="app.firstMemberReceipt.value.deliveryId" :record="app.firstMemberReceipt.value" :busy="!!app.memberBusy.value" :error="app.memberError.value" :save-dir="app.memberSettings.value.saveDir" @accept="app.acceptFirstMember(app.firstMemberReceipt.value!, $event)" @later="app.deferMemberFile(app.firstMemberReceipt.value!.deliveryId)" />
+    <MemberNotification :text="app.memberNoticeText.value" :record="app.memberNotice.value" :suppressed="!!app.firstMemberReceipt.value || app.memberPickerOpen.value || confirmState.open" @close="app.memberNoticeText.value = ''" @history="view = 'history'; app.memberNoticeText.value = ''" @folder="openMemberPath($event, true)" />
     <!-- 拖拽发送：设备选择浮层 -->
     <Transition v-bind="presenceMotion" name="es-dialog">
     <DevicePicker
@@ -470,6 +482,9 @@ const avatarText = computed(() => {
               任务中心
               <span class="nav-count">{{ app.snapshot.value.tasks.length }}</span>
             </button>
+            <button v-if="features.drive" :class="['nav-item', view === 'history' ? 'active' : '']" :aria-current="view === 'history' ? 'page' : undefined" type="button" @click="view = 'history'">
+              <svg viewBox="0 0 24 24"><path d="M5 4h14v16H5zM8 8h8M8 12h8M8 16h5"/></svg>历史记录<span v-if="app.pendingMemberCount.value" class="nav-count">{{ app.pendingMemberCount.value }}</span>
+            </button>
             <button v-if="canAdmin" :class="['nav-item', view === 'admin' ? 'active' : '']" :aria-current="view === 'admin' ? 'page' : undefined" type="button" @click="view = 'admin'">
               <svg viewBox="0 0 24 24"><path d="M12 3 4 6v5c0 4.6 3.2 8.8 8 10 4.8-1.2 8-5.4 8-10V6l-8-3Z"/><path d="m9 12 2 2 4-4"/></svg>
               管理后台
@@ -553,6 +568,7 @@ const avatarText = computed(() => {
 
         <!-- ═══ 管理页（超管或子管理员）═══ -->
         <AdminPanel v-else-if="view === 'admin' && canAdmin" />
+        <MemberHistory v-else-if="view === 'history' && features.drive" :page="app.memberHistory.value" :loading="app.memberHistoryLoading.value" :error="app.memberError.value" :direction="app.memberDirection.value" :user-id="app.currentUser.value.userId" :busy="app.memberBusy.value" :progress="app.memberProgress.value" @send="app.chooseMemberFiles" @filter="app.filterMemberHistory" @search="app.searchMemberHistory" @refresh="app.loadMemberHistory()" @more="app.loadMemberHistory(true)" @download="app.downloadMemberFile" @open="openMemberPath($event)" @folder="openMemberPath($event, true)" @action="app.changeMemberRecord" @retry="app.retryMemberSend" @cancel="app.cancelMemberSend" />
 
         <!-- ═══ 服务已退出 ═══ -->
         <div v-else-if="app.stopped.value" class="stopped-view" role="status">
@@ -798,6 +814,7 @@ const avatarText = computed(() => {
             @download="handleCloudDownload"
             @download-as="handleCloudDownloadAs"
             @delete="handleCloudDelete"
+            @member-send="app.openCloudMemberPicker"
           />
         </template>
       </section>

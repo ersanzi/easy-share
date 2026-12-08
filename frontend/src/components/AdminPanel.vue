@@ -1,16 +1,17 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { core } from '../services/core'
 import { presenceMotion, vContentMotion } from '../directives/contentMotion'
 import FileMemberEditor from './FileMemberEditor.vue'
 import PermissionGovernancePanel from './PermissionGovernancePanel.vue'
+import AdminMemberDirectoryControls from './AdminMemberDirectoryControls.vue'
 import { EventsOn } from '../../wailsjs/runtime/runtime'
 import { useConfirm } from '../composables/useConfirm'
-import { ADMIN_SCOPE_LABELS, QUOTA_UNLIMITED, QUOTA_UNSET, type AdminDept, type AdminMember, type AdminRole, type AdminSharedMember, type AuthUser, type Capacity, type FeatureFlags, type KnowledgeStats, type ManagedUser, type SharedFileEntry, type Space } from '../types/core'
+import { ADMIN_SCOPE_LABELS, QUOTA_UNLIMITED, QUOTA_UNSET, type AdminDept, type AdminMember, type AdminRole, type AdminSharedMember, type AuthUser, type Capacity, type FeatureFlags, type KnowledgeStats, type ManagedUser, type ManagedUserQuery, type SharedFileEntry, type Space } from '../types/core'
 
-type Tab = 'overview' | 'accounts' | 'spaces' | 'permissions' | 'governance'
+type Tab = 'overview' | 'accounts' | 'spaces' | 'permissions' | 'services' | 'governance'
 
-const tab = ref<Tab>('accounts')
+const tab = ref<Tab>('overview')
 const governanceVisited = ref(false)
 const governanceBusy = ref(false)
 const governanceIdentity = ref(0)
@@ -31,6 +32,10 @@ const isSuper = computed(() => currentUser.value?.isAdmin === true)
 const users = ref<ManagedUser[]>([])
 const total = ref(0)
 const loading = ref(false)
+const usersReady = ref(false)
+const usersError = ref('')
+const userQuery = ref<ManagedUserQuery>({ pageNum: 1, pageSize: 30, keyword: '', status: '' })
+let lastUserQuery = { ...userQuery.value }
 const busyId = ref('')
 const { confirm } = useConfirm()
 const message = ref('')
@@ -66,6 +71,8 @@ const deptReady = ref(false)
 const deptError = ref('')
 const sharedPermissionDraft = ref<Record<string, string>>({})
 const spacesLocked = computed(() => !!busyId.value || deptBusy.value || spacesLoading.value || !spacesReady.value)
+const personalLocked = computed(() => spacesLocked.value || loading.value || !usersReady.value)
+const directoryBusy = computed(() => loading.value || !!busyId.value || deptBusy.value || creating.value)
 const loadDepts = async () => {
   const request = ++deptRevision
   deptLoading.value = true; deptReady.value = false; deptError.value = ''
@@ -151,13 +158,17 @@ const loadOverview = async () => {
   const request = ++overviewRevision
   overviewLoading.value = true; overviewError.value = ''
   try {
-    const [stats, users] = await Promise.all([
+    const [stats, users] = await Promise.allSettled([
       core.adminKnowledgeStats(30),
       core.adminListUsers(1, 1),
     ])
     if (disposed || request !== overviewRevision) return
-    knowledgeStats.value = stats
-    userTotal.value = users?.total ?? null
+    knowledgeStats.value = stats.status === 'fulfilled' ? stats.value : null
+    userTotal.value = users.status === 'fulfilled' ? users.value?.total ?? null : null
+    const errors: string[] = []
+    if (stats.status === 'rejected') errors.push('知识统计暂不可用')
+    if (users.status === 'rejected') errors.push('成员统计暂不可用')
+    overviewError.value = errors.join('；')
   } catch (e) {
     if (!disposed && request === overviewRevision) { overviewError.value = e instanceof Error ? e.message : String(e); knowledgeStats.value = null; userTotal.value = null }
   } finally {
@@ -227,7 +238,7 @@ const saveSharedQuota = async () => {
 }
 
 const savePersonalQuota = async (user: ManagedUser) => {
-  if (spacesLocked.value) return
+  if (personalLocked.value) return
   const bytes = draftToBytes(quotaDraft.value[user.userId])
   if (bytes === null) {
     notify('容量请填非负数字', 'error')
@@ -254,7 +265,7 @@ const deptMemberRows = computed(() => sharedMembers.value.filter(m => m.memberTy
 
 // 显式选择后保存；撤销仅移除个人行，部门继承仍可能生效。
 const saveSharedPermission = async (user: ManagedUser) => {
-  if (spacesLocked.value) return
+  if (personalLocked.value) return
   const previous = userMemberRow(user.userId)?.permission ?? ''
   const next = sharedPermissionDraft.value[user.userId] ?? previous
   if (!['', 'read', 'write'].includes(next) || next === previous) return
@@ -324,20 +335,33 @@ const creating = ref(false)
 const createOpen = ref(false)
 const form = ref({ userName: '', nickName: '', password: '' })
 
-const load = async () => {
-  void loadOverview()
+const loadUserQuery = async (query: ManagedUserQuery = userQuery.value): Promise<void> => {
   const request = ++usersRevision
-  loading.value = true
+  const requested = { ...query }
+  lastUserQuery = requested
+  loading.value = true; usersReady.value = false; usersError.value = ''
   try {
-    const page = await core.adminListUsers(1, 100)
+    const page = await core.adminQueryUsers(requested)
     if (disposed || request !== usersRevision) return
+    const lastPage = Math.max(1, Math.ceil((page.total ?? 0) / requested.pageSize))
+    if (requested.pageNum > lastPage) return await loadUserQuery({ ...requested, pageNum: lastPage })
     users.value = page.rows ?? []
     total.value = page.total ?? 0
+    userQuery.value = requested; usersReady.value = true
+    if (!requested.keyword && !requested.status) userTotal.value = total.value
   } catch (e) {
-    fail(e)
+    if (!disposed && request === usersRevision) usersError.value = e instanceof Error ? e.message : String(e)
   } finally {
     if (!disposed && request === usersRevision) loading.value = false
   }
+}
+const load = () => { void loadOverview(); return loadUserQuery() }
+const retryUsers = () => loadUserQuery(lastUserQuery)
+const openUserSpaces = async (user: ManagedUser) => {
+  if (directoryBusy.value || !usersReady.value) return
+  const identity = identityRevision
+  await loadUserQuery({ ...userQuery.value, pageNum: 1, keyword: user.userName, status: '' })
+  if (!disposed && identity === identityRevision && usersReady.value) tab.value = 'spaces'
 }
 
 const loadRegisterSwitch = async () => {
@@ -495,18 +519,21 @@ const submitAiConfig = async () => {
 
 const submitCreate = async () => {
   if (creating.value) return
+  const identity = identityRevision
   creating.value = true
   try {
     await core.adminCreateUser(form.value.userName, form.value.nickName, form.value.password)
-    if (disposed) return
+    if (disposed || identity !== identityRevision) return
     notify(`账号 ${form.value.userName} 已创建`)
+    const createdUser = form.value.userName
     form.value = { userName: '', nickName: '', password: '' }
     createOpen.value = false
-    await load()
+    void loadOverview()
+    await loadUserQuery({ ...userQuery.value, pageNum: 1, keyword: createdUser, status: '' })
   } catch (e) {
-    fail(e)
+    if (identity === identityRevision) fail(e)
   } finally {
-    creating.value = false
+    if (identity === identityRevision) creating.value = false
   }
 }
 
@@ -539,7 +566,7 @@ const removeUser = async (user: ManagedUser) => {
 }
 
 const canSubmit = computed(() =>
-  form.value.userName.trim().length > 0 && form.value.password.length > 0)
+    form.value.userName.trim().length > 0 && form.value.password.length >= 5 && form.value.password.length <= 30)
 
 const initial = (user: ManagedUser) => {
   const name = user.nickName || user.userName || ''
@@ -558,6 +585,7 @@ const initialize = async () => {
   } catch (e) { if (!disposed && request === identityRevision) identityError.value = e instanceof Error ? e.message : String(e); return }
   finally { if (!disposed && request === identityRevision) identityLoading.value = false }
   if (isSuper.value) {
+    void loadOverview()
     void load()
     void loadRegisterSwitch()
     void loadServiceConfig()
@@ -581,7 +609,11 @@ const invalidateIdentity = () => {
   ++aiRevision; aiReady.value = false; aiApiKey.value = ''; embeddingApiKey.value = ''; rerankApiKey.value = ''; aiPush.value = ''
   ++spacesRevision; ++permissionRevision; ++rolesRevision; ++filesRevision; ++usersRevision; ++deptRevision; ++overviewRevision
   currentUser.value = null; governanceVisited.value = false; governanceBusy.value = false
-  identityLoading.value = true; message.value = ''; tab.value = 'accounts'
+  identityLoading.value = true; message.value = ''; tab.value = 'overview'
+  usersReady.value = false; usersError.value = ''; users.value = []
+  userQuery.value = { pageNum: 1, pageSize: 30, keyword: '', status: '' }
+  lastUserQuery = { ...userQuery.value }
+  creating.value = false; createOpen.value = false; form.value = { userName: '', nickName: '', password: '' }
 }
 onMounted(() => {
   for (const event of ['auth:restored', 'auth:user-updated']) stopIdentityEvents.push(EventsOn(event, () => { invalidateIdentity(); void initialize() }))
@@ -607,6 +639,20 @@ interface PermissionRow {
   dirty: boolean
 }
 const permissionRows = ref<PermissionRow[]>([])
+const permissionQuery = ref<ManagedUserQuery>({ pageNum: 1, pageSize: 30, keyword: '', status: '' })
+const matchingPermissionRows = computed(() => {
+  const term = permissionQuery.value.keyword.trim().toLowerCase(), state = permissionQuery.value.status
+  return permissionRows.value.filter(row => (!state || row.member.status === state) &&
+    `${row.member.nickName} ${row.member.userName} ${row.member.deptName}`.toLowerCase().includes(term))
+})
+const visiblePermissionRows = computed(() => {
+  const query = permissionQuery.value, start = (query.pageNum - 1) * query.pageSize
+  return matchingPermissionRows.value.slice(start, start + query.pageSize)
+})
+watch(() => matchingPermissionRows.value.length, count => {
+  const lastPage = Math.max(1, Math.ceil(count / permissionQuery.value.pageSize))
+  if (permissionQuery.value.pageNum > lastPage) permissionQuery.value = { ...permissionQuery.value, pageNum: lastPage }
+})
 const permissionLoading = ref(false)
 const permissionReady = ref(false)
 const permissionError = ref('')
@@ -811,12 +857,12 @@ const roleSummary = (role: AdminRole) => {
 </script>
 
 <template>
-  <div class="admin-panel" @click="roleMenu = ''">
-    <header class="workspace-header">
+  <div class="admin-panel admin-workspace" @click="roleMenu = ''">
+    <header class="workspace-header admin-workspace-head">
       <div>
         <span class="section-label">管理</span>
-        <h1>账号与空间</h1>
-        <p>{{ isSuper ? '开设账号、分配空间大小，控制共享空间的访问权限。' : '管理授权范围内成员的功能权限。' }}</p>
+        <h1>管理后台</h1>
+        <p>{{ isSuper ? '成员、文件权限和公司知识能力' : '管理授权范围内的成员与权限' }}</p>
       </div>
       <div class="admin-tabs" role="tablist" aria-label="管理功能" @keydown="tabKey">
         <button
@@ -830,7 +876,7 @@ const roleSummary = (role: AdminRole) => {
           :class="['admin-tab', tab === 'accounts' ? 'active' : '']"
           type="button" role="tab" :disabled="governanceBusy || memberFileBusy || !!permissionBusy || roleBusy || deptBusy || !!busyId" :aria-selected="tab === 'accounts'" :tabindex="tab === 'accounts' ? 0 : -1"
           @click="tab = 'accounts'"
-        >账号</button>
+        >成员</button>
         <button
           v-if="isSuper"
           :class="['admin-tab', tab === 'spaces' ? 'active' : '']"
@@ -842,9 +888,12 @@ const roleSummary = (role: AdminRole) => {
           type="button" role="tab" :disabled="governanceBusy || memberFileBusy || !!permissionBusy || roleBusy || deptBusy || !!busyId" :aria-selected="tab === 'permissions'" :tabindex="tab === 'permissions' ? 0 : -1"
           @click="openPermissions"
         >权限</button>
+        <button v-if="isSuper" :class="['admin-tab', tab === 'services' ? 'active' : '']" type="button" role="tab"
+          :disabled="governanceBusy || memberFileBusy || !!permissionBusy || roleBusy || deptBusy || !!busyId"
+          :aria-selected="tab === 'services'" :tabindex="tab === 'services' ? 0 : -1" @click="tab = 'services'">知识与 AI</button>
         <button :class="['admin-tab', tab === 'governance' ? 'active' : '']" type="button" role="tab"
           :disabled="governanceBusy || memberFileBusy || !!permissionBusy || roleBusy || deptBusy || !!busyId"
-          :aria-selected="tab === 'governance'" :tabindex="tab === 'governance' ? 0 : -1" @click="openGovernance">治理</button>
+          :aria-selected="tab === 'governance'" :tabindex="tab === 'governance' ? 0 : -1" @click="openGovernance">安全与审计</button>
       </div>
     </header>
 
@@ -857,54 +906,66 @@ const roleSummary = (role: AdminRole) => {
     <Transition v-bind="presenceMotion" name="es-content">
     <div v-if="identityLoading" key="identity-loading" role="status">正在确认管理权限…</div>
     <div v-else-if="identityError" key="identity-error" role="alert">{{ identityError }} <button class="text-button" type="button" @click="initialize">重试</button></div>
-    <div v-else-if="tab === 'overview'" key="overview" class="admin-panel" role="tabpanel" aria-label="概览">
+    <div v-else-if="tab === 'overview'" key="overview" class="admin-section admin-overview" role="tabpanel" aria-label="概览">
+      <div class="admin-quick-actions" aria-label="常用管理操作">
+        <button type="button" @click="tab = 'accounts'; createOpen = true"><span class="admin-action-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3 20v-2a6 6 0 0 1 12 0v2M19 9v6M16 12h6"/></svg></span><span><strong>添加团队成员</strong><span>开设账号，邀请同事使用</span></span><span aria-hidden="true">→</span></button>
+        <button type="button" @click="tab = 'permissions'; loadPermissions(); loadRoles()"><span class="admin-action-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 8 4v6c0 5-8 8-8 8S4 18 4 13V7zM8 12l3 3 5-6"/></svg></span><span><strong>设置成员权限</strong><span>决定谁能使用哪些功能</span></span><span aria-hidden="true">→</span></button>
+        <button type="button" @click="tab = 'spaces'"><span class="admin-action-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M16 7h2M16 16h2"/></svg></span><span><strong>分配文件空间</strong><span>个人容量与团队共享</span></span><span aria-hidden="true">→</span></button>
+        <button type="button" @click="tab = 'services'"><span class="admin-action-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h7l1 2 1-2h7v16h-7l-1 2-1-2H4zM12 6v14M7 9h2M15 9h2"/></svg></span><span><strong>配置知识与 AI</strong><span>让成员直接提问和检索</span></span><span aria-hidden="true">→</span></button>
+      </div>
       <div class="overview-grid">
         <div class="overview-card">
-          <span class="overview-label">账号总数</span>
+          <span class="overview-label">团队成员</span>
           <strong v-content-motion="userTotal">{{ userTotal ?? '—' }}</strong>
-          <span class="overview-sub">管理页可开设与配额管理</span>
+          <button class="text-button overview-sub" type="button" @click="tab = 'accounts'">管理成员 →</button>
         </div>
         <div class="overview-card">
-          <span class="overview-label">近 30 天查询</span>
+          <span class="overview-label">知识查询 · 近 30 天</span>
           <strong>{{ knowledgeStats?.recent_queries ?? '—' }}</strong>
           <span class="overview-sub">累计 {{ knowledgeStats?.total_queries ?? '—' }} 次 · 盲区 {{ knowledgeStats?.blind_spot_count ?? '—' }} 次</span>
         </div>
         <div class="overview-card">
           <span class="overview-label">知识文档</span>
           <strong>{{ knowledgeStats?.documents ?? '—' }}</strong>
-          <span class="overview-sub">LLM {{ !knowledgeStats ? '尚未确认' : knowledgeStats.llm === 'configured' ? '已配置' : '未配置' }}</span>
+          <span class="overview-sub">{{ !knowledgeStats ? '等待知识服务响应' : knowledgeStats.llm === 'configured' ? '问答能力已配置' : '等待配置问答模型' }}</span>
         </div>
         <div class="overview-card">
-          <span class="overview-label">生成质量</span>
+          <span class="overview-label">答案依据评分</span>
           <strong>{{ knowledgeStats?.generation?.avg_faithfulness != null ? knowledgeStats.generation.avg_faithfulness : '—' }}</strong>
-          <span class="overview-sub">平均忠实度 · 生成 {{ knowledgeStats?.generation?.total ?? 0 }} 次</span>
+          <span class="overview-sub">已生成 {{ knowledgeStats?.generation?.total ?? '—' }} 次回答</span>
         </div>
         <div class="overview-card">
           <span class="overview-label">共享空间用量</span>
-          <strong>{{ formatBytes(sharedSpace?.usedBytes ?? 0) }}</strong>
-          <span class="overview-sub">配额 {{ formatBytes(sharedSpace?.quotaBytes ?? 0) }}</span>
+          <strong>{{ sharedSpace ? formatBytes(sharedSpace.usedBytes) : '—' }}</strong>
+          <span class="overview-sub">{{ sharedSpace ? `容量 ${formatBytes(sharedSpace.quotaBytes)}` : '等待分配共享空间' }}</span>
         </div>
         <div class="overview-card" :class="{ warn: overcommitted }">
           <span class="overview-label">容量承诺</span>
-          <strong>{{ formatBytes(capacity?.committedBytes ?? 0) }}</strong>
-          <span class="overview-sub">{{ overcommitted ? '⚠ 已超物理容量' : `物理可用 ${formatBytes(capacity?.usableBytes ?? 0)}` }}</span>
+          <strong>{{ capacity ? formatBytes(capacity.committedBytes) : '—' }}</strong>
+          <span class="overview-sub">{{ overcommitted ? '已超过存储总容量' : capacity ? `可分配 ${formatBytes(capacity.usableBytes)}` : '等待读取容量' }}</span>
         </div>
       </div>
+      <section class="admin-readiness" aria-labelledby="admin-readiness-title"><header><h2 id="admin-readiness-title">团队使用准备</h2><span>从配置到日常使用</span></header>
+        <div><span class="admin-readiness-dot" :class="{ ready: users.length > 1 }" /><span><strong>成员身份</strong><span>{{ userTotal == null ? '正在读取团队成员' : userTotal > 1 ? `已有 ${userTotal} 位成员，可继续添加或管理` : '先为同事开设账号，再分配使用权限' }}</span></span><button class="text-button" type="button" @click="tab = 'accounts'">管理成员</button></div>
+        <div><span class="admin-readiness-dot" :class="{ ready: spacesReady && spaces.some(space => space.quotaBytes !== 0) }" /><span><strong>文件空间与收发</strong><span>成员开通网盘后，可定向收发文件；共享文件沿用下载权限。</span></span><button class="text-button" type="button" @click="tab = 'spaces'">配置空间</button></div>
+        <div><span class="admin-readiness-dot" :class="{ ready: serviceReady && !!serviceKnowledgeUrl }" /><span><strong>公司知识库</strong><span>{{ serviceReady && serviceKnowledgeUrl ? '成员沿用客户端账号，直接进入知识库' : '登记公司知识服务，成员无需重复登录' }}</span></span><button class="text-button" type="button" @click="tab = 'services'">查看配置</button></div>
+        <div><span class="admin-readiness-dot" :class="{ ready: aiReady && !!ai.llmModel }" /><span><strong>问答与文档搜索</strong><span>{{ aiReady && ai.llmModel ? `问答模型 ${ai.llmModel}` : '填写公司提供的模型信息，启用问答和搜索能力' }}</span></span><button class="text-button" type="button" @click="tab = 'services'">设置能力</button></div>
+      </section>
       <p v-if="overviewLoading" class="setting-hint" role="status">加载中…</p>
       <p v-if="overviewError" role="alert">统计读取失败：{{ overviewError }} <button class="text-button" type="button" @click="loadOverview">重试</button></p>
       <p class="setting-hint">
         统计窗口 30 天，数据来自知识服务查询日志与控制面容量聚合。高频引用文档与盲区明细见知识驾驶舱。
       </p>
     </div>
-    <div v-else-if="tab === 'accounts'" key="accounts" class="admin-panel" role="tabpanel" aria-label="账号">
+    <div v-else-if="tab === 'accounts'" key="accounts" class="admin-section" role="tabpanel" aria-label="成员">
       <section class="card">
         <header class="card-header">
           <div>
             <span class="section-label">成员</span>
-            <h2 v-content-motion="total">{{ total }} 个账号</h2>
+            <h2 v-content-motion="userTotal">{{ userTotal ?? total }} 位团队成员</h2>
           </div>
           <div class="card-actions">
-            <button class="secondary-button compact" type="button" :disabled="loading" @click="load">
+            <button class="secondary-button compact" type="button" :disabled="directoryBusy" @click="load">
               <svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-3-6.7M21 4v5h-5"/></svg>
               刷新
             </button>
@@ -914,6 +975,8 @@ const roleSummary = (role: AdminRole) => {
             </button>
           </div>
         </header>
+
+        <AdminMemberDirectoryControls :query="userQuery" :total="usersReady ? total : 0" :busy="directoryBusy" @query="loadUserQuery" />
 
         <!-- 新建表单：就地展开，不弹窗，避免遮住列表 -->
         <Transition v-bind="presenceMotion" name="es-disclosure"><form v-if="createOpen" class="admin-create" @submit.prevent="submitCreate">
@@ -927,7 +990,7 @@ const roleSummary = (role: AdminRole) => {
           </label>
           <label class="admin-field">
             <span>初始密码</span>
-            <input v-model="form.password" :disabled="creating" class="setting-input" type="password" autocomplete="new-password" placeholder="告知该成员后请其自行修改" />
+            <input v-model="form.password" :disabled="creating" class="setting-input" type="password" minlength="5" maxlength="30" autocomplete="new-password" placeholder="5～30 个字符，成员首次登录后可修改" />
           </label>
           <div class="admin-create-actions">
             <button class="secondary-button compact" type="button" :disabled="creating" @click="createOpen = false">取消</button>
@@ -937,8 +1000,10 @@ const roleSummary = (role: AdminRole) => {
           </div>
         </form></Transition>
 
-        <div v-if="loading && !users.length" class="admin-empty">正在读取账号…</div>
-        <ul v-else class="admin-list">
+        <div v-if="usersError" class="admin-directory-error" role="alert">成员列表读取失败：{{ usersError }} <button class="text-button" type="button" @click="retryUsers">重试</button></div>
+        <div v-else-if="loading" class="admin-empty">正在读取成员…</div>
+        <div v-else-if="usersReady && !users.length" class="admin-empty">没有符合条件的成员，请调整姓名、账号或状态筛选。</div>
+        <ul v-else-if="usersReady" class="admin-list" role="list">
           <li v-for="user in users" :key="user.userId" class="admin-row">
             <span class="admin-avatar">{{ initial(user) }}</span>
             <div class="admin-identity">
@@ -958,10 +1023,11 @@ const roleSummary = (role: AdminRole) => {
               {{ user.status === '0' ? '正常' : '已停用' }}
             </span>
             <div class="admin-row-actions">
-              <button class="secondary-button compact" type="button" :disabled="!!busyId || spacesLoading" @click="toggleStatus(user)">
+              <button class="secondary-button compact" type="button" :disabled="directoryBusy || spacesLoading" @click="openUserSpaces(user)">设置空间</button>
+              <button class="secondary-button compact" type="button" :disabled="directoryBusy || spacesLoading" @click="toggleStatus(user)">
                 {{ user.status === '0' ? '停用' : '启用' }}
               </button>
-              <button class="secondary-button compact danger" type="button" :disabled="!!busyId || spacesLoading" @click="removeUser(user)">
+              <button class="secondary-button compact danger" type="button" :disabled="directoryBusy || spacesLoading" @click="removeUser(user)">
                 删除
               </button>
             </div>
@@ -984,19 +1050,19 @@ const roleSummary = (role: AdminRole) => {
         </button>
       </section>
 
+    </div>
+    <div v-else-if="tab === 'services'" key="services" class="admin-section admin-knowledge-settings" role="tabpanel" aria-label="知识与 AI">
       <section class="card">
         <header class="card-header">
           <div>
             <span class="section-label">服务配置</span>
-            <h2>租户服务地址</h2>
+            <h2>公司知识库</h2>
           </div>
         </header>
         <div class="setting-row">
           <label class="setting-label" for="svcKnowledgeUrl">知识服务地址</label>
           <p class="setting-hint">
-            同事「知识」页登录后自动使用该地址，免手填（当前展示：{{
-              serviceSource === 'registry' ? '已登记' : '未登记，同主机推导值'
-            }}）。清空保存即恢复推导（同主机 :8000）。
+            填写公司知识服务的地址。成员登录 EasyShare 后自动连接，无需再输入一套知识账号。
           </p>
           <div class="admin-service-row">
             <input
@@ -1019,7 +1085,7 @@ const roleSummary = (role: AdminRole) => {
         <header class="card-header">
           <div>
             <span class="section-label">AI 能力</span>
-            <h2 id="adminAiHeading">模型服务与会议听记</h2>
+            <h2 id="adminAiHeading">问答、文档搜索与会议听记</h2>
           </div>
         </header>
         <p class="setting-hint">
@@ -1130,7 +1196,7 @@ const roleSummary = (role: AdminRole) => {
     </div>
 
     <!-- ═══ 空间 ═══ -->
-    <div v-else-if="tab === 'spaces'" key="spaces" class="admin-panel" role="tabpanel" aria-label="空间">
+    <div v-else-if="tab === 'spaces'" key="spaces" class="admin-section" role="tabpanel" aria-label="空间">
       <p v-if="spacesError" role="alert">空间权限读取失败：{{ spacesError }}，请刷新后继续编辑。</p>
       <!--
         容量总览。逐空间配额看不出「承诺总量是否超过物理磁盘」——
@@ -1252,11 +1318,15 @@ const roleSummary = (role: AdminRole) => {
         <header class="card-header">
           <div>
             <span class="section-label">个人空间</span>
-            <h2>逐账号分配</h2>
+            <h2>为成员分配容量</h2>
           </div>
         </header>
+        <AdminMemberDirectoryControls :query="userQuery" :total="usersReady ? total : 0" :busy="directoryBusy || spacesLocked" @query="loadUserQuery" />
+        <div v-if="usersError" class="admin-directory-error" role="alert">成员列表读取失败：{{ usersError }} <button class="text-button" type="button" @click="retryUsers">重试</button></div>
+        <div v-else-if="loading" class="admin-empty">正在读取成员…</div>
+        <div v-else-if="usersReady && !users.length" class="admin-empty">没有符合条件的成员，请调整筛选。</div>
         <div v-if="spacesLoading && !spaces.length" class="admin-empty">正在读取空间…</div>
-        <ul v-else class="admin-list">
+        <ul v-else-if="usersReady" class="admin-list" role="list">
           <li v-for="user in users" :key="user.userId" class="admin-row space-row">
             <span class="admin-avatar">{{ initial(user) }}</span>
             <div class="admin-identity">
@@ -1266,7 +1336,7 @@ const roleSummary = (role: AdminRole) => {
 
             <div class="admin-quota-input compact">
               <input
-                v-model="quotaDraft[user.userId]" :disabled="spacesLocked"
+                v-model="quotaDraft[user.userId]" :disabled="personalLocked"
                 class="setting-input" type="number" min="0" step="0.5" placeholder="未分配"
                 @keyup.enter="savePersonalQuota(user)"
               />
@@ -1287,17 +1357,17 @@ const roleSummary = (role: AdminRole) => {
 
             <div class="role-field">
               <label :for="'shared-permission-' + user.userId">个人显式授权 · 当前{{ permissionLabel(user.userId) }}</label>
-              <select :id="'shared-permission-' + user.userId" class="admin-perm" :disabled="spacesLocked" :value="sharedPermissionDraft[user.userId] ?? userMemberRow(user.userId)?.permission ?? ''" @change="sharedPermissionDraft[user.userId] = ($event.target as HTMLSelectElement).value">
+              <select :id="'shared-permission-' + user.userId" class="admin-perm" :disabled="personalLocked" :value="sharedPermissionDraft[user.userId] ?? userMemberRow(user.userId)?.permission ?? ''" @change="sharedPermissionDraft[user.userId] = ($event.target as HTMLSelectElement).value">
                 <option value="">未单独授权（保留部门继承）</option><option value="read">只读</option><option value="write">读写</option>
               </select>
-              <button data-testid="save-shared-permission" class="secondary-button compact" type="button" :disabled="spacesLocked || (sharedPermissionDraft[user.userId] ?? '') === (userMemberRow(user.userId)?.permission ?? '')" @click="saveSharedPermission(user)">保存授权</button>
+              <button data-testid="save-shared-permission" class="secondary-button compact" type="button" :disabled="personalLocked || (sharedPermissionDraft[user.userId] ?? '') === (userMemberRow(user.userId)?.permission ?? '')" @click="saveSharedPermission(user)">保存授权</button>
               <span class="setting-hint">实际权限需合并部门继承与功能开关，以控制面裁决为准。</span>
             </div>
 
             <div class="admin-row-actions">
               <button
                 class="primary-button compact" type="button"
-                :disabled="spacesLocked" @click="savePersonalQuota(user)"
+                :disabled="personalLocked" @click="savePersonalQuota(user)"
               >{{ busyId === user.userId ? '保存中…' : '保存' }}</button>
             </div>
           </li>
@@ -1340,7 +1410,7 @@ const roleSummary = (role: AdminRole) => {
     </div>
 
     <!-- ═══ 权限：角色组 + 成员矩阵 ═══ -->
-    <div v-else-if="tab === 'permissions'" key="permissions" class="admin-panel" role="tabpanel" aria-label="权限">
+    <div v-else-if="tab === 'permissions'" key="permissions" class="admin-section" role="tabpanel" aria-label="权限">
       <section v-if="isSuper" class="card">
         <header class="card-header">
           <div>
@@ -1449,13 +1519,15 @@ const roleSummary = (role: AdminRole) => {
         <p v-else-if="permissionError" key="error" role="alert">权限读取失败：{{ permissionError }}，请刷新重试。</p>
         <div v-else-if="permissionReady && !permissionRows.length" class="admin-empty">本范围内暂无成员。</div>
         <div v-else-if="permissionReady" key="members" class="perm-table">
+          <AdminMemberDirectoryControls :query="permissionQuery" :total="matchingPermissionRows.length" :busy="permissionLocked" @query="permissionQuery = $event" />
           <div class="perm-row perm-head" aria-hidden="true">
             <span>成员</span>
             <span>角色</span>
             <span v-for="f in featureLabels" :key="f.key">{{ f.label }}</span>
             <span></span>
           </div>
-          <div v-for="row in permissionRows" :key="row.member.userId" class="perm-row" role="group" :aria-label="(row.member.nickName || row.member.userName) + '的功能权限'">
+          <div v-if="!matchingPermissionRows.length" class="admin-empty">没有符合条件的成员，请调整筛选。</div>
+          <div v-for="row in visiblePermissionRows" :key="row.member.userId" class="perm-row" role="group" :aria-label="(row.member.nickName || row.member.userName) + '的功能权限'">
             <div class="perm-user">
               <strong>
                 {{ row.member.nickName || row.member.userName }}

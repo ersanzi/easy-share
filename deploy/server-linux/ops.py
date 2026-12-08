@@ -135,6 +135,28 @@ def validate_jwt_signing_key(value):
             'generate with secrets.token_hex(32), then explicitly recreate ruoyi for a rotation')
 
 
+def storage_mode(values):
+    mode = values.get('STORAGE_MODE', values.get('storage_mode', 'managed'))
+    require(mode in ('managed', 'external'), 'Invalid STORAGE_MODE; use managed or external')
+    return mode
+
+
+def owned_services(values):
+    return [service for service in SERVICES if service != 'rustfs' or storage_mode(values) == 'managed']
+
+
+def backup_files(mode):
+    return (BACKUP_FILES - {'rustfs.tar'}) | {'objects.tar'} if mode == 'external' else BACKUP_FILES
+
+
+def internal_s3_origin(value):
+    parsed = urlsplit(value)
+    require(parsed.scheme in ('http', 'https') and parsed.hostname and not parsed.username and not parsed.password
+            and parsed.path in ('', '/') and not parsed.query and not parsed.fragment,
+            'RUSTFS_INTERNAL_ENDPOINT must be an explicit internal HTTP(S) origin')
+    return value.rstrip('/')
+
+
 def configuration(root):
     cp = root / 'control-plane'
     values = read_env(cp / 'rustfs.env')
@@ -162,6 +184,16 @@ def configuration(root):
     require(re.fullmatch(r'[a-z0-9][a-z0-9_-]{0,47}', values['COMPOSE_PROJECT_NAME']), 'Invalid Compose project name')
     values.setdefault('KNOWLEDGE_RUNTIME', 'systemd')
     values.setdefault('S3_PORT', '9000')
+    values.setdefault('STORAGE_MODE', 'managed')
+    if storage_mode(values) == 'external':
+        require(values.get('RUSTFS_INTERNAL_ENDPOINT'), 'External storage requires RUSTFS_INTERNAL_ENDPOINT')
+        internal_s3_origin(values['RUSTFS_INTERNAL_ENDPOINT'])
+        require(re.fullmatch(r'/[A-Za-z0-9_./-]+', values.get('RUSTFS_CAPACITY_SOURCE', '')),
+                'External same-host storage requires its actual RUSTFS_CAPACITY_SOURCE directory')
+        for name in ['compose.yaml', 'image-lock.yaml']:
+            path = root / name
+            require(not path.is_file() or not re.search(r'(?m)^\s{2,}rustfs\s*:', path.read_text(encoding='utf-8-sig')),
+                    'External storage configuration still contains managed RustFS dependencies: ' + name)
     require(values['KNOWLEDGE_RUNTIME'] in ('systemd', 'container'), 'Invalid KNOWLEDGE_RUNTIME; use systemd or container')
     if values['KNOWLEDGE_RUNTIME'] == 'container':
         require(values.get('KNOWLEDGE_IMAGE') and not values['KNOWLEDGE_IMAGE'].startswith('-'), 'Container runtime requires KNOWLEDGE_IMAGE')
@@ -172,7 +204,8 @@ def configuration(root):
     expected = {'AUTH_ENABLED': 'true', 'LOCAL_LAB_ENABLED': 'false', 'HOST': '0.0.0.0' if container else '127.0.0.1',
                 'CONTROL_PLANE_URL': 'http://ruoyi:8090' if container else f"http://127.0.0.1:{values['CONTROL_PORT']}",
                 'CONTROL_PLANE_SERVICE_SECRET': values['CONTROL_PLANE_SERVICE_SECRET'],
-                'RUSTFS_ENDPOINT': 'http://rustfs:9000' if container else f"http://127.0.0.1:{values['S3_PORT']}",
+                'RUSTFS_ENDPOINT': (values['RUSTFS_INTERNAL_ENDPOINT'] if storage_mode(values) == 'external'
+                                    else 'http://rustfs:9000' if container else f"http://127.0.0.1:{values['S3_PORT']}"),
                 'PORT': '8000' if container else values['KNOWLEDGE_PORT']}
     for key in ['RUSTFS_ACCESS_KEY', 'RUSTFS_SECRET_KEY', 'RUSTFS_BUCKET']:
         expected[key] = values[key]
@@ -210,13 +243,21 @@ def initialize(root, args):
                 f'Existing installation data without configuration: {path}; migrate explicitly')
     require(not (root / 'repo/knowledge/.env').exists(), 'Legacy knowledge/.env found; migrate configuration and data explicitly (README)')
     values = {'COMPOSE_PROJECT_NAME': 'easyshare', 'POSTGRES_DB': 'ryvue', 'POSTGRES_USER': 'ruoyi',
-        'RUSTFS_BUCKET': 'easyshare', 'KNOWLEDGE_PORT': '8000', 'CONTROL_PORT': '8090',
+        'RUSTFS_BUCKET': os.environ.get('RUSTFS_BUCKET', 'easyshare'), 'KNOWLEDGE_PORT': '8000', 'CONTROL_PORT': '8090',
         'ARCHIVE_IMAGE': os.environ.get('ARCHIVE_IMAGE') or 'busybox:1.37.0', 'PUBLIC_CONTROL_URL': https_origin(args.public_url or ''),
         'PUBLIC_KNOWLEDGE_URL': https_origin(args.knowledge_url or ''),
         'RUSTFS_ENDPOINT': https_origin(args.s3_url or ''), 'RUSTFS_INTERNAL_ENDPOINT': 'http://rustfs:9000',
         'RUSTFS_CAPACITY_PATH': str(root)}
     values['KNOWLEDGE_RUNTIME'] = getattr(args, 'knowledge_runtime', None) or os.environ.get('KNOWLEDGE_RUNTIME', 'systemd')
     values['S3_PORT'] = str(getattr(args, 's3_port', None) or os.environ.get('S3_PORT', '9000'))
+    values['STORAGE_MODE'] = getattr(args, 'storage_mode', None) or os.environ.get('STORAGE_MODE', 'managed')
+    if storage_mode(values) == 'external':
+        endpoint = getattr(args, 'internal_s3_url', None) or os.environ.get('RUSTFS_INTERNAL_ENDPOINT', '')
+        values['RUSTFS_INTERNAL_ENDPOINT'] = internal_s3_origin(endpoint)
+        values['RUSTFS_CAPACITY_SOURCE'] = (getattr(args, 'storage_capacity_source', None)
+                                           or os.environ.get('RUSTFS_CAPACITY_SOURCE', ''))
+        require(os.environ.get('RUSTFS_ACCESS_KEY') and os.environ.get('RUSTFS_SECRET_KEY'),
+                'External storage requires existing bucket-scoped credentials; cannot generate a server password')
     if values['KNOWLEDGE_RUNTIME'] == 'container':
         values['KNOWLEDGE_IMAGE'] = getattr(args, 'knowledge_image', None) or os.environ.get('KNOWLEDGE_IMAGE', '')
         require(values['KNOWLEDGE_IMAGE'], 'Container runtime requires --knowledge-image or KNOWLEDGE_IMAGE')
@@ -236,6 +277,8 @@ def initialize(root, args):
                'WATCH_DIRS': '', 'MILVUS_URI': ''})
     if values['KNOWLEDGE_RUNTIME'] == 'container':
         kn.update({'HOST': '0.0.0.0', 'CONTROL_PLANE_URL': 'http://ruoyi:8090', 'RUSTFS_ENDPOINT': 'http://rustfs:9000'})
+    if storage_mode(values) == 'external':
+        kn['RUSTFS_ENDPOINT'] = values['RUSTFS_INTERNAL_ENDPOINT']
     kn.update({key: str(root / 'state/knowledge' / rel) for key, rel in STATE_PATHS.items()})
     cp.mkdir(parents=True, exist_ok=True)
     os.chmod(cp, 0o700)
@@ -316,6 +359,52 @@ class Stack:
     @property
     def container_knowledge(self):
         return self.config.get('KNOWLEDGE_RUNTIME', 'systemd') == 'container'
+
+    @property
+    def external_storage(self):
+        return storage_mode(self.config) == 'external'
+
+    @property
+    def services(self):
+        return owned_services(self.config)
+
+    @property
+    def volumes(self):
+        return {service: path for service, path in VOLUMES.items() if service in self.services}
+
+    @property
+    def writers(self):
+        return ['ruoyi'] if self.external_storage else ['ruoyi', 'rustfs']
+
+    def storage_command(self, command, path=None):
+        require(self.external_storage, 'Bucket operations require external storage ownership')
+        values = {key: self.config[key] for key in ('RUSTFS_ACCESS_KEY', 'RUSTFS_SECRET_KEY', 'RUSTFS_BUCKET')}
+        values['RUSTFS_ENDPOINT'] = self.config['RUSTFS_INTERNAL_ENDPOINT']
+        args = [HERE / 'storage_snapshot.py', command]
+        if path is not None:
+            args += ['--path', path]
+        if self.container_knowledge:
+            # 运维镜像保持标准库；用已固定的知识运行时提供 S3 SDK，凭据只传环境键名。
+            mounts = ['--mount', f'type=bind,src={HERE},dst={HERE},readonly']
+            if path is not None:
+                mounts += ['--mount', f'type=bind,src={path.parent},dst={path.parent}']
+            inherited = [argument for key in values for argument in ('--env', key)]
+            result = run(['docker', 'run', '--rm', '--pull', 'never', '--network', 'host', '--read-only',
+                          '--user', '0:0', '--security-opt', 'no-new-privileges:true', '--tmpfs', '/tmp:mode=1777',
+                          *mounts, *inherited, '--entrypoint', 'python', self.knowledge_image(), *args],
+                         env={**os.environ, **values})
+        else:
+            release = json.loads((self.root / 'control-plane/knowledge-release.json').read_text())
+            result = run([self.root / release['directory'] / '.venv/bin/python', *args], env={**os.environ, **values})
+        return json.loads(result)
+
+    def freeze_storage(self):
+        if self.external_storage:
+            return self.storage_command('freeze', self.root / 'operations/external-storage-freeze.json')
+
+    def thaw_storage(self):
+        if self.external_storage and (self.root / 'operations/external-storage-freeze.json').exists():
+            return self.storage_command('thaw', self.root / 'operations/external-storage-freeze.json')
 
     def set_knowledge_release(self, directory):
         self.env['KNOWLEDGE_SOURCE_DIR'] = str(directory.resolve())
@@ -443,8 +532,10 @@ class Stack:
         return state == 'active'
 
     def thaw(self, journal):
+        # 先恢复本产品桶的策略；共享 RustFS 的容器始终由原部署管理。
+        self.thaw_storage()
         errors = []
-        for service in SERVICES:
+        for service in self.services:
             if journal['running'].get(service):
                 try:
                     self.compose('start', service)
@@ -461,15 +552,16 @@ class Stack:
     def maintenance(self):
         path = self.root / 'operations/maintenance.json'
         require(not path.exists(), 'Unfinished maintenance journal; inspect and run thaw first')
-        journal = {'running': {s: self.container(s)['State']['Running'] for s in SERVICES},
+        journal = {'running': {s: self.container(s)['State']['Running'] for s in self.services},
                    'knowledge': self.service_state(), 'created': time.time()}
         save_json(path, journal)
         try:
             if journal['knowledge']:
                 self.stop_knowledge()
-            for service in ['ruoyi', 'rustfs', 'redis']:
+            for service in [*self.writers, 'redis']:
                 self.compose('stop', '-t', '60', service)
                 require(not self.container(service)['State']['Running'], f'Cannot quiesce {service}')
+            self.freeze_storage()
             yield journal
         finally:
             self.thaw(journal)
@@ -556,9 +648,11 @@ def http_json(url):
 
 
 def health(stack, expected=None, knowledge=True):
-    for service in ['postgres', 'redis', 'rustfs']:
+    for service in stack.volumes:
         info = stack.container(service)
         require(info['State']['Running'] and info['State'].get('Health', {}).get('Status') == 'healthy', f'{service} not healthy')
+    if stack.external_storage:
+        require(stack.storage_command('probe').get('ok') is True, 'External object bucket not ready')
     cp = stack.container('ruoyi')
     require(cp['State']['Running'] and not cp['State'].get('Restarting'), 'Control plane not running')
     if expected is None:
@@ -633,18 +727,27 @@ def verify_backup(directory):
     path = directory / 'manifest.json'
     require(path.is_file() and not path.is_symlink(), 'No published backup manifest')
     manifest = json.loads(path.read_text(encoding='utf-8'))
-    require(manifest.get('format') == 1 and manifest.get('consistent') is True, 'Unsupported/incomplete backup')
-    require(set(manifest['files']) == BACKUP_FILES, 'Backup manifest missing required components')
-    require({p.name for p in directory.iterdir()} == BACKUP_FILES | {'manifest.json'}, 'Backup directory differs from manifest')
+    mode = storage_mode(manifest)
+    require(manifest.get('format') == (2 if mode == 'external' else 1)
+            and manifest.get('consistent') is True, 'Unsupported/incomplete backup')
+    files = backup_files(mode)
+    require(set(manifest['files']) == files, 'Backup manifest missing required components')
+    require({p.name for p in directory.iterdir()} == files | {'manifest.json'}, 'Backup directory differs from manifest')
     for name, metadata in manifest['files'].items():
         path = directory / name
         require(path.is_file() and not path.is_symlink() and path.stat().st_size == metadata['size']
                 and digest(path) == metadata['sha256'], f'Backup checksum/size mismatch: {name}')
         if name.endswith('.tar'):
             checked_tar(path)
+    if mode == 'external':
+        import importlib.util
+        spec = importlib.util.spec_from_file_location('storage_snapshot', HERE / 'storage_snapshot.py')
+        snapshot = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(snapshot)
+        snapshot.verify_snapshot(directory / 'objects.tar')
     runtime = manifest.get('knowledge_runtime', 'systemd')
     require(runtime in ('systemd', 'container'), 'Invalid backup knowledge runtime')
-    require(set(manifest['images']) == set(SERVICES + (['knowledge'] if runtime == 'container' else [])), 'Missing container image identities')
+    require(set(manifest['images']) == set(owned_services(manifest) + (['knowledge'] if runtime == 'container' else [])), 'Missing container image identities')
     require(all(re.fullmatch(r'sha256:[0-9a-f]{64}', v) for v in manifest['images'].values()), 'Invalid image identities')
     require(re.fullmatch(r'[a-z0-9][a-z0-9_-]{0,47}', manifest['project']), 'Invalid backup project')
     return manifest
@@ -718,7 +821,8 @@ def backup(stack, destination):
     require(not destination.resolve().is_relative_to(stack.root), 'Backup destination must be outside the installation root')
     health(stack)
     run(['docker', 'image', 'inspect', stack.config['ARCHIVE_IMAGE']])
-    images = {s: stack.container(s)['Image'] for s in SERVICES}
+    files = backup_files(storage_mode(stack.config))
+    images = {s: stack.container(s)['Image'] for s in stack.services}
     if stack.container_knowledge:
         images['knowledge'] = stack.knowledge_image()
     release = json.loads((stack.root / 'control-plane/knowledge-release.json').read_text())
@@ -741,27 +845,32 @@ def backup(stack, destination):
         with (stage / 'postgres-globals.sql').open('wb') as output:
             stack.compose('exec', '-T', 'postgres', 'pg_dumpall', '-U', stack.config['POSTGRES_USER'], '--globals-only', output=output)
         stack.compose('stop', '-t', '60', 'postgres')
-        for service in VOLUMES:
+        for service in stack.volumes:
             stack.archive_volume(service, stage)
+        if stack.external_storage:
+            stack.storage_command('snapshot', stage / 'objects.tar')
         pack_tree(stack.root / 'state/knowledge', stage / 'knowledge.tar')
         pack_tree(code, stage / 'knowledge-code.tar', exclude=('.venv', '__pycache__'))
         with tarfile.open(stage / 'configuration.tar', 'w') as archive:
             archive.add(stack.root / 'compose.yaml', arcname='compose.yaml')
             archive_control_plane(archive, stack.root / 'control-plane')
             archive.add(HERE, arcname='deployment-kit', filter=lambda m: None if '__pycache__' in m.name else m)
-        for name in BACKUP_FILES:
+        for name in files:
             if name.endswith('.tar'):
                 checked_tar(stage / name)
     wait_ready(lambda: health(stack))
     # 只有服务成功解冻后才发布清单和目录，失败永远留在 .partial。
-    for name in BACKUP_FILES:
+    for name in files:
         with (stage / name).open('r+b') as stream:
             os.fsync(stream.fileno())
-    manifest = {'format': 1, 'consistent': True, 'created': time.time(), 'source_host': socket.gethostname(),
+    manifest = {'format': 2 if stack.external_storage else 1, 'consistent': True, 'created': time.time(), 'source_host': socket.gethostname(),
                 'source_root': str(stack.root), 'project': stack.config['COMPOSE_PROJECT_NAME'],
                 'images': images, 'knowledge_release': release,
                 'knowledge_runtime': stack.config.get('KNOWLEDGE_RUNTIME', 'systemd'),
-                'files': {name: {'size': (stage / name).stat().st_size, 'sha256': digest(stage / name)} for name in sorted(BACKUP_FILES)}}
+                'files': {name: {'size': (stage / name).stat().st_size, 'sha256': digest(stage / name)} for name in sorted(files)}}
+    if stack.external_storage:
+        manifest.update({'storage_mode': 'external', 'storage_endpoint': stack.config['RUSTFS_INTERNAL_ENDPOINT'],
+                         'storage_bucket': stack.config['RUSTFS_BUCKET']})
     save_json(stage / 'manifest.json', manifest)
     verify_backup(stage)
     os.rename(stage, destination)
@@ -773,8 +882,18 @@ def target_identity(root, project):
     return f'{socket.gethostname()}:{root.resolve()}:{project}'
 
 
-def restore(root, source, confirmation, project=None):
+def restore(root, source, confirmation, project=None, storage_endpoint=None, storage_bucket=None, storage_capacity_source=None):
     manifest = verify_backup(source)
+    external = storage_mode(manifest) == 'external'
+    if external:
+        require(storage_endpoint and storage_bucket and storage_capacity_source,
+                'External backup restore requires --storage-endpoint, --storage-bucket and --storage-capacity-source')
+        internal_s3_origin(storage_endpoint)
+        require((storage_endpoint.rstrip('/'), storage_bucket)
+                != (manifest['storage_endpoint'].rstrip('/'), manifest['storage_bucket']),
+                'Restore must use a separate empty bucket; never restore over the active source')
+        require(os.environ.get('RESTORE_RUSTFS_ACCESS_KEY') and len(os.environ.get('RESTORE_RUSTFS_SECRET_KEY', '')) >= 24,
+                'Provide explicit RESTORE_RUSTFS_ACCESS_KEY/RESTORE_RUSTFS_SECRET_KEY for the empty target bucket')
     source_project = manifest['project']
     project = project or source_project
     require(re.fullmatch(r'[a-z0-9][a-z0-9_-]{0,47}', project), 'Invalid restore Compose project name')
@@ -815,9 +934,17 @@ def restore(root, source, confirmation, project=None):
         require(values.get('KNOWLEDGE_RUNTIME', 'systemd') == manifest.get('knowledge_runtime', 'systemd'), 'Backup runtime/config mismatch')
         values['COMPOSE_PROJECT_NAME'] = project
         values['RUSTFS_CAPACITY_PATH'] = str(root)
+        if external:
+            values.update({'STORAGE_MODE': 'external', 'RUSTFS_INTERNAL_ENDPOINT': storage_endpoint.rstrip('/'),
+                           'RUSTFS_BUCKET': storage_bucket, 'RUSTFS_CAPACITY_SOURCE': storage_capacity_source,
+                           'RUSTFS_ACCESS_KEY': os.environ['RESTORE_RUSTFS_ACCESS_KEY'],
+                           'RUSTFS_SECRET_KEY': os.environ['RESTORE_RUSTFS_SECRET_KEY']})
         if manifest.get('knowledge_runtime') == 'container':
             values['KNOWLEDGE_IMAGE'] = manifest['images']['knowledge']
         kn = read_env(cp / 'knowledge.env')
+        if external:
+            kn.update({key: values[key] for key in ['RUSTFS_ACCESS_KEY', 'RUSTFS_SECRET_KEY', 'RUSTFS_BUCKET']})
+            kn['RUSTFS_ENDPOINT'] = values['RUSTFS_INTERNAL_ENDPOINT']
         kn.update({key: str(root / 'state/knowledge' / rel) for key, rel in STATE_PATHS.items()})
         atomic(cp / 'rustfs.env', env_text(values))
         atomic(cp / 'knowledge.env', env_text(kn))
@@ -840,8 +967,10 @@ def restore(root, source, confirmation, project=None):
         unpack(source / 'knowledge.tar', root / 'state/knowledge')
         stack.set_knowledge_release(root / relative)
         stack.compose('create', '--no-build', '--pull', 'never')
-        for service in VOLUMES:
+        for service in stack.volumes:
             stack.archive_volume(service, source, restore=True)
+        if external:
+            stack.storage_command('restore', source / 'objects.tar')
         if stack.container_knowledge:
             install_unit(stack, refresh=True)
         prepare_knowledge_runtime(stack, root / relative, source / 'knowledge-requirements.txt')
@@ -865,13 +994,13 @@ def restore(root, source, confirmation, project=None):
 
 
 def copy_backup(source, target, remote_dir):
-    verify_backup(source)
+    manifest = verify_backup(source)
     require(re.fullmatch(r'[A-Za-z0-9_.@-]+', target) and not target.startswith('-'), 'Invalid SSH target')
     require(re.fullmatch(r'/[A-Za-z0-9_./-]+', remote_dir) and '..' not in PurePosixPath(remote_dir).parts, 'Remote path must be an absolute safe path')
     # SCP 只负责运送，目标端独立重算所有文件并原子发布；失败留下不可恢复的 .partial。
     stage = remote_dir + '.partial-' + secrets.token_hex(8)
     run(['ssh', target, f'test ! -e {remote_dir} && mkdir -m 700 -p {stage}'])
-    for name in sorted(BACKUP_FILES | {'manifest.json'}):
+    for name in sorted(set(manifest['files']) | {'manifest.json'}):
         run(['scp', str(source / name), f'{target}:{stage}/{name}'])
     verifier = """import hashlib,json,os,pathlib,sys
 p=pathlib.Path(sys.argv[1]); m=json.loads((p/'manifest.json').read_text())
@@ -1054,7 +1183,8 @@ def install(root, args):
     require(os.geteuid() == 0, 'Install requires root for deployment state ownership')
     initialize(root, args)
     stack = Stack(root)
-    template = 'compose.container.yaml' if stack.container_knowledge else 'compose.yaml'
+    template = ('compose' + ('.external' if stack.external_storage else '')
+                + ('.container' if stack.container_knowledge else '') + '.yaml')
     ensure_template(HERE / template, root / 'compose.yaml', args.refresh_templates)
     ensure_template(root / 'repo/deploy/ruoyi-db/easyshare-drive.yml', root / 'control-plane/easyshare-drive.yml', args.refresh_templates)
     source_archive = getattr(args, 'source_archive', None)
@@ -1093,9 +1223,9 @@ def install(root, args):
     stack.compose('config', '--quiet')
     if stack.container_knowledge:
         # Compose 1.29 没有 --pull never，兼容路径依赖前面的本地镜像预检。
-        stack.compose('up', '-d', '--no-build', '--pull', 'never', 'postgres', 'redis', 'rustfs')
+        stack.compose('up', '-d', '--no-build', '--pull', 'never', *stack.volumes)
     else:
-        stack.compose('up', '-d', 'postgres', 'redis', 'rustfs')
+        stack.compose('up', '-d', *stack.volumes)
     if not stack.container_knowledge:
         release = knowledge_release(stack, root / 'repo', args.revision)
         install_unit(stack, args.refresh_templates)
@@ -1143,9 +1273,10 @@ def quiesce(stack, confirmed_old_presign_max_ttl_seconds):
                'confirmed_old_presign_max_ttl_seconds': confirmed_old_presign_max_ttl_seconds}
     save_json(path, journal)
     stack.stop_knowledge()
-    for service in ['ruoyi', 'rustfs']:
+    for service in stack.writers:
         stack.compose('stop', '-t', '60', service)
         require(not stack.container(service)['State']['Running'], f'Cannot stop old writer: {service}')
+    stack.freeze_storage()
     journal['drained_since'] = time.time()
     save_json(path, journal)
     return {'writes_stopped': True, 'release_after': write_hold_deadline(journal),
@@ -1160,7 +1291,7 @@ def check_write_hold(stack, clients_upgraded):
     hold = json.loads(path.read_text())
     since = hold.get('drained_since')
     require(time.time() >= write_hold_deadline(hold), 'Old signed PUT URLs have not drained for the confirmed maximum TTL')
-    for service in ['ruoyi', 'rustfs']:
+    for service in stack.writers:
         info = stack.container(service)
         require(not info['State']['Running'], f'Old writer restarted during maintenance: {service}; repeat quiesce')
         # StartedAt/FinishedAt 防止停写后曾短暂启动再停止；时间由 Docker 记录。
@@ -1194,7 +1325,7 @@ def publish(stack, incoming, expected, clients_upgraded=False, refresh=False):
     stack.env['RELEASE_SHA256'] = expected
     save_json(cp / 'release.json', {'jar_sha256': expected, 'published': time.time(), 'ready': False})
     try:
-        stack.compose('up', '-d', 'postgres', 'redis', 'rustfs')
+        stack.compose('up', '-d', *stack.volumes)
         stack.compose('up', '-d', '--no-deps', '--force-recreate', 'ruoyi')
         wait_ready(lambda: health(stack, expected, knowledge=False))
     except BaseException:
@@ -1211,11 +1342,15 @@ def hold_writers(stack):
         stack.stop_knowledge()
     except Exception as exc:
         errors.append('knowledge: ' + str(exc))
-    for service in ['ruoyi', 'rustfs']:
+    for service in stack.writers:
         try:
             stack.compose('stop', '-t', '60', service)
         except Exception as exc:
             errors.append(service + ': ' + str(exc))
+    try:
+        stack.freeze_storage()
+    except Exception as exc:
+        errors.append('external storage: ' + str(exc))
     require(not errors, 'Release failed and writes could not be fully stopped; isolate traffic immediately: ' + '; '.join(errors))
 
 
@@ -1233,10 +1368,11 @@ def resume(stack, clients_upgraded=False):
                 'No new verified release after the write drain; cannot resume the old protocol')
     stack.env['RELEASE_SHA256'] = json.loads((stack.root / 'control-plane/release.json').read_text())['jar_sha256']
     try:
-        for service in SERVICES:
+        for service in stack.services:
             run(['docker', 'image', 'inspect', stack.container(service)['Image']])
         if stack.container_knowledge:
             stack.knowledge_image()
+        stack.thaw_storage()
         stack.compose('up', '-d', '--pull', 'never')
         stack.start_knowledge()
         result = wait_ready(lambda: health(stack))
@@ -1318,7 +1454,7 @@ def monitor(stack, max_age):
     backup_status = json.loads(backup_path.read_text()) if backup_path.exists() else {}
     age = time.time() - backup_status.get('last_success', 0)
     maintenance = any((stack.root / 'operations' / name).exists()
-                      for name in ['maintenance.json', 'write-hold.json', 'restore-incomplete.json'])
+                      for name in ['maintenance.json', 'write-hold.json', 'restore-incomplete.json', 'external-storage-freeze.json'])
     backup_ok = backup_status.get('ok') is True and age <= max_age
     return {'ok': readiness['ok'] and backup_ok and not maintenance, 'health': readiness,
             'backup_ok': backup_ok, 'backup_last_success': backup_status.get('last_success', 0),
@@ -1337,6 +1473,9 @@ def parser():
         s.add_argument('--knowledge-runtime', choices=['systemd', 'container'])
         s.add_argument('--knowledge-image')
         s.add_argument('--s3-port', type=int)
+        s.add_argument('--storage-mode', choices=['managed', 'external'])
+        s.add_argument('--internal-s3-url')
+        s.add_argument('--storage-capacity-source')
         s.add_argument('--source-archive', type=Path)
         s.add_argument('--source-sha256')
         s.add_argument('--refresh-templates', action='store_true')
@@ -1364,6 +1503,9 @@ def parser():
     s.add_argument('--source', type=Path, required=True)
     s.add_argument('--confirm-target', required=True)
     s.add_argument('--project', help='Restore container services into a separate empty Compose project')
+    s.add_argument('--storage-endpoint')
+    s.add_argument('--storage-bucket')
+    s.add_argument('--storage-capacity-source')
     s = sub.add_parser('target')
     s.add_argument('--project', default='easyshare')
     s = sub.add_parser('verify-backup')
@@ -1377,7 +1519,7 @@ def parser():
     s = sub.add_parser('quiesce')
     s.add_argument('--confirm-old-presign-max-ttl-seconds', type=int, required=True,
                    help='Operator-confirmed upper bound for ALL old signed PUT/part URLs; minimum 900, no inferred default')
-    for name in ['check-config', 'thaw']:
+    for name in ['check-config', 'thaw', 'storage-usage']:
         sub.add_parser(name)
     return p
 
@@ -1396,12 +1538,14 @@ def main(argv=None):
             result = {'confirm_target': target_identity(root, args.project)}
         elif command == 'copy-backup':
             result = copy_backup(args.source.resolve(), args.ssh_target, args.remote_dir)
-        elif command in ('health', 'monitor', 'check-config'):
+        elif command in ('health', 'monitor', 'check-config', 'storage-usage'):
             stack = Stack(root)
             if command == 'monitor':
                 result = monitor(stack, args.max_backup_age)
             elif command == 'health':
                 result = health(stack)
+            elif command == 'storage-usage':
+                result = stack.storage_command('usage')
             else:
                 result = {'ok': True}
         else:
@@ -1418,7 +1562,8 @@ def main(argv=None):
                 elif command == 'install':
                     result = install(root, args)
                 elif command == 'restore':
-                    result = restore(root, args.source.resolve(), args.confirm_target, args.project)
+                    result = restore(root, args.source.resolve(), args.confirm_target, args.project,
+                                     args.storage_endpoint, args.storage_bucket, args.storage_capacity_source)
                 else:
                     stack = Stack(root)
                     if command == 'backup':
@@ -1431,8 +1576,14 @@ def main(argv=None):
                         result = resume(stack, args.confirm_clients_upgraded)
                     elif command == 'thaw':
                         path = root / 'operations/maintenance.json'
-                        stack.thaw(json.loads(path.read_text()))
-                        path.unlink()
+                        if path.exists():
+                            stack.thaw(json.loads(path.read_text()))
+                            path.unlink()
+                        else:
+                            require(not (root / 'operations/write-hold.json').exists(), 'Upgrade write hold must resume through a verified release')
+                            require(stack.external_storage and (root / 'operations/external-storage-freeze.json').exists(),
+                                    'No interrupted maintenance to thaw')
+                            stack.thaw_storage()
                         result = {'thawed': True}
                     elif command == 'update-knowledge':
                         result = update_knowledge(stack, root / 'repo', args.revision,

@@ -153,6 +153,73 @@ class DeploymentContracts(unittest.TestCase):
             knowledge_runtime=runtime, knowledge_image='easyshare-knowledge:test', s3_port=19000,
             refresh_templates=False, revision=None, source_archive=None, source_sha256=None)
 
+    def test_external_storage_never_enters_owned_lifecycle_or_volume_sets(self):
+        self.stack.config['STORAGE_MODE'] = 'external'
+        self.assertEqual(self.stack.services, ['postgres', 'redis', 'ruoyi'])
+        self.assertEqual(set(self.stack.volumes), {'postgres', 'redis'})
+        self.assertEqual(self.stack.writers, ['ruoyi'])
+        self.stack.running.pop('rustfs')
+        with patch.object(ops, 'run', return_value=b''), patch.object(self.stack, 'freeze_storage') as freeze, patch.object(self.stack, 'thaw_storage') as thaw:
+            with self.stack.maintenance():
+                self.assertFalse(self.stack.running['ruoyi'])
+                self.assertFalse(self.stack.running['redis'])
+            freeze.assert_called_once()
+            thaw.assert_called_once()
+        self.assertTrue(self.stack.running['ruoyi'])
+        self.assertFalse(any('rustfs' in call for call in self.stack.calls))
+
+    def test_external_storage_health_checks_bucket_without_inspecting_shared_container(self):
+        self.stack.config['STORAGE_MODE'] = 'external'
+        self.stack.running.pop('rustfs')
+        with patch.object(self.stack, 'storage_command', return_value={'ok': False}) as check:
+            with self.assertRaisesRegex(ops.Failure, 'bucket'):
+                ops.health(self.stack)
+        check.assert_called_once_with('probe')
+
+    def test_external_restore_requires_separate_bucket_before_touching_docker(self):
+        manifest = {'storage_mode': 'external', 'format': 2, 'storage_endpoint': 'http://shared:9000',
+                    'storage_bucket': 'easyshare'}
+        with patch.object(ops, 'verify_backup', return_value=manifest):
+            with self.assertRaisesRegex(ops.Failure, 'requires'):
+                ops.restore(self.root, self.root.parent / 'backup', 'unused')
+            with self.assertRaisesRegex(ops.Failure, 'active source'):
+                ops.restore(self.root, self.root.parent / 'backup', 'unused', storage_endpoint='http://shared:9000',
+                            storage_bucket='easyshare', storage_capacity_source='/data/objects')
+
+    def test_external_bootstrap_requires_supplied_scoped_credentials(self):
+        args = self.bootstrap_args()
+        args.storage_mode = 'external'
+        args.internal_s3_url = 'http://192.168.1.209:19000'
+        args.storage_capacity_source = '/home/rustfs2/data'
+        with self.portable_root(), patch.dict(ops.os.environ, {}, clear=True):
+            with self.assertRaisesRegex(ops.Failure, 'bucket-scoped credentials'):
+                ops.initialize(self.root, args)
+        self.assertFalse((self.root / 'control-plane/rustfs.env').exists())
+
+    def test_external_bootstrap_persists_real_endpoint_and_existing_credentials(self):
+        args = self.bootstrap_args()
+        args.storage_mode = 'external'
+        args.internal_s3_url = 'http://192.168.1.209:19000'
+        args.storage_capacity_source = '/home/rustfs2/data'
+        credentials = {'RUSTFS_ACCESS_KEY': 'scoped-access', 'RUSTFS_SECRET_KEY': 'q' * 48}
+        with self.portable_root(), patch.dict(ops.os.environ, credentials, clear=True):
+            ops.initialize(self.root, args)
+        values = ops.read_env(self.root / 'control-plane/rustfs.env')
+        knowledge = ops.read_env(self.root / 'control-plane/knowledge.env')
+        self.assertEqual(values['STORAGE_MODE'], 'external')
+        self.assertEqual(values['RUSTFS_ACCESS_KEY'], credentials['RUSTFS_ACCESS_KEY'])
+        self.assertEqual(knowledge['RUSTFS_ENDPOINT'], args.internal_s3_url)
+        self.assertEqual(values['RUSTFS_CAPACITY_SOURCE'], args.storage_capacity_source)
+
+    def test_external_template_contains_no_managed_storage_dependencies(self):
+        for name in ('compose.external.yaml', 'compose.external.container.yaml'):
+            source = (ops.HERE / name).read_text(encoding='utf-8')
+            self.assertNotIn('\n  rustfs:', source)
+            self.assertNotIn('rustfs-data', source)
+            self.assertNotIn('http://rustfs:9000', source)
+            self.assertIn('${RUSTFS_INTERNAL_ENDPOINT:?required}', source)
+            self.assertIn('${RUSTFS_CAPACITY_SOURCE:?required}:/storage-capacity:ro', source)
+
     def portable_root(self):
         """Windows 仅替换 Linux 路径边界；配置读写和目录保护使用真实文件系统。"""
         match = ops.re.fullmatch
@@ -1453,6 +1520,38 @@ assert os.environ['PYTHONPATH'] == sys.argv[1]
         with self.assertRaisesRegex(ops.Failure, 'checksum/size'):
             ops.verify_backup(self.root.parent / 'backup')
 
+    def test_external_backup_uses_verified_object_archive_without_shared_volume_or_image(self):
+        from scripts.diag.test_storage_snapshot import S3, snapshot
+        self.backup_fixture()
+        self.stack.config.update({'STORAGE_MODE': 'external', 'RUSTFS_INTERNAL_ENDPOINT': 'http://shared:9000',
+                                  'RUSTFS_BUCKET': 'easyshare'})
+        self.stack.running.pop('rustfs')
+        def storage(command, path=None):
+            if command == 'snapshot':
+                return snapshot.snapshot(S3(), 'easyshare', path)
+            return {'ok': True}
+        with patch.object(ops, 'health', return_value={'ok': True}), patch.object(ops, 'run', return_value=b'example==1.0\n'), \
+                patch.object(self.stack, 'storage_command', side_effect=storage):
+            ops.backup(self.stack, self.root.parent / 'backup')
+        manifest = ops.verify_backup(self.root.parent / 'backup')
+        self.assertEqual(manifest['format'], 2)
+        self.assertEqual(manifest['storage_mode'], 'external')
+        self.assertIn('objects.tar', manifest['files'])
+        self.assertNotIn('rustfs.tar', manifest['files'])
+        self.assertNotIn('rustfs', manifest['images'])
+        self.assertEqual(len(snapshot.verify_snapshot(self.root.parent / 'backup/objects.tar')['objects']), 3)
+        self.assertFalse(any('rustfs' in call for call in self.stack.calls))
+
+    def test_copy_external_backup_transports_its_actual_manifest_component_set(self):
+        files = ops.backup_files('external')
+        with patch.object(ops, 'verify_backup', return_value={'files': dict.fromkeys(files)}), \
+                patch.object(ops, 'run', return_value=b'') as command:
+            ops.copy_backup(self.root.parent / 'source', 'backup-host', '/backups/empty')
+        paths = [Path(call.args[0][1]).name for call in command.call_args_list if call.args[0][0] == 'scp']
+        self.assertEqual(set(paths), files | {'manifest.json'})
+        self.assertIn('objects.tar', paths)
+        self.assertNotIn('rustfs.tar', paths)
+
     def test_missing_engine_backup_fails_before_maintenance_or_publication(self):
         release = self.backup_fixture()
         shutil.rmtree(self.root / release['directory'] / 'engine')
@@ -1773,7 +1872,7 @@ assert os.environ['PYTHONPATH'] == sys.argv[1]
 
     def test_ssh_copy_checks_every_file_and_remote_verification(self):
         calls = []
-        with patch.object(ops, 'verify_backup', return_value={}), patch.object(ops, 'run', side_effect=lambda args, **kw: calls.append(args) or b''):
+        with patch.object(ops, 'verify_backup', return_value={'files': dict.fromkeys(ops.BACKUP_FILES)}), patch.object(ops, 'run', side_effect=lambda args, **kw: calls.append(args) or b''):
             ops.copy_backup(self.root, 'backup@host', '/backups/run-1')
         self.assertEqual(sum(call[0] == 'scp' for call in calls), len(ops.BACKUP_FILES) + 1)
         self.assertIn('python3 -', calls[-1][-1])

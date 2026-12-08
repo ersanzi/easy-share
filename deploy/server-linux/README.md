@@ -2,6 +2,8 @@
 
 本目录提供 Linux 单机方案：PostgreSQL、Redis、RustFS、RuoYi 控制面由 Compose 管理，知识服务以 `easyshare` 非 root 用户运行。三个客户端入口使用企业 HTTPS 域名；数据库、Redis、RustFS 控制台、控制面和知识进程端口默认只监听本机。可接企业现有的内部 TLS 代理，脚本不购买域名、不签发证书、不自动放行防火墙。
 
+同机已经部署 RustFS 时选择 `--storage-mode external`，复用其 S3 入口和独立 EasyShare 桶。外部模式的 Compose 只管理本产品的 PG、Redis、控制面和知识服务，RustFS 由原部署管理；启停、升级和备份均不操作共享存储容器。
+
 2026-11-26：本文档及脚本仅完成纯本地替身回归，**没有执行真实部署、备份、恢复或生产连通性验证**。上线验收使用 [DEPLOY-CHECKLIST.md](DEPLOY-CHECKLIST.md)。
 
 ## 命令契约
@@ -57,6 +59,16 @@ sudo bash /opt/easyshare/repo/deploy/server-linux/deploy.sh \
 ```
 
 `POSTGRES_PASSWORD`、`REDIS_PASSWORD`、`RUSTFS_ACCESS_KEY`、`RUSTFS_SECRET_KEY`、`CONTROL_PLANE_SERVICE_SECRET`、`INITIAL_ADMIN_PASSWORD` 可通过环境注入；未提供时生成高强度随机值。使用 sudo 时只显式保留这些需要注入的变量，避免误把开发机环境带到生产。密钥保存在 `control-plane/rustfs.env`，不打印到输出。`knowledge.env` 单独由 systemd 读取；它不依赖源码树的 `.env`。
+
+复用已有 RustFS 的新装参数追加如下；`RUSTFS_ACCESS_KEY` 和 `RUSTFS_SECRET_KEY` 必须由已有服务创建并通过环境注入，不能使用随机生成的服务器根密钥。该账号只访问 `RUSTFS_BUCKET` 指定的桶，包含该桶的策略管理权限，以便备份时冻结本产品写入。`RUSTFS_CAPACITY_SOURCE` 指向对象实际落盘目录，控制面仅只读挂载它来探测容量。
+
+```bash
+--storage-mode external \
+--internal-s3-url http://192.168.1.209:19000 \
+--storage-capacity-source /home/rustfs2/data
+```
+
+公网 `--s3-url` 继续使用客户端签名域名；代理转发到已有 S3 端口并保持 Host、路径及查询串。已有安装切换须同步两份 env、外部 Compose 与代理，并先核验桶权限和实际读写；只改 URL 会遗留 RustFS 启动和数据卷依赖。
 
 新库首次迁移后，按 `user_name=admin` 设置控制面随机初始密码，停用并随机化上游示例账号。初始化失败会保留待完成标记，后续不得绕过初始密码轮换。员工只使用组织在控制面配置的账号，知识服务设置 `AUTH_ENABLED=true`、`LOCAL_LAB_ENABLED=false`、`CONTROL_PLANE_URL=本机控制面地址`，不创建第二套本地账号。
 
@@ -117,6 +129,10 @@ python3 /opt/easyshare/repo/deploy/server-linux/ops.py \
 ```
 
 备份前整套业务健康必须满足。先记录原服务状态，再停止知识、控制面、RustFS、Redis，PG 导出 `pg_dump -Fc` 与全局角色后干净关闭，归档完整 PG/Redis/RustFS 原始数据卷。这样 PostgreSQL 元数据与对象/版本处于同一停写窗口；不依赖只复制“当前可见 S3 文件”的方案。外部数据库维护、绕过控制面的写入和其他宿主进程也必须纳入维护纪律。
+
+外部存储模式采用格式 2 备份：停止本产品写入服务，持久保存原桶策略，并临时对 EasyShare 桶拒绝对象写入、删除和标签变更；共享 RustFS 和其他桶保持运行。`objects.tar` 保存全部对象键、正文、大小、SHA256、内容头和标签，包含不可变内容、历史、回收站及知识原件；完成后逐项回验并恢复原桶策略。此逻辑备份要求专用桶从未启用 S3 版本化且没有未完成分片上传，不能省略 S3 内部版本或未完成分片来假装完整备份。格式 1 受管整卷备份继续可校验和恢复。
+
+策略或进程中断留下 `operations/external-storage-freeze.json` 时，先检查故障，再执行 `thaw`；共享桶策略发生其他管理员修改时工具保留现场，拒绝覆写。外部备份恢复必须显式提供另一个空桶的 `--storage-endpoint`、`--storage-bucket`、`--storage-capacity-source` 及环境注入的 `RESTORE_RUSTFS_ACCESS_KEY`、`RESTORE_RUSTFS_SECRET_KEY`。禁止恢复到正在使用的源桶；恢复后服务保持停止，审核客户端入口和权限后单独 resume。
 
 备份包含：
 

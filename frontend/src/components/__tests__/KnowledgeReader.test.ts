@@ -135,7 +135,8 @@ describe('KnowledgePanel session lifecycle', () => {
     await flushPromises()
     expect(wrapper.find('.knowledge-composer').exists()).toBe(false)
     expect(wrapper.text()).not.toContain('旧会话中的回答')
-    expect(wrapper.text()).toContain('连接公司知识服务器')
+    expect(wrapper.text()).toContain('知识库与 EasyShare 共用账号')
+    expect(wrapper.find('input[type="password"]').exists()).toBe(false)
   })
 
   it('ignores a document list from a session that has been cleared', async () => {

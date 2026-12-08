@@ -1,0 +1,4 @@
+ts	phase	decision	why	evidence	result
+2026-12-06T00:00:00+08:00	frame	将任务拆成会话、成员投递、管理界面和原生快捷入口	每段先验证再接下一段，避免把未验证的界面当成交付	docs/iterations/2026-12-06-unattended-member-delivery.md	open
+2026-12-06T16:39:10.5980062+00:00	verification	记录前端基线通过，Go默认缓存被权限阻断	将缓存隔离到任务临时目录，保留原目录不改权限	frontend/src/components/__tests__/KnowledgeRetry.test.ts; docs/development.md	frontend baseline verified; Go cache blocked
+2026-12-07T13:05:49.5189216+08:00	start	继续既有统一登录与投递任务，保留 RustFS 已完成改动	继承而非重做，先验证当前知识状态再选择投递契约	docs/iterations/2026-12-06-unattended-member-delivery.md; 01a24e45-9871-7e32-b73d-c88a32a59460	此前本次未写的记录范围 2026-12-06T00:00:00+08:00 至 2026-12-06T16:39:10.5980062+00:00

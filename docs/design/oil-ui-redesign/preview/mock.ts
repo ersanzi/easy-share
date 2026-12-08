@@ -5,6 +5,12 @@ const scene = new URLSearchParams(location.search).get('scene') || 'overview'
 
 const now = Date.now()
 const iso = (minutesAgo: number) => new Date(now - minutesAgo * 60000).toISOString()
+const adminDirectoryRows = [
+  { userId: '1876001234567890123', userName: 'lifeng', nickName: '李丰', deptName: '产品部', status: '0', createTime: '2025-03-11', loginDate: iso(2) },
+  { userId: '1876001234567890124', userName: 'zhaomin', nickName: '赵敏', deptName: '设计部', status: '0', createTime: '2025-04-02', loginDate: iso(600) },
+  { userId: '1876001234567890125', userName: 'wangqiang', nickName: '王强', deptName: '研发部', status: '1', createTime: '2025-05-19', loginDate: iso(20000) },
+  ...Array.from({ length: 43 }, (_, index) => ({ userId: String(1876001234567890126n + BigInt(index)), userName: `member_${index + 4}`, nickName: `团队成员 ${index + 4}`, deptName: index % 2 ? '产品部' : '设计部', status: '0', createTime: '2025-06-01', loginDate: iso(index + 60) })),
+]
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const users: Record<string, any> = {
@@ -14,6 +20,8 @@ const users: Record<string, any> = {
   login: { loggedIn: false, userName: '', nickName: '', avatar: '', isAdmin: false },
 }
 const user = users[scene] ?? users.overview
+user.userId = '1876001234567890123'
+user.features = { knowledge: true, meeting: true, drive: true, shared: true, plugin: true }
 
 const fullPeers = [
   { deviceId: 'd1', deviceName: 'DESIGN-STUDIO', ip: '192.168.1.24', transferPort: 19100, lastSeen: iso(0) },
@@ -49,7 +57,7 @@ const cloudFiles = [
   { key: '品牌视觉/', name: '品牌视觉', size: 0, contentType: '', lastModified: iso(305), previewKind: 'unsupported', fileId: 1 },
   { key: '会议纪要/', name: '会议纪要', size: 0, contentType: '', lastModified: iso(1440), previewKind: 'unsupported', fileId: 2 },
   { key: '合同与法务/', name: '合同与法务', size: 0, contentType: '', lastModified: iso(4320), previewKind: 'unsupported', fileId: 3 },
-  { key: 'Q4产品路线图.pdf', name: 'Q4产品路线图.pdf', size: 48234496, contentType: 'application/pdf', lastModified: iso(3), previewKind: 'pdf', fileId: 4, uploadByName: '李丰' },
+  { key: 'Q4产品路线图.pdf', name: 'Q4产品路线图.pdf', size: 48234496, contentType: 'application/pdf', lastModified: iso(3), previewKind: 'pdf', fileId: '1876001234567891004', versionId: '2', uploadByName: '李丰' },
   { key: '客户验收单.xlsx', name: '客户验收单.xlsx', size: 2097152, contentType: 'application/vnd.ms-excel', lastModified: iso(94), previewKind: 'unsupported', fileId: 5, uploadByName: '赵敏' },
   { key: '年度预算汇总.xlsx', name: '年度预算汇总.xlsx', size: 5242880, contentType: 'application/vnd.ms-excel', lastModified: iso(178), previewKind: 'unsupported', fileId: 6, uploadByName: '王强' },
   { key: '竞品分析.md', name: '竞品分析.md', size: 65536, contentType: 'text/markdown', lastModified: iso(1200), previewKind: 'text', fileId: 7, uploadByName: '李丰' },
@@ -108,7 +116,69 @@ const meetingDetailMock: any = {
 const ok = (data: unknown) => Promise.resolve(data)
 const noop = () => Promise.resolve(undefined)
 
-const app: Record<string, (arg?: any) => Promise<any>> = {
+const memberRecords: any[] = [
+  { deliveryId: 'a6b550b4-8bc5-4f4f-846d-000000000001', batchId: 'b1', senderId: '1876001234567890124', recipientId: user.userId, senderName: '陈默', recipientName: user.nickName, fileName: '设计交付清单.pdf', fileSize: 2489408, state: 'pending', receiveMode: 'manual', canDownload: true, createdAt: iso(3), localPath: '', localState: '', localError: '' },
+  { deliveryId: 'a6b550b4-8bc5-4f4f-846d-000000000002', batchId: 'b2', senderId: user.userId, recipientId: '1876001234567890125', senderName: user.nickName, recipientName: '林夏', fileName: '第四季度产品路线图.pdf', fileSize: 8756920, state: 'downloaded', receiveMode: '', canDownload: false, createdAt: iso(27), localPath: '', localState: '', localError: '' },
+  { deliveryId: 'a6b550b4-8bc5-4f4f-846d-000000000003', batchId: 'b3', senderId: '1876001234567890126', recipientId: user.userId, senderName: '周一', recipientName: user.nickName, fileName: '接口变更说明.docx', fileSize: 193640, state: 'downloaded', receiveMode: 'auto', canDownload: true, createdAt: iso(95), localPath: 'D:\\EasyShare\\接收\\接口变更说明.docx', localState: 'downloaded', localError: '' },
+  { deliveryId: 'a6b550b4-8bc5-4f4f-846d-000000000004', batchId: 'b4', senderId: user.userId, recipientId: '1876001234567890127', senderName: user.nickName, recipientName: '赵敏', fileName: '活动方案-旧稿.xlsx', fileSize: 1947432, state: 'revoked', receiveMode: '', canDownload: false, createdAt: iso(180), localPath: '', localState: '', localError: '' },
+]
+if (scene === 'member-first') { memberRecords[0].receiveMode = ''; memberRecords[0].senderName = '首次发来的成员' }
+const memberModes: any[] = JSON.parse(localStorage.getItem('member-modes') || 'null') || [{ senderId: '1876001234567890124', senderName: '陈默', mode: 'manual' }, { senderId: '1876001234567890125', senderName: '林夏', mode: 'auto' }]
+const runtimeListeners = new Map<string, Set<(...args: any[]) => void>>()
+const fixtureEmit = (name: string, ...args: any[]) => runtimeListeners.get(name)?.forEach(callback => callback(...args))
+const fixtureDownload = (id: string) => {
+  const record = memberRecords.find(row => row.deliveryId === id)
+  if (!record) return Promise.reject(new Error('文件记录不存在'))
+  record.state = 'downloaded'; record.localState = 'downloaded'; record.localPath = 'D:\\EasyShare\\接收\\' + record.fileName
+  fixtureEmit('delivery:completed', record)
+  return ok({ ...record })
+}
+
+const app: Record<string, (...args: any[]) => Promise<any>> = {
+  MemberList: (keyword = '') => ok([
+    { userId: '1876001234567890124', userName: 'chenmo', nickName: '陈默', deptName: '设计部', avatar: '' },
+    { userId: '1876001234567890125', userName: 'linxia', nickName: '林夏', deptName: '产品部', avatar: '' },
+    { userId: '1876001234567890126', userName: 'zhouyi', nickName: '周一', deptName: '研发部', avatar: '' },
+    { userId: '1876001234567890127', userName: 'zhaomin', nickName: '赵敏', deptName: '运营部', avatar: '' },
+    { userId: '1876001234567890128', userName: 'wanghao', nickName: '王昊', deptName: '研发部', avatar: '' },
+    { userId: '1876001234567890129', userName: 'wangyue', nickName: '王悦', deptName: '行政部', avatar: '' },
+  ].filter(member => `${member.nickName} ${member.userName} ${member.deptName}`.includes(keyword))),
+  MemberSettings: () => ok(JSON.parse(localStorage.getItem('member-settings') || 'null') || { saveDir: 'D:\\EasyShare\\接收', receiveMode: 'ask', sound: true, notifications: true, quickSend: true, shortcut: 'Ctrl' }),
+  MemberNotificationAllowed: () => ok(true),
+  MemberRequestNotifications: () => ok(true),
+  MemberOpenLocal: (id, folder) => {
+    const row = memberRecords.find(item => item.deliveryId === id)
+    if (!row?.localPath || row.recipientId !== user.userId) return Promise.reject(new Error('请先下载这份成员文件'))
+    localStorage.setItem('member-open-local', JSON.stringify({ id, folder }))
+    return ok(null)
+  },
+  MemberSaveSettings: (settings) => {
+    if (sessionStorage.getItem('member-fail-save')) { sessionStorage.removeItem('member-fail-save'); return Promise.reject(new Error('接收目录无法写入，请选择其它目录')) }
+    localStorage.setItem('member-settings', JSON.stringify(settings)); return ok(null)
+  },
+  MemberInbox: () => ok(scene === 'member-first' ? memberRecords.filter(row => row.state === 'pending') : []),
+  MemberPreferences: () => ok([...memberModes]),
+  MemberSetPreference: (sender, mode) => {
+    const previous = memberModes.find(item => item.senderId === sender)
+    if (previous) previous.mode = mode
+    else memberModes.push({ senderId: sender, senderName: memberRecords.find(row => row.senderId === sender)?.senderName, mode })
+    for (const row of memberRecords) if (row.senderId === sender) { row.receiveMode = mode; row.canDownload = mode !== 'blocked' }
+    localStorage.setItem('member-modes', JSON.stringify(memberModes))
+    return ok(null)
+  },
+  MemberDefer: (id) => { const row = memberRecords.find(item => item.deliveryId === id); if (row) row.localState = 'deferred'; return ok(null) },
+  MemberDownload: fixtureDownload,
+  MemberChooseFiles: () => ok(['D:\\项目资料\\设计交付清单.pdf', 'D:\\项目资料\\新版首页.fig']),
+  MemberChooseDirectory: () => ok('D:\\EasyShare\\团队文件'),
+  MemberSend: (member, paths) => {
+    for (const source of paths) memberRecords.unshift({ deliveryId: crypto.randomUUID(), batchId: 'fixture-send-batch', senderId: user.userId, recipientId: member.userId, senderName: user.nickName, recipientName: member.nickName, fileName: source.split(/[\\/]/).pop(), fileSize: 128, state: 'pending', receiveMode: '', canDownload: false, createdAt: iso(0), localPath: '', localState: '', localError: '' })
+    return ok('fixture-send-batch')
+  },
+  MemberSendSource: (recipient, fileId, version, name, size) => {
+    localStorage.setItem('member-source-send', JSON.stringify({ recipient, fileId, version, name, size }))
+    return ok('fixture-cloud-batch')
+  },
+  MemberHistory: (direction = 'all', _cursor = '', keyword = '') => ok({ nextCursor: '', outgoing: [], items: memberRecords.filter(row => (direction === 'all' || (direction === 'sent' ? row.senderId : row.recipientId) === user.userId) && `${row.fileName} ${row.senderName} ${row.recipientName}`.includes(keyword)) }),
   GetSnapshot: () => ok(snapshot),
   CurrentUser: () => ok(user),
   Login: (u: string, p: string) => (p === 'bad' ? Promise.reject(new Error('账号或密码不正确')) : ok(user)),
@@ -149,6 +219,7 @@ const app: Record<string, (arg?: any) => Promise<any>> = {
   MeetingStreamWarm: noop,
   MySpaces: () => ok([{ spaceId: 's1', spaceType: 'personal', ownerId: 'u1', spaceName: '李丰的个人空间', quotaBytes: 1099511627776, usedBytes: 489626271744, status: '0', permission: 'owner' }]),
   CloudList: () => ok(cloudFiles),
+  CloudListInSpace: () => ok(cloudFiles),
   CloudStars: () => ok(['Q4产品路线图.pdf']),
   CloudRecents: () => ok(['Q4产品路线图.pdf', '客户验收单.xlsx']),
   CloudRecycleList: () => ok([]),
@@ -162,11 +233,13 @@ const app: Record<string, (arg?: any) => Promise<any>> = {
     { id: 'ocr', name: '扫描件识别', description: '把扫描件转成可检索的文字，进入知识库自动建索引', icon: '🔍', author: '北岸工作室', version: '1.3.2', notes: '识别速度提升', publishedAt: iso(7000), updateAvailable: true },
   ]),
   CfapiMountPath: () => ok('D:\\EasyShare\\网盘'),
-  AdminListUsers: () => ok({ total: 46, rows: [
-    { userId: '1876001234567890123', userName: 'lifeng', nickName: '李丰', deptName: '产品部', status: '0', createTime: '2025-03-11', loginDate: iso(2) },
-    { userId: '1876001234567890124', userName: 'zhaomin', nickName: '赵敏', deptName: '设计部', status: '0', createTime: '2025-04-02', loginDate: iso(600) },
-    { userId: '1876001234567890125', userName: 'wangqiang', nickName: '王强', deptName: '研发部', status: '1', createTime: '2025-05-19', loginDate: iso(20000) },
-  ] }),
+  AdminListUsers: (pageNum = 1, pageSize = 30) => ok({ total: adminDirectoryRows.length, rows: adminDirectoryRows.slice((pageNum - 1) * pageSize, pageNum * pageSize) }),
+  AdminQueryUsers: (query) => {
+    const term = String(query.keyword || '').toLowerCase()
+    const matching = adminDirectoryRows.filter(row => (!query.status || row.status === query.status) && `${row.nickName} ${row.userName}`.toLowerCase().includes(term))
+    const size = query.pageSize || 30, start = ((query.pageNum || 1) - 1) * size
+    return ok({ total: matching.length, rows: matching.slice(start, start + size) })
+  },
   AdminCapacity: () => ok({ enabled: true, usableBytes: 2199023255552, poolBytes: 2199023255552, reservedBytes: 0, committedBytes: 1099511627776, usedBytes: 489626271744, unlimitedCount: 0 }),
   AdminListSpaces: () => ok([
     { spaceId: 's1', spaceType: 'personal', ownerId: 'u1', spaceName: '李丰的个人空间', quotaBytes: 1099511627776, usedBytes: 489626271744, status: '0', permission: 'owner' },
@@ -182,6 +255,8 @@ const app: Record<string, (arg?: any) => Promise<any>> = {
 window.go = { main: { App: new Proxy(app, { get: (target, key: string) => target[key] ?? noop }) } }
 window.runtime = new Proxy({}, {
   get: (_t, key: string) => {
+    if (key === 'EventsOnMultiple') return (name: string, callback: (...args: any[]) => void) => { if (!runtimeListeners.has(name)) runtimeListeners.set(name, new Set()); runtimeListeners.get(name)!.add(callback); return () => runtimeListeners.get(name)?.delete(callback) }
+    if (key === 'EventsOff') return (name: string) => runtimeListeners.delete(name)
     if (key === 'WindowIsMaximised') return () => Promise.resolve(false)
     if (key === 'Environment') return () => Promise.resolve({ platform: 'windows', buildType: 'dev' })
     return () => undefined

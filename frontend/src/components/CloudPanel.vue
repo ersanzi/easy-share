@@ -15,7 +15,7 @@ const props = defineProps<{ enabled: boolean; user?: AuthUser; spaces?: Space[];
 const sharedRef = ref<InstanceType<typeof SharedDrivePanel> | null>(null)
 const sharedAvailable = computed(() => props.user?.features.drive && props.user?.features.shared && props.spaces?.some(space => space.spaceType === 'shared' && space.permission))
 const sharedSelected = computed(() => props.selectedSpace === 'shared' && sharedAvailable.value)
-const emit = defineEmits<{ upload: [targetDir: string]; uploadFolder: [targetDir: string]; download: [key: string]; downloadAs: [key: string]; delete: [key: string, subCount?: number, subDirCount?: number]; share: [key: string] }>()
+const emit = defineEmits<{ upload: [targetDir: string]; uploadFolder: [targetDir: string]; download: [key: string]; downloadAs: [key: string]; delete: [key: string, subCount?: number, subDirCount?: number]; share: [key: string]; memberSend: [file: CloudFile] }>()
 
 const files = ref<CloudFile[]>([])
 const loading = ref(false)
@@ -510,6 +510,7 @@ const requestDownload = (key: string) => {
 const ctxDownload = () => runCtx(file => requestDownload(file.key))
 const ctxDownloadAs = () => runCtx(file => emit('downloadAs', file.key))
 const ctxShare = () => runCtx(file => { void requestShare(file.key) })
+const ctxMemberSend = () => runCtx(file => emit('memberSend', file))
 const ctxStar = () => runCtx(file => { void toggleStar(file) })
 const ctxRename = () => runCtx(() => startRename())
 const ctxMove = () => runCtx(() => {
@@ -1161,6 +1162,7 @@ defineExpose({ refresh: () => sharedSelected.value ? sharedRef.value?.refresh() 
           <button v-if="detail.previewKind !== 'unsupported'" class="secondary-button compact" type="button" @click="openPreview(detail)">预览</button>
           <button class="secondary-button compact" type="button" title="下载到接收目录，可在「活动」中查看进度" @click="requestDownload(detail.key)">下载</button>
           <button class="secondary-button compact" type="button" @click="requestShare(detail.key)">分享</button>
+          <button v-if="typeof detail.fileId === 'string'" class="secondary-button compact" type="button" @click="emit('memberSend', detail)">发送给成员</button>
           <button v-if="user?.features.knowledge" class="secondary-button compact" type="button" :disabled="knowledgeBusy" @click="processKnowledge(detail)">加入知识库</button>
           <button class="secondary-button compact" type="button" @click="openMove">移动</button>
         </div>
@@ -1195,6 +1197,7 @@ defineExpose({ refresh: () => sharedSelected.value ? sharedRef.value?.refresh() 
     <button class="ctx-item" type="button" @click="ctxDownloadAs">另存为…</button>
     <button v-if="user?.features.knowledge" class="ctx-item" type="button" :disabled="knowledgeBusy" @click="ctxKnowledge">加入知识库</button>
     <button class="ctx-item" type="button" @click="ctxShare">分享链接</button>
+    <button v-if="typeof ctxMenu.file.fileId === 'string'" class="ctx-item" type="button" @click="ctxMemberSend">发送给成员</button>
     <button class="ctx-item" type="button" @click="ctxStar">{{ ctxMenu.file && isStarred(ctxMenu.file.key) ? '取消星标' : '添加星标' }}</button>
     <div class="ctx-sep"></div>
     <button class="ctx-item" type="button" @click="ctxRename">重命名</button>

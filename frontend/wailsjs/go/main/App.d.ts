@@ -8,6 +8,7 @@ import {cloud} from '../models';
 import {drive} from '../models';
 import {desktop} from '../models';
 import {fsutil} from '../models';
+import {delivery} from '../models';
 import {plugin} from '../models';
 import {context} from '../models';
 
@@ -50,6 +51,8 @@ export function AdminPermissionHandoverSummary(arg1:string):Promise<account.Perm
 export function AdminPermissionMembers():Promise<Array<account.AdminMember>>;
 
 export function AdminPermissionRoles():Promise<Array<account.AdminRole>>;
+
+export function AdminQueryUsers(arg1:account.UserQuery):Promise<account.UserPage>;
 
 export function AdminRegisterEnabled():Promise<boolean>;
 
@@ -169,6 +172,8 @@ export function Greet(arg1:string):Promise<string>;
 
 export function KnowledgeAsk(arg1:string):Promise<knowledge.Answer>;
 
+export function KnowledgeConnect():Promise<knowledge.StatusView>;
+
 export function KnowledgeDocument(arg1:string,arg2:string):Promise<knowledge.DocumentView>;
 
 export function KnowledgeDocuments(arg1:number):Promise<knowledge.DocumentList>;
@@ -252,6 +257,44 @@ export function MeetingVoiceprintRemove(arg1:string):Promise<Array<knowledge.Mee
 export function MeetingVoiceprintsGet():Promise<Array<knowledge.MeetingVoiceprint>>;
 
 export function MeetingsList(arg1:number):Promise<Array<knowledge.Meeting>>;
+
+export function MemberAction(arg1:string,arg2:string):Promise<delivery.Record>;
+
+export function MemberCancel(arg1:string):Promise<void>;
+
+export function MemberChooseDirectory():Promise<string>;
+
+export function MemberChooseFiles():Promise<Array<string>>;
+
+export function MemberDefer(arg1:string):Promise<void>;
+
+export function MemberDownload(arg1:string):Promise<delivery.Record>;
+
+export function MemberHistory(arg1:string,arg2:string,arg3:string):Promise<delivery.Page>;
+
+export function MemberInbox():Promise<Array<delivery.Record>>;
+
+export function MemberList(arg1:string):Promise<Array<delivery.Member>>;
+
+export function MemberNotificationAllowed():Promise<boolean>;
+
+export function MemberOpenLocal(arg1:string,arg2:boolean):Promise<void>;
+
+export function MemberPreferences():Promise<Array<delivery.Preference>>;
+
+export function MemberRequestNotifications():Promise<boolean>;
+
+export function MemberRetry(arg1:string):Promise<void>;
+
+export function MemberSaveSettings(arg1:delivery.Settings):Promise<void>;
+
+export function MemberSend(arg1:delivery.Member,arg2:Array<string>):Promise<string>;
+
+export function MemberSendSource(arg1:string,arg2:string,arg3:number,arg4:string,arg5:number):Promise<string>;
+
+export function MemberSetPreference(arg1:string,arg2:string):Promise<void>;
+
+export function MemberSettings():Promise<delivery.Settings>;
 
 export function MySpaces():Promise<Array<account.Space>>;
 

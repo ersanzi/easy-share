@@ -14,7 +14,7 @@ class PurgedContentMapperTest {
         var statement = statement("referenced", Map.of("space", "shared", "owner", 0L, "key", ".content/test"));
         String sql = normalize(statement.getSql());
         assertTrue(sql.startsWith("select exists ("));
-        String[] branches = sql.split(" union all "); assertEquals(3, branches.length);
+        String[] branches = sql.split(" union all "); assertEquals(4, branches.length);
         for (String branch : branches) {
             assertTrue(branch.contains("space_type = ? and owner_id = ?"));
             assertFalse(branch.contains("file_id ="), "同名重建和不同 fileId 也可引用同一正文");
@@ -24,11 +24,14 @@ class PurgedContentMapperTest {
         assertTrue(branches[0].contains("content_path = ? or recycle_storage_path = ?"));
         assertTrue(branches[0].contains("content_path is null and file_path = ?"));
         assertTrue(branches[1].contains("from es_file_version")); assertTrue(branches[1].contains("storage_path = ?"));
-        assertTrue(branches[2].contains("from es_upload_session"));
-        assertTrue(branches[2].contains("status is null or status not in ('1', '2')"));
-        assertTrue(branches[2].contains("sealed_path = ? or staging_path = ? or file_path = ?"));
+        assertTrue(branches[2].contains("from es_delivery"));
+        assertTrue(branches[2].contains("content_path = ?"));
+        assertTrue(branches[2].contains("state in ('pending', 'downloaded')"));
+        assertTrue(branches[3].contains("from es_upload_session"));
+        assertTrue(branches[3].contains("status is null or status not in ('1', '2')"));
+        assertTrue(branches[3].contains("sealed_path = ? or staging_path = ? or file_path = ?"));
         assertEquals(java.util.List.of("space", "owner", "key", "key", "key", "space", "owner", "key",
-            "space", "owner", "key", "key", "key"), statement.getParameterMappings().stream().map(p -> p.getProperty()).toList());
+            "space", "owner", "key", "space", "owner", "key", "key", "key"), statement.getParameterMappings().stream().map(p -> p.getProperty()).toList());
     }
 
     @Test void candidatePagingIncludesRetainedPointersAndAlwaysAdvancesByStableId() {

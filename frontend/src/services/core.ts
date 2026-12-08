@@ -1,6 +1,11 @@
-import { account } from '../../wailsjs/go/models'
+import { account, delivery } from '../../wailsjs/go/models'
+import type { DeliveryMember, DeliveryPage, DeliveryRecord, DeliverySettings, DeliveryPreference } from '../types/core'
 import {
   AcceptTransfer,
+  MemberList, MemberHistory, MemberInbox, MemberSettings, MemberSaveSettings, MemberPreferences,
+  MemberSetPreference, MemberDefer, MemberAction, MemberDownload, MemberSend, MemberSendSource,
+  MemberRetry, MemberCancel, MemberChooseFiles, MemberChooseDirectory, MemberOpenLocal,
+  MemberNotificationAllowed, MemberRequestNotifications,
   AcceptTransferAs,
   AdminCreateUser,
   AdminAiConfigGet,
@@ -10,6 +15,7 @@ import {
   AdminGrantShared,
   AdminListSpaces,
   AdminListUsers,
+  AdminQueryUsers,
   AdminPermissionMembers,
   AdminPermissionRoles,
   AdminAssignRoles,
@@ -79,6 +85,7 @@ import {
   GetSettings,
   GetSnapshot,
   KnowledgeAsk,
+  KnowledgeConnect,
   KnowledgeDocument,
   KnowledgeDocuments,
   KnowledgeDownload,
@@ -213,6 +220,25 @@ export interface SettingsData {
 }
 
 export const core = {
+  memberList: (keyword = '') => MemberList(keyword) as Promise<DeliveryMember[]>,
+  memberHistory: (direction = 'all', cursor = '', keyword = '') => MemberHistory(direction, cursor, keyword) as Promise<DeliveryPage>,
+  memberInbox: () => MemberInbox() as Promise<DeliveryRecord[]>,
+  memberSettings: () => MemberSettings() as Promise<DeliverySettings>,
+  memberSaveSettings: (settings: DeliverySettings) => MemberSaveSettings(new delivery.Settings(settings)),
+  memberPreferences: () => MemberPreferences() as Promise<DeliveryPreference[]>,
+  memberSetPreference: (sender: string, mode: string) => MemberSetPreference(sender, mode),
+  memberDefer: MemberDefer,
+  memberAction: (id: string, action: string) => MemberAction(id, action) as Promise<DeliveryRecord>,
+  memberDownload: (id: string) => MemberDownload(id) as Promise<DeliveryRecord>,
+  memberSend: (member: DeliveryMember, paths: string[]) => MemberSend(new delivery.Member(member), paths),
+  memberSendSource: MemberSendSource,
+  memberRetry: MemberRetry,
+  memberCancel: MemberCancel,
+  memberChooseFiles: MemberChooseFiles,
+  memberChooseDirectory: MemberChooseDirectory,
+  memberOpenLocal: MemberOpenLocal,
+  memberNotificationAllowed: () => MemberNotificationAllowed() as Promise<boolean>,
+  memberRequestNotifications: () => MemberRequestNotifications() as Promise<boolean>,
   snapshot: () => GetSnapshot() as Promise<CoreSnapshot>,
   selectFile: SelectFile,
   selectFiles: SelectFiles,
@@ -279,6 +305,7 @@ export const core = {
   cloudRecycleRestore: CloudRecycleRestore,
   cloudRecyclePurge: CloudRecyclePurge,
   knowledgeStatus: () => KnowledgeStatus() as Promise<KnowledgeStatusData>,
+  knowledgeConnect: () => KnowledgeConnect() as Promise<KnowledgeStatusData>,
   knowledgeLogin: (serverUrl: string, username: string, password: string) =>
     KnowledgeLogin(serverUrl, username, password) as Promise<KnowledgeStatusData>,
   knowledgeLogout: KnowledgeLogout,
@@ -403,6 +430,8 @@ export const core = {
   // 管理页（P3）：客户端内自绘，直接调控制面。鉴权在控制面，非管理员一律被拒。
   adminListUsers: (pageNum: number, pageSize: number) =>
     AdminListUsers(pageNum, pageSize) as Promise<ManagedUserPage>,
+  adminQueryUsers: (query: import('../types/core').ManagedUserQuery) =>
+    AdminQueryUsers(new account.UserQuery(query)) as Promise<ManagedUserPage>,
   adminCreateUser: (userName: string, nickName: string, password: string) =>
     AdminCreateUser({ userName, nickName, password } as never),
   adminSetUserStatus: AdminSetUserStatus,

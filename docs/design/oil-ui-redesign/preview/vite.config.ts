@@ -6,12 +6,13 @@ import vue from '@vitejs/plugin-vue'
 import tailwindcss from '@tailwindcss/vite'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
+import { nativeHtmlCompilerOptions } from '../../../../frontend/vite.native-html'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const frontend = path.resolve(here, '../../../../frontend')
 
 export default defineConfig({
-  plugins: [vue(), tailwindcss()],
+  plugins: [vue({ template: { compilerOptions: nativeHtmlCompilerOptions } }), tailwindcss()],
   resolve: {
     modules: [path.join(frontend, 'node_modules'), 'node_modules'],
   },
