@@ -15,11 +15,12 @@ from app.main import create_app
 from tests.helpers import FakeStorage, make_services
 
 
-def test_managed_source_never_falls_back_to_anonymous_shared(tmp_path):
-    services = make_services(tmp_path, FakeStorage({"shared/policy.txt": b"secret policy"}))
+@pytest.mark.parametrize("key", ["shared/policy.txt", "spaces/1001/policy.txt"])
+def test_managed_source_never_falls_back_to_anonymous_shared(tmp_path, key):
+    services = make_services(tmp_path, FakeStorage({key: b"secret policy"}))
     with TestClient(create_app(services)) as client:
         response = client.post("/documents/process", json={
-            "file_id": "lab-name", "version_id": "v1", "object_key": "shared/policy.txt",
+            "file_id": "lab-name", "version_id": "v1", "object_key": key,
         })
         assert response.status_code == 403
 
@@ -74,7 +75,7 @@ def _control_plane(monkeypatch, services, content=b"policy secret travel"):
 
 
 @pytest.mark.parametrize("legacy_content", [None, b"obsolete logical object"])
-@pytest.mark.parametrize("logical_key", ["shared/policy.txt", "users/2/policy.txt", "personal/2/policy.txt"])
+@pytest.mark.parametrize("logical_key", ["shared/policy.txt", "users/2/policy.txt", "personal/2/policy.txt", "spaces/1001/policy.txt"])
 def test_published_drive_source_uses_signed_content_pointer(tmp_path, monkeypatch, legacy_content, logical_key):
     content = b"published immutable content"
     storage = FakeStorage({logical_key: legacy_content} if legacy_content else {})
@@ -224,9 +225,11 @@ def test_read_role_searches_and_views_but_cannot_download_source(tmp_path, monke
         assert client.get("/documents", headers=headers).json()["documents"][0]["can_download"] is False
 
 
-def test_revocation_immediately_removes_query_list_view_and_artifacts(tmp_path, monkeypatch):
-    services = make_services(tmp_path, FakeStorage({"shared/policy.txt": b"policy secret travel"}))
+@pytest.mark.parametrize("key", ["shared/policy.txt", "spaces/1001/policy.txt"])
+def test_revocation_immediately_removes_query_list_view_and_artifacts(tmp_path, monkeypatch, key):
+    services = make_services(tmp_path, FakeStorage({key: b"policy secret travel"}))
     state = _control_plane(monkeypatch, services)
+    state["key"] = key
     headers = {"Authorization": "Bearer trusted-sso"}
     with TestClient(create_app(services)) as client:
         job = _wait(client, client.post("/documents/process-drive", json={"file_id": "42", "version_id": "3"}, headers=headers).json(), headers)
@@ -293,7 +296,7 @@ def test_text_or_untrusted_process_cannot_replace_bound_drive_document(tmp_path,
 
 def test_public_ingestion_cannot_launder_managed_or_derived_source_keys(tmp_path):
     secrets = {"shared/private.txt": b"secret", "users/1/private.txt": b"secret", "derived/drive-42/v3/source": b"secret",
-               "./shared/private.txt": b"secret", "source/../shared/private.txt": b"secret"}
+               "./shared/private.txt": b"secret", "source/../shared/private.txt": b"secret", "spaces/1001/private.txt": b"secret"}
     services = make_services(tmp_path, FakeStorage(secrets))
     with TestClient(create_app(services)) as client:
         for key in secrets:

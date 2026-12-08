@@ -57,12 +57,14 @@
 | Go | 全仓通过，30 个有测试包；新增账号、版本、回收客户端回归通过 |
 | 前端 | 247 项全量通过；最后变更涉及的管理/集中状态/token 74 项再验证通过；vue-tsc 与生产构建通过 |
 | Java | clean test 535 项，0 failures/errors/skips；随后 Maven 打包，核对包内 FileRoleService 字节码与本次编译一致 |
-| Python | 343 passed，1 skipped，1 deselected；知识侧未改实现 |
+| Python | 347 passed，1 skipped，1 deselected；新协同前缀纳入受管来源，可信冻结、读取与撤权回归通过 |
 | 部署 | 103 项契约测试通过；真实 PostgreSQL 迁移重放两次保留空间/文件/历史/回收记录，非法 owner 分区与负版本继续拒绝 |
-| 真实活栈 | 新建独立 RuoYi/PostgreSQL/Redis/RustFS；同名正文隔离、部门调离/未分配、项目 read/write/manage、配额越权、版本恢复、稳定移动、回收恢复、知识 SHA256、接收人来源 ACL、旧会话撤权、上传途中撤权与功能停用均通过 |
+| 真实活栈 | 新建独立 RuoYi/PostgreSQL/Redis/RustFS；同名正文隔离、部门调离/未分配、项目 read/write/manage、配额越权、版本恢复、稳定移动、回收恢复、知识 SHA256、接收人来源 ACL、旧会话撤权、上传途中撤权与功能停用均通过；真实 Python API 对接控制面/存储的入库、原件、检索与项目暂停后的阅读/产物/检索/清单撤权通过 |
 | 界面 | 真实 Vue + 独立 Wails 替身，7 组主要流程、11 张状态截图；1280×800/900×800，保存刷新读回、失败保留草稿、键盘菜单、双击预览和迟到请求；Oil 截图检查无页面错误、溢出、坏图与可读性提示 |
 
 活栈回归入口：`internal/drive/collaboration_live_test.go` · `TestLiveCompanyCollaboration`。编排与真实 DDL 检查：`scripts/diag/company_collaboration_live.py` · `verify_migration`。界面脚本为 `scripts/diag/check-company-collaboration-ui.mjs`；运行原文与截图留在 `build/diag/company-collaboration-*`，凭据只存在任务私有临时目录，不进入仓库。
+
+跨服务收尾检查发现 Python 仅把 personal/shared 视为受管来源，新 `spaces/{spaceId}/` 会被拒绝可信入库，历史入口还可能按普通来源处理。先复现 5 个失败回归，再统一空间前缀判据，补齐可信来源与匿名入口限制。实际端到端证据入口：`scripts/diag/company_knowledge_proof.py` · `main`。主改造 `9d4c90a` 已推送双仓；此补齐同步知识服务升级要求。
 
 开发构建位于 `build/bin/company-collaboration/easyshare.exe` 与同目录 `easyshare-core.exe`，桌面产品版本仍为 0.5.6；原安装应用未被替换。本轮没有生成/安装新的 NSIS 包、发布 tag 或修改在线更新源。
 

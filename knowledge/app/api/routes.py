@@ -255,8 +255,7 @@ def process_document(req: ProcessDocumentRequest, request: Request) -> Processin
     # 内部/测试调用可显式指定 owner；两者皆无为共享文档（None）
     token_user = getattr(request.state, "user", None)
     # 受管命名空间不能沿用匿名共享口径；后续绑定只信控制面身份。
-    key = req.object_key.replace("\\", "/").lstrip("/")
-    if key.startswith(("shared/", "users/")) and not (token_user or {}).get("authority") == "ruoyi":
+    if managed_key(req.object_key) and not (token_user or {}).get("authority") == "ruoyi":
         raise HTTPException(status.HTTP_403_FORBIDDEN, "网盘来源需要控制面登录和可信绑定")
     owner = (token_user or {}).get("username") or req.owner
     if token_user and req.owner and req.owner != owner:

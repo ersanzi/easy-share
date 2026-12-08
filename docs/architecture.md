@@ -45,6 +45,8 @@ EasyShare 由两个进程组成（Windows 为 .exe，macOS 为无后缀二进制
 
 **公司协同空间（2026-12-08）**：空间模型增加 department/team、所属部门与用途说明；部门有效成员自动取得 write，项目由明确账号/部门邀请获得 read/write/manage。服务端实时校验账号、部门、功能、空间状态与文件角色。新的稳定空间 ID 选择器由 `platform-drive/src/main/java/org/dromara/easyshare/drive/DriveScope.java` · `DriveScope` 转换为 `shared + owner_id=space_id` 生命周期分区，前缀为 `spaces/{spaceId}/`；原 personal 用户分区和 shared 公司 owner=0 分区兼容。列表、上传发布、移动、版本、回收、知识来源及成员投递均携带同一分区。DDL 为 `deploy/ruoyi-db/easyshare-collaboration-spaces.sql`，须在更新控制面前执行。
 
+知识服务由 `knowledge/app/rag/access.py` · `managed_key` 将 `spaces/` 与旧个人/公司前缀统一视为受管来源；可信入库冻结封存正文，阅读、检索、清单与原件逐请求回查控制面。新增协同空间上线时必须同时升级知识服务，避免旧入口把新前缀当作普通来源。
+
 **界面导航与权限刷新**：前端在 `frontend/src/composables/useEasyShare.ts` · `useEasyShare` 集中保存管理菜单与空间身份，同账号资料刷新保留菜单和草稿；迟到查询只能更新内容。权限不可用时保留所选页面并收起受限组件，确认恢复后回到原菜单。可见窗口每 30 秒及窗口恢复时通过 `app_collaboration.go` · `RefreshAccountPermissions` 重读权限和空间。新部门/项目为应用内工作区，尚未扩展 CFAPI 或原生挂载根。
 
 ## 2. 主要代码入口

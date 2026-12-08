@@ -26,6 +26,6 @@
 
 ## 升级顺序与兼容
 
-先执行 `deploy/ruoyi-db/easyshare-collaboration-spaces.sql`，再更新全部控制面实例，然后更新 Core 与桌面端。迁移沿用原 personal/shared 别名、`users/{userId}/` 与 `shared/` 对象分区；新空间使用稳定空间 ID 和 `spaces/{spaceId}/` 分区，文件生命周期表内部保留 shared 类型并以空间 ID 隔离 owner 分区。
+先执行 `deploy/ruoyi-db/easyshare-collaboration-spaces.sql`，再更新全部控制面实例和知识服务，然后更新 Core 与桌面端。知识服务必须把 `spaces/` 纳入受管来源，才能可信入库与实时撤权。迁移沿用原 personal/shared 别名、`users/{userId}/` 与 `shared/` 对象分区；新空间使用稳定空间 ID 和 `spaces/{spaceId}/` 分区，文件生命周期表内部保留 shared 类型并以空间 ID 隔离 owner 分区。
 
 部门/项目目前是应用内工作区，尚未增加 Windows CFAPI 或资源管理器的独立根。暂停空间保留正文和历史；回滚旧控制面不得删除新空间数据，也不能把新空间映射为个人或公司分区。本轮本地构建与独立活栈验收不代表已更新公司服务器，完整证据见[迭代记录](iterations/2026-12-08-company-collaboration.md)。

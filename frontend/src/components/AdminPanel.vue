@@ -366,7 +366,7 @@ const loadUserQuery = async (query: ManagedUserQuery = userQuery.value): Promise
 const load = () => { void loadOverview(); return loadUserQuery() }
 const retryUsers = () => loadUserQuery(lastUserQuery)
 const saveUserDepartment = async (user: ManagedUser) => {
-  if (directoryBusy.value || !deptReady.value || !isSuper.value || user.userId === '1') return
+  if (directoryBusy.value || !deptReady.value || !isSuper.value || user.userId === '1' || user.userId === currentUser.value?.userId) return
   const next = departmentDraft.value[user.userId] ?? ''
   if (next === (user.deptId ?? '')) return
   if (next && !depts.value.some(dept => dept.deptId === next)) { notify('请选择有效的部门', 'error'); return }
@@ -1068,7 +1068,7 @@ const roleSummary = (role: AdminRole) => {
               <strong>{{ user.nickName || user.userName }}</strong>
               <span>{{ user.userName }}<template v-if="user.deptName"> · {{ user.deptName }}</template></span>
             </div>
-            <div v-if="user.userId !== '1'" class="admin-dept-assignment">
+            <div v-if="user.userId !== '1' && user.userId !== currentUser?.userId" class="admin-dept-assignment">
               <select v-model="departmentDraft[user.userId]" :aria-label="(user.nickName || user.userName) + '的所属部门'" :disabled="directoryBusy || !deptReady">
                 <option value="">未分配部门</option>
                 <option v-if="user.deptId && !depts.some(dept => dept.deptId === user.deptId)" :value="user.deptId" disabled>{{ user.deptName || '原部门' }}（不可用）</option>

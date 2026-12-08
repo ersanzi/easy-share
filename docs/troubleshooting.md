@@ -8,6 +8,7 @@
 - 控制面把普通员工的雪花账号 ID 序列化为字符串，版本作者不能用 Go int64 直接反序列化。版本列表兼容数字/字符串，在 Wails 边界保持字符串。回归：`internal/drive/version_test.go` · `TestVersionsPreserveSnowflakeAuthorAcrossTheBridge`。
 - 回收站恢复不能直接使用只接受 active 状态的下载/文件访问判据。仅在回收管理的授权投影中按活动文件裁决当前成员角色，原记录仍保持 recycled，已删除正文的下载依然拒绝。实现：`platform-drive/src/main/java/org/dromara/easyshare/drive/service/FileRoleService.java` · `assertRecycleManage`。
 - 新空间复用 shared 文件生命周期时，检查数据库批次约束和客户端能力探测。回收批次的 owner 分区必须接受已登记的空间 ID，原幂等身份与版本约束保留；能力探测使用统一空间校验。证据：`internal/drive/recycle_operations_test.go` · `TestRestoreCollaborationOperationPreservesSpaceSelector`。
+- 受管空间扩展时同时检查知识服务。`spaces/` 必须走可信绑定与实时 ACL，不能被旧个人/公司前缀判断漏掉。判据集中在 `knowledge/app/rag/access.py` · `managed_key`，实际控制面/存储对接回归见 `scripts/diag/company_knowledge_proof.py` · `main`。
 - Wails 重生成后，独立 Vite 预览可能保留旧 App.js 模块图；先核对磁盘导出与类型声明，再重启自己的预览服务。不要手工伪造生成绑定来消除报错。
 
 ## 已有 RustFS 的复用与备份（2026-12-07）

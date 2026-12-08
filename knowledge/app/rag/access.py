@@ -25,7 +25,7 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 def managed_key(key: str | None) -> bool:
     # 可疑别名也算受管，绝不因为斜杠/大小写异常降级成共享文档。
     normalized = (key or "").strip().replace("\\", "/").lstrip("/").lower()
-    return normalized in ("shared", "users", "personal") or normalized.startswith(("shared/", "users/", "personal/"))
+    return normalized in ("shared", "users", "personal", "spaces") or normalized.startswith(("shared/", "users/", "personal/", "spaces/"))
 
 
 class KnowledgeAccess:
