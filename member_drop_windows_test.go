@@ -79,14 +79,23 @@ func TestMemberOleUsesRealShellFileIdentity(t *testing.T) {
 	if err := os.WriteFile(path, []byte("native member identity"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	object, err := nativeShellDataObject(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer releaseNativeShellData(object)
-	paths, err := memberOleFilePaths(object)
-	if err != nil || len(paths) != 1 || paths[0] != path {
-		t.Fatal("原生接收入口没有读取真实 Shell 文件身份", paths, err)
+	for _, sourcePath := range nativeShellSourcePaths(t, path) {
+		func() {
+			object, err := nativeShellDataObject(sourcePath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer releaseNativeShellData(object)
+			paths, err := memberOleFilePaths(object)
+			if err != nil || len(paths) != 1 {
+				t.Fatalf("原生接收入口没有读取真实 Shell 文件身份：来源=%q，实际=%q，错误=%v", sourcePath, paths, err)
+			}
+			wantFile, wantErr := os.Stat(sourcePath)
+			gotFile, gotErr := os.Stat(paths[0])
+			if wantErr != nil || gotErr != nil || !os.SameFile(wantFile, gotFile) {
+				t.Fatalf("原生接收入口引用了不同文件：来源=%q，实际=%q，错误=%v/%v", sourcePath, paths[0], wantErr, gotErr)
+			}
+		}()
 	}
 	if paths, err := memberOleFilePaths(0); err == nil || len(paths) != 0 {
 		t.Fatal("非文件对象被当作本机文件")

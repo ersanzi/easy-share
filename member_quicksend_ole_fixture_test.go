@@ -224,6 +224,25 @@ func releaseNativeShellData(object uintptr) {
 	release.Call(object)
 }
 
+// 同一文件的长路径与 8.3 别名都走真实 Shell；未提供短别名的文件系统仍验证原路径。
+func nativeShellSourcePaths(t *testing.T, path string) []string {
+	t.Helper()
+	paths := []string{path}
+	name, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	buffer := make([]uint16, 1024)
+	length, err := windows.GetShortPathName(name, &buffer[0], uint32(len(buffer)))
+	if err != nil || length == 0 || length >= uint32(len(buffer)) {
+		t.Fatalf("读取原生文件短路径失败：%v", err)
+	}
+	if short := windows.UTF16ToString(buffer); short != path {
+		paths = append(paths, short)
+	}
+	return paths
+}
+
 func nativeShellDrag(ctx context.Context, object uintptr) error {
 	// 来源同样使用原生头，避免在嵌套 COM 回调期间把 Go 栈地址长期交给系统。
 	ole := windows.NewLazySystemDLL("ole32.dll")
@@ -257,44 +276,51 @@ func TestNativeShellSourceProvidesFileDrop(t *testing.T) {
 	if err := os.WriteFile(path, []byte("native source proof"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	object, err := nativeShellDataObject(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer releaseNativeShellData(object)
-	format := struct {
-		Format uint16
-		Device uintptr
-		Aspect uint32
-		Index  int32
-		Medium uint32
-	}{Format: 15, Aspect: 1, Index: -1, Medium: 1}
-	vtbl := *(*uintptr)(unsafe.Pointer(object))
-	query := edge.ComProc(*(*uintptr)(unsafe.Pointer(vtbl + 5*unsafe.Sizeof(uintptr(0)))))
-	status, _, _ := query.Call(object, uintptr(unsafe.Pointer(&format)))
-	if int32(status) < 0 {
-		t.Fatalf("Shell 来源没有标准 CF_HDROP：0x%x", status)
-	}
-	medium := struct {
-		Type    uint32
-		Handle  uintptr
-		Unknown uintptr
-	}{}
-	get := edge.ComProc(*(*uintptr)(unsafe.Pointer(vtbl + 3*unsafe.Sizeof(uintptr(0)))))
-	status, _, _ = get.Call(object, uintptr(unsafe.Pointer(&format)), uintptr(unsafe.Pointer(&medium)))
-	if int32(status) < 0 || medium.Type != 1 || medium.Handle == 0 {
-		t.Fatalf("Shell 来源无法提供文件路径：0x%x", status)
-	}
-	defer windows.NewLazySystemDLL("ole32.dll").NewProc("ReleaseStgMedium").Call(uintptr(unsafe.Pointer(&medium)))
-	queryFile := windows.NewLazySystemDLL("shell32.dll").NewProc("DragQueryFileW")
-	count, _, _ := queryFile.Call(medium.Handle, 0xffffffff, 0, 0)
-	if count != 1 {
-		t.Fatalf("Shell 来源文件数=%d，期望 1", count)
-	}
-	length, _, _ := queryFile.Call(medium.Handle, 0, 0, 0)
-	buffer := make([]uint16, length+1)
-	queryFile.Call(medium.Handle, 0, uintptr(unsafe.Pointer(&buffer[0])), uintptr(len(buffer)))
-	if got := windows.UTF16ToString(buffer); filepath.Clean(got) != path {
-		t.Fatalf("Shell 文件身份不一致：%q", got)
+	for _, sourcePath := range nativeShellSourcePaths(t, path) {
+		func() {
+			object, err := nativeShellDataObject(sourcePath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer releaseNativeShellData(object)
+			format := struct {
+				Format uint16
+				Device uintptr
+				Aspect uint32
+				Index  int32
+				Medium uint32
+			}{Format: 15, Aspect: 1, Index: -1, Medium: 1}
+			vtbl := *(*uintptr)(unsafe.Pointer(object))
+			query := edge.ComProc(*(*uintptr)(unsafe.Pointer(vtbl + 5*unsafe.Sizeof(uintptr(0)))))
+			status, _, _ := query.Call(object, uintptr(unsafe.Pointer(&format)))
+			if int32(status) < 0 {
+				t.Fatalf("Shell 来源没有标准 CF_HDROP：0x%x", status)
+			}
+			medium := struct {
+				Type    uint32
+				Handle  uintptr
+				Unknown uintptr
+			}{}
+			get := edge.ComProc(*(*uintptr)(unsafe.Pointer(vtbl + 3*unsafe.Sizeof(uintptr(0)))))
+			status, _, _ = get.Call(object, uintptr(unsafe.Pointer(&format)), uintptr(unsafe.Pointer(&medium)))
+			if int32(status) < 0 || medium.Type != 1 || medium.Handle == 0 {
+				t.Fatalf("Shell 来源无法提供文件路径：0x%x", status)
+			}
+			defer windows.NewLazySystemDLL("ole32.dll").NewProc("ReleaseStgMedium").Call(uintptr(unsafe.Pointer(&medium)))
+			queryFile := windows.NewLazySystemDLL("shell32.dll").NewProc("DragQueryFileW")
+			count, _, _ := queryFile.Call(medium.Handle, 0xffffffff, 0, 0)
+			if count != 1 {
+				t.Fatalf("Shell 来源文件数=%d，期望 1", count)
+			}
+			length, _, _ := queryFile.Call(medium.Handle, 0, 0, 0)
+			buffer := make([]uint16, length+1)
+			queryFile.Call(medium.Handle, 0, uintptr(unsafe.Pointer(&buffer[0])), uintptr(len(buffer)))
+			got := windows.UTF16ToString(buffer)
+			wantFile, wantErr := os.Stat(sourcePath)
+			gotFile, gotErr := os.Stat(got)
+			if wantErr != nil || gotErr != nil || !os.SameFile(wantFile, gotFile) {
+				t.Fatalf("Shell 文件身份不一致：来源=%q，实际=%q，错误=%v/%v", sourcePath, got, wantErr, gotErr)
+			}
+		}()
 	}
 }

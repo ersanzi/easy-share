@@ -1,5 +1,12 @@
 # EasyShare 故障排查
 
+## Windows CI 的原生 Shell 文件身份误判（2026-12-08）
+
+- `SHParseDisplayName` / `CF_HDROP` 会把 8.3 短路径别名还原为长路径。GitHub Windows runner 的临时目录可含 `RUNNER~1`；把返回路径与输入字符串比较会误报，即使实际文件完全相同。用真实短路径临时目录运行两项原生测试，可稳定复现。
+- 两项测试先核对 CF_HDROP、文件数与错误，再对来源和返回路径执行 `os.Stat` / `os.SameFile`。不能以大小写折叠或文件名相同代替物理身份；错误对象仍被拒绝。回归：`member_drop_windows_test.go` · `TestMemberOleUsesRealShellFileIdentity`、`member_quicksend_ole_fixture_test.go` · `TestNativeShellSourceProvidesFileDrop`。
+- `member_quicksend_ole_fixture_test.go` · `nativeShellSourcePaths` 通过系统 API 取得同一文件的长路径和短别名，两种输入均走真实 Shell；每个来源单独释放 COM 数据和 STGMEDIUM，避免循环中的原生资源悬挂。
+- v0.5.7 已推正式标签后发现该 CI 问题，保留标签并将不完整 Release 标为预发布，修复后升 v0.5.8；不重打旧标签或把新提交的安装资产混入旧标签。过程见[发行记录](iterations/2026-12-08-v0.5.8-release.md)。
+
 ## 网盘筛选、菜单焦点与窄屏验收（2026-12-08）
 
 - 最近/收藏是空间级视图，不能复用只列根目录直接文件的结果；要平铺后代文件，同时排除目录占位。视图判据见 `frontend/src/utils/driveFolder.ts` · `buildDriveView`。全选从可见文件提取键，避免对筛选外文件执行批量操作：`frontend/src/components/CloudPanel.vue` · `allFileKeys`。
