@@ -40,6 +40,8 @@ HTTPS 默认入口的内网路径保持 HTTPS，防止重叠的私有网段或�
 
 第二轮源码完成。Go 受影响包、Core 和 Windows Wails 构建、绑定生成、前端类型/生产构建、Java reactor package（130 份主源码、跳过测试）通过。部署 Python 语法、设计 token、406 条文档引用与空白检查通过；推送后的 CI 随 `dev` 规则运行。
 
+代码提交 `f4cd6a3f5498161af7908731e9104586d3f23f64` 已推送 Gitee/GitHub `dev`，远端哈希一致。[Quality Gates](https://github.com/ersanzi/easy-share/actions/runs/48217959988) 和 [Backend regression](https://github.com/ersanzi/easy-share/actions/runs/48217959968) 全部通过，后者 Go、Java、部署契约三项均成功。本地测试套件未运行，远端自动回归保留开启。
+
 ### 本机运行证据
 
 隔离 HTTP 入口在本机可绑定私有网卡上运行，使用合成数据与合成授权响应，没有读取或修改公司文件；探针在 `build/diag/`，未新增仓库测试用例或运行本地测试套件。
