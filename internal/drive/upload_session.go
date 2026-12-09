@@ -19,6 +19,8 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	cloudtransport "easyshare/internal/cloud/transport"
 )
 
 const (
@@ -57,7 +59,7 @@ const (
 	//
 	// 30 秒取值依据：健康单片 ~150ms，是 **200 倍**余量；
 	// 同时它只要求「有字节在动」，所以慢链路不受影响。
-	uploadStall = 30 * time.Second
+	uploadStall = cloudtransport.DefaultUploadStall
 )
 
 // stallReader 在「一段时间内没有任何字节被读出」时触发回调（通常用于取消请求）。
@@ -66,24 +68,17 @@ const (
 // 读侧每成功一次就重置计时器；传输层因为对端不接收而停止调用 Read 时，
 // 计时器自然到期——这正是「挂死」的定义。
 type stallReader struct {
-	reader io.Reader
-	timer  *time.Timer
+	io.Reader
+	stopWatch func()
 }
 
 func newStallReader(reader io.Reader, stall time.Duration, onStall func()) *stallReader {
-	return &stallReader{reader: reader, timer: time.AfterFunc(stall, onStall)}
-}
-
-func (s *stallReader) Read(p []byte) (int, error) {
-	n, err := s.reader.Read(p)
-	if n > 0 {
-		s.timer.Reset(uploadStall)
-	}
-	return n, err
+	watch, stop := cloudtransport.WatchReader(reader, stall, onStall)
+	return &stallReader{Reader: watch, stopWatch: stop}
 }
 
 // stop 释放计时器（避免 goroutine 悬挂到窗口结束）。
-func (s *stallReader) stop() { s.timer.Stop() }
+func (s *stallReader) stop() { s.stopWatch() }
 
 // PartETag 已完成分片回执（Complete 的最小必填项）。
 type PartETag struct {
@@ -192,7 +187,8 @@ type sessionCreateData struct {
 	CommitProtocol int       `json:"commitProtocol"`
 }
 type sessionPartData struct {
-	URL string `json:"url"`
+	URL    string `json:"url"`
+	LANURL string `json:"lanUrl"`
 }
 type sessionCompleteData struct {
 	FileID FlexInt64 `json:"fileId"`
@@ -241,18 +237,24 @@ func (c *Client) createSession(ctx context.Context, token, space, path string,
 
 // presignSessionPart 换单分片预签名 URL。
 func (c *Client) presignSessionPart(ctx context.Context, token string, sessionID int64, partNumber int) (string, error) {
+	data, err := c.presignSessionPartTargets(ctx, token, sessionID, partNumber)
+	return data.URL, err
+}
+
+// 两条路由同属原会话，续传时不持久化任何签名地址。
+func (c *Client) presignSessionPartTargets(ctx context.Context, token string, sessionID int64, partNumber int) (presignData, error) {
 	body, err := json.Marshal(map[string]any{"sessionId": sessionID, "partNumber": partNumber})
 	if err != nil {
-		return "", err
+		return presignData{}, err
 	}
-	var data sessionPartData
+	var data presignData
 	if err := c.call(ctx, http.MethodPost, "/easyshare/drive/upload-session/part", token, body, &data); err != nil {
-		return "", err
+		return presignData{}, err
 	}
 	if data.URL == "" {
-		return "", fmt.Errorf("签发分片 %d 失败：服务端返回空 URL", partNumber)
+		return presignData{}, fmt.Errorf("签发分片 %d 失败：服务端返回空 URL", partNumber)
 	}
-	return data.URL, nil
+	return data, nil
 }
 
 // completeSession 提交分片清单；服务端幂等（重复 Complete 返回同一 fileId）。
@@ -300,50 +302,7 @@ func (c *Client) abortSession(ctx context.Context, token string, sessionID int64
 // putPartWithRetry 单分片直传对象存储，重试 partUploadRetries 次。
 // bodyFn 每次尝试重建 reader（SectionReader 读过一次就到尾，重试必须重开）。
 func (c *Client) putPartWithRetry(ctx context.Context, url string, bodyFn func() io.Reader, size int64) (string, error) {
-	var etag string
-	var lastErr error
-	for attempt := 0; attempt < partUploadRetries; attempt++ {
-		if attempt > 0 {
-			select {
-			case <-ctx.Done():
-				return "", ctx.Err()
-			case <-time.After(time.Duration(attempt) * 500 * time.Millisecond):
-			}
-		}
-		// 停滞守卫：若一段时间内没有任何字节流动，就取消这次尝试。
-		// 取消会让 Do() 返回错误 → 进下一次重试，而不是无限期挂住。
-		attemptCtx, cancelAttempt := context.WithCancel(ctx)
-		guard := newStallReader(bodyFn(), uploadStall, cancelAttempt)
-		req, err := http.NewRequestWithContext(attemptCtx, http.MethodPut, url, guard)
-		if err != nil {
-			guard.stop()
-			cancelAttempt()
-			return "", err
-		}
-		req.ContentLength = size
-		// 分片 URL 与单请求一致：不签 Content-Type，客户端也不得设该头
-		resp, err := c.transfer.Do(req)
-		guard.stop()
-		if err != nil {
-			cancelAttempt()
-			lastErr = err
-			continue
-		}
-		_, _ = io.Copy(io.Discard, resp.Body)
-		resp.Body.Close()
-		cancelAttempt()
-		if resp.StatusCode/100 != 2 {
-			lastErr = fmt.Errorf("对象存储返回 %s", resp.Status)
-			continue
-		}
-		etag = resp.Header.Get("ETag")
-		if etag == "" {
-			lastErr = fmt.Errorf("对象存储未返回分片 ETag")
-			continue
-		}
-		return etag, nil
-	}
-	return "", lastErr
+	return c.putTransferTargets(ctx, presignData{URL: url}, size, bodyFn, partUploadRetries, true)
 }
 
 // uploadFileMultipart 分片上传主流程：续传 → 逐分片（跳过已完成）→ 幂等 Complete。
@@ -397,15 +356,15 @@ func (c *Client) uploadFileMultipart(ctx context.Context, token, space, objectPa
 		if err := ctx.Err(); err != nil {
 			return err // 会话快照已落盘，下次同指纹自动续传
 		}
-		url, err := c.presignSessionPart(ctx, token, state.SessionID, int(partNumber))
+		urls, err := c.presignSessionPartTargets(ctx, token, state.SessionID, int(partNumber))
 		if err != nil {
 			return err
 		}
 		offset := (partNumber - 1) * state.PartSize
 		length := partBytes(state.PartSize, partNumber, size)
-		etag, err := c.putPartWithRetry(ctx, url, func() io.Reader {
+		etag, err := c.putTransferTargets(ctx, urls, length, func() io.Reader {
 			return io.NewSectionReader(file, offset, length)
-		}, length)
+		}, partUploadRetries, true)
 		if err != nil {
 			return fmt.Errorf("上传分片 %d/%d 失败：%w", partNumber, totalParts, err)
 		}

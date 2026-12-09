@@ -122,6 +122,9 @@ type Client struct {
 	// VerifyUploadCommit 仅在装配方确认服务端 UploadCommitVerification 能力后启用。
 	// 默认 false：不增加旧服务端/旧测试的请求，也不逐次 GET capabilities。
 	VerifyUploadCommit bool
+
+	// OnTransfer 是可选诊断回调，构造后、传输开始前设置；不包含签名 URL。
+	OnTransfer func(TransferRoute)
 }
 
 // SetTransferTransportForTest 替换直传/直取用的传输层（**仅供测试**）。
@@ -156,6 +159,7 @@ type ruoyiResp struct {
 // url 为空、客户端跳过字节上传。
 type presignData struct {
 	URL            string    `json:"url"`
+	LANURL         string    `json:"lanUrl"`
 	Path           string    `json:"path"`
 	Deduped        bool      `json:"deduped"`
 	SessionID      FlexInt64 `json:"sessionId"`
@@ -604,8 +608,8 @@ func (c *Client) putOnceWithRetry(ctx context.Context, what, token, space, path 
 	if prepared.CommitProtocol != 2 || prepared.SessionID.Int64() <= 0 || prepared.Deduped {
 		return UploadResult{}, fmt.Errorf("服务端尚未支持安全上传发布，请联系管理员升级控制面")
 	}
-	if err := c.putURLWithRetry(ctx, what, path, prepared.URL, size, bodyFn); err != nil {
-		return UploadResult{}, err
+	if _, err := c.putTransferTargets(ctx, prepared, size, bodyFn, singlePutRetries, false); err != nil {
+		return UploadResult{}, fmt.Errorf("%s失败（%s，已重试 %d 次）：%w", what, path, singlePutRetries, err)
 	}
 	// PUT 成功只是暂存成功；只有会话确认成功才向调用方报告上传完成。
 	_, err = c.completeSession(ctx, token, &sessionState{SessionID: prepared.SessionID.Int64(), Done: []PartETag{}})
@@ -621,71 +625,22 @@ func (c *Client) putOnceWithRetry(ctx context.Context, what, token, space, path 
 // 彻底不动（uploadStall）才判连接死亡并重试——这样慢链路不会被误杀。
 func (c *Client) putURLWithRetry(ctx context.Context, what, path, target string,
 	size int64, bodyFn func() io.Reader) error {
-	var lastErr error
-	for attempt := 0; attempt < singlePutRetries; attempt++ {
-		if attempt > 0 {
-			select {
-			case <-ctx.Done():
-				return ctx.Err()
-			case <-time.After(time.Duration(attempt) * 500 * time.Millisecond):
-			}
-		}
-		attemptCtx, cancelAttempt := context.WithCancel(ctx)
-		guard := newStallReader(bodyFn(), uploadStall, cancelAttempt)
-		req, buildErr := http.NewRequestWithContext(attemptCtx, http.MethodPut, target, guard)
-		if buildErr != nil {
-			guard.stop()
-			cancelAttempt()
-			return buildErr
-		}
-		// 预签名刻意不签 Content-Type，故这里不设该头，避免签名不匹配。
-		if size >= 0 {
-			req.ContentLength = size
-		}
-		// 非 nil 的包装 reader 配合 ContentLength=0 会被 net/http 当作未知长度，
-		// 改发 chunked；明确空正文才能发送对象存储所需的 Content-Length: 0。
-		if size == 0 {
-			req.Body = http.NoBody
-		}
-		resp, doErr := c.transfer.Do(req)
-		guard.stop()
-		if doErr != nil {
-			cancelAttempt()
-			lastErr = doErr
-			continue
-		}
-		_, _ = io.Copy(io.Discard, resp.Body)
-		resp.Body.Close()
-		cancelAttempt()
-		if resp.StatusCode/100 != 2 {
-			lastErr = fmt.Errorf("对象存储返回 %s", resp.Status)
-			continue
-		}
-		return nil
+	_, err := c.putTransferTargets(ctx, presignData{URL: target}, size, bodyFn, singlePutRetries, false)
+	if err != nil {
+		return fmt.Errorf("%s失败（%s，已重试 %d 次）：%w", what, path, singlePutRetries, err)
 	}
-	if lastErr == nil {
-		lastErr = fmt.Errorf("上传未成功")
-	}
-	return fmt.Errorf("%s失败（%s，已重试 %d 次）：%w", what, path, singlePutRetries, lastErr)
+	return nil
 }
 
 // Open 换取预签名 URL 后打开对象内容，调用方负责关闭。
 func (c *Client) Open(ctx context.Context, token, space, path string) (io.ReadCloser, int64, error) {
-	target, err := c.PresignGet(ctx, token, space, path)
-	if err != nil {
-		return nil, 0, err
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
-	if err != nil {
-		return nil, 0, err
-	}
-	resp, err := c.transfer.Do(req)
+	resp, err := c.downloadResponse(ctx, token, space, path, "")
 	if err != nil {
 		return nil, 0, fmt.Errorf("读取对象存储失败：%w", err)
 	}
-	if resp.StatusCode/100 != 2 {
+	if resp.StatusCode != http.StatusOK {
 		resp.Body.Close()
-		return nil, 0, fmt.Errorf("下载 %s 失败：对象存储返回 %s", path, resp.Status)
+		return nil, 0, fmt.Errorf("下载 %s 失败：对象存储返回 HTTP %d", path, resp.StatusCode)
 	}
 	return resp.Body, resp.ContentLength, nil
 }

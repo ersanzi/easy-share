@@ -94,15 +94,40 @@ public class DriveUploadService {
     }
 
     public String presignSingle(EsUploadSession session) {
+        assertSingleUploadTarget(session);
+        return storage.presignPutAt(prefixOf(session), session.getStagingPath(), session.getDeclaredSize());
+    }
+
+    /** 内网和默认地址都绑定已创建的同一暂存会话。 */
+    public DriveStorage.TransferUrls presignSingleUrls(EsUploadSession session) {
+        assertSingleUploadTarget(session);
+        return storage.presignPutUrlsAt(prefixOf(session), session.getStagingPath(), session.getDeclaredSize());
+    }
+
+    private void assertSingleUploadTarget(EsUploadSession session) {
         requireUploading(session);
         if (!"single".equals(session.getUploadMode())) throw new ServiceException("上传模式不匹配");
         publication.requireAccess(session);
         if (session.getDeclaredSize() == null || session.getDeclaredSize() < 0)
             throw new ServiceException("文件大小无效");
-        return storage.presignPutAt(prefixOf(session), session.getStagingPath(), session.getDeclaredSize());
     }
 
     public String presignPart(Long user, long id, int partNumber) {
+        PartTarget target = partTarget(user, id, partNumber);
+        EsUploadSession session = target.session();
+        return storage.presignPartAt(prefixOf(session), session.getSealedPath(), session.getUploadId(), partNumber, target.length());
+    }
+
+    /** 分片链路切换仍复用同一 uploadId，发布与完成协议保持现状。 */
+    public DriveStorage.TransferUrls presignPartUrls(Long user, long id, int partNumber) {
+        PartTarget target = partTarget(user, id, partNumber);
+        EsUploadSession session = target.session();
+        return storage.presignPartUrlsAt(prefixOf(session), session.getSealedPath(), session.getUploadId(), partNumber, target.length());
+    }
+
+    private record PartTarget(EsUploadSession session, long length) {}
+
+    private PartTarget partTarget(Long user, long id, int partNumber) {
         EsUploadSession session = owned(user, id);
         requireUploading(session);
         if (!"multipart".equals(session.getUploadMode()))
@@ -118,7 +143,7 @@ public class DriveUploadService {
             throw new ServiceException("上传分片无效");
         // 分片范围已验证，偏移不超过 size；末尾分片只签尚未上传的字节数。
         long length = Math.min(partSize, size - (partNumber - 1L) * partSize);
-        return storage.presignPartAt(prefixOf(session), session.getSealedPath(), session.getUploadId(), partNumber, length);
+        return new PartTarget(session, length);
     }
 
     @Transactional(rollbackFor = Exception.class)

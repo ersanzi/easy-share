@@ -60,6 +60,13 @@ type Fetcher struct {
 	// presign 取预签名 URL。签名参数由调用方通过闭包绑定，
 	// 这样本包不必知道「控制面/空间/令牌」这些概念。
 	presign func(ctx context.Context) (string, error)
+	// open 由实际云盘客户端完成授权、内网选择与默认入口回退。
+	open func(ctx context.Context, byteRange string) (*http.Response, error)
+}
+
+// NewFetcherWithOpen 复用相同的区间校验，不把网络选择散落到每个原生入口。
+func NewFetcherWithOpen(open func(ctx context.Context, byteRange string) (*http.Response, error)) *Fetcher {
+	return &Fetcher{open: open}
 }
 
 // NewFetcher 构造 Range 取数器。
@@ -86,19 +93,28 @@ func (r *Fetcher) Fetch(ctx context.Context, offset, length int64) (io.ReadClose
 	if offset < 0 || length <= 0 || offset > math.MaxInt64-length {
 		return nil, fmt.Errorf("httprange: 无效区间 %d+%d", offset, length)
 	}
-	url, err := r.presign(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("httprange: 取预签名 URL 失败: %w", err)
+	byteRange := fmt.Sprintf("bytes=%d-%d", offset, offset+length-1)
+	var resp *http.Response
+	var err error
+	if r.open != nil {
+		resp, err = r.open(ctx, byteRange)
+	} else {
+		if r.presign == nil {
+			return nil, fmt.Errorf("httprange: 未配置取数器")
+		}
+		var target string
+		target, err = r.presign(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("httprange: 取预签名 URL 失败: %w", err)
+		}
+		var req *http.Request
+		req, err = http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("Range", byteRange)
+		resp, err = r.http.Do(req)
 	}
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	if err != nil {
-		return nil, err
-	}
-	// 闭区间：[offset, offset+length-1]
-	req.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", offset, offset+length-1))
-
-	resp, err := r.http.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("httprange: Range 请求失败: %w", err)
 	}
@@ -131,7 +147,7 @@ func (r *Fetcher) Fetch(ctx context.Context, offset, length int64) (io.ReadClose
 
 	default:
 		resp.Body.Close()
-		return nil, fmt.Errorf("httprange: 对象存储返回 %s", resp.Status)
+		return nil, fmt.Errorf("httprange: 对象存储返回 HTTP %d", resp.StatusCode)
 	}
 }
 

@@ -22,8 +22,6 @@ import (
 
 	"easyshare/internal/clipboard"
 	"easyshare/internal/drive"
-
-	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
 //go:embed search_page.html
@@ -151,18 +149,12 @@ func (a *App) hostPanelSearch(query string) []searchHit {
 	return hits
 }
 
-// hostPanelOpenFile 签发网盘文件下载链接并交系统浏览器打开。
+// hostPanelOpenFile 与网盘页共用传输任务，使用内网优先下载而不绕系统浏览器。
 func (a *App) hostPanelOpenFile(key, space string) error {
-	client, token, err := a.driveClient()
-	if err != nil {
+	if err := validateDriveSpace(space); err != nil {
 		return err
 	}
-	url, err := client.PresignGet(context.Background(), token, space, key)
-	if err != nil {
-		return err
-	}
-	runtime.BrowserOpenURL(a.ctx, url)
-	return nil
+	return a.startResumableDownloadWithOpen(space, key, "", "", true)
 }
 
 // hostPanelCopy 写系统剪切板（复用剪切板服务的宿主写入通道，带回写防环标记）。

@@ -166,7 +166,11 @@ public class DeliveryService {
         if (deliveries.markSeen(actor, deliveryId) != 1) throw new ServiceException("提醒状态未保存");
     }
 
-    public record DownloadTicket(String url, String fileName, long fileSize, String contentMd5) {}
+    public record DownloadTicket(String url, String fileName, long fileSize, String contentMd5, String lanUrl) {
+        public DownloadTicket(String url, String fileName, long fileSize, String contentMd5) {
+            this(url, fileName, fileSize, contentMd5, null);
+        }
+    }
 
     @Transactional(rollbackFor = Exception.class)
     public DownloadTicket download(String deliveryId) {
@@ -184,8 +188,8 @@ public class DeliveryService {
         String prefix = prefix(row);
         var metadata = storage.metadataAt(prefix, row.getContentPath());
         if (metadata == null || metadata.size() != row.getFileSize()) throw new ServiceException("文件正文暂不可用，请联系发送人");
-        return new DownloadTicket(storage.presignDeliveryGetAt(prefix, row.getContentPath()),
-            row.getFileName(), row.getFileSize(), row.getContentMd5());
+        var urls = storage.presignDeliveryGetUrlsAt(prefix, row.getContentPath());
+        return new DownloadTicket(urls.url(), row.getFileName(), row.getFileSize(), row.getContentMd5(), urls.lanUrl());
     }
 
     @Transactional(rollbackFor = Exception.class)

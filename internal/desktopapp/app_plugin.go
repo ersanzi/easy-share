@@ -329,6 +329,8 @@ func pluginAssetMiddleware(a *App) assetserver.Middleware {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			path := r.URL.Path
 			switch {
+			case strings.HasPrefix(path, "/drive-preview/"):
+				a.AssetHandler().ServeHTTP(w, r)
 			case strings.HasPrefix(path, "/plugins/") || strings.HasPrefix(path, "/clipboard-files/"):
 				a.AssetHandler().ServeHTTP(w, r)
 			case strings.HasPrefix(path, "/kapi/meetings/"):

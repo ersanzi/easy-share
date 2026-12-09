@@ -1,6 +1,6 @@
 # EasyShare 当前架构
 
-> 最后更新：2026-12-09（完整文件批次、云任务暂停/取消、稳定身份操作与增量任务日志；源码与本地构建，实际部署见进度记录）。
+> 最后更新：2026-12-09（完整文件批次、任务控制、稳定身份、增量日志及企业内网优先传输；源码与本地构建，实际部署见进度记录）。
 
 ## 1. 进程模型
 
@@ -447,6 +447,14 @@ desktop eventStream (Go 协程，指数退避重连)
 - **完整批次（2026-12-09，源码）**：上传文件框支持多选，文件选择与目录上传共用有界登记器；有效文件先登记再执行，单个准备失败不会吞掉后续文件，目录上传保留空目录并拒绝子级符号链接。`CloudDownloadBatchInSpace` 展开文件与目录，预留独立接收目录，保留空目录，规范化 Windows 保留名、大小写及 Unicode 等价名称冲突，每个文件仍绑定原空间和远端版本。批次登记回执丢失不重复 POST，已登记意图在任务中心核对。证据：`internal/desktopapp/app_task_resume_batch.go` · `resumableBatchWriter`、`internal/desktopapp/app_cloud_batch_download.go` · `CloudDownloadBatchInSpace`。
 - **真实控制与重试（2026-12-09，源码）**：`PauseTask`/`CancelTask` 经 Core 保存控制请求，心跳取消字节执行器；仍活着的执行占用不会提前释放。暂停上传可复用分片，下载的恢复明确从零重新下载。批次自动执行不重启暂停项；单个任务恢复使用原意图。已经完整提交并核验的文件优先确认完成，取消不回撤已提交文件。证据：`internal/task/control.go` · `RequestControl`、`internal/task/resume.go` · `UpdateAttempt`。
 - **选择限定的维护操作（2026-12-09，源码）**：`CloudDeleteSelected`/`CloudMoveSelected` 接收字符串文件 ID、已读版本、预期账号及原操作编号。单条/目录删除和批量删除共用既有安全回收协议，回执不明核对同一操作；新 `POST /easyshare/drive/move-selected` 在事务中核对身份与版本，并按同一身份已在目标位置确认重试成功。原 `/move` 契约保留，新客户端不回退旧路径移动。批次结果在当前会话中保留逐项原因、停止和重试入口，换账号/空间/权限立即收起并停止后续动作。证据：`internal/desktopapp/app_cloud_selected_mutation.go` · `CloudSelectedMutation`、`platform-drive/src/main/java/org/dromara/easyshare/drive/service/DriveMoveService.java` · `moveSelected`。
+
+### 企业内网字节链路（2026-12-09）
+
+存储配置区分默认客户端入口 `endpoint`、控制面/知识服务入口 `internalEndpoint` 和员工可达入口 `lanEndpoint`。控制面为同一已解析正文键或上传会话独立签发 `url` 与可选 `lanUrl`；两条 GET 地址读取一次正文映射，PUT/分片共享暂存键、uploadId、partNumber 和声明长度。内网地址不从客户端传入，不替换已签名 Host。容器服务名不会自动作为员工入口；HTTPS 默认入口的内网路径也保持 HTTPS，可选入口误配保留默认存储。
+
+`internal/cloud/transport` 共用连接池、内网私有 DNS/拨号、代理绕过、TLS 校验、同对象校验、失败回退和上传正文重放。DNS与拨号共享 1.5 秒预算，内网 TLS 3 秒、GET 响应头 5 秒，PUT 保留 30 秒无进展/确认余量；正文没有内网短总时限。网络/服务端故障暂避该入口 30 秒，单文件 403/404 不影响其他文件。只缓存可达性，不缓存签名或授权；拒绝重定向和 HTTPS 降为 HTTP。证据：`internal/cloud/transport/client.go` · `Open`、`internal/cloud/transport/client.go` · `Put`、`platform-drive/src/main/java/org/dromara/easyshare/drive/DriveStorage.java` · `presignGetUrlsAt`。
+
+普通下载、CFAPI/WebDAV 区间读取、成员投递和预览复用此链路；成员投递继续使用一分钟签名、原大小/摘要验证和账号切换取消。图片/PDF 通过本机 `/drive-preview/{ticket}` 流式输出，票据绑定会话、空间及文件，账号变化停止输出，SVG 文档不执行脚本；前端不接收存储签名。搜索“打开”先通过同一持久任务下载，首次成功后按当前账号的路径归属打开本地文件。公开分享 URL 保留默认可达入口。证据：`internal/drive/transfer_routes.go` · `OpenRange`、`internal/delivery/download.go` · `downloadFileWithIdleTimeout`、`internal/desktopapp/app_cloud_preview.go` · `serveCloudPreview`、`internal/desktopapp/app_task_resume.go` · `startResumableDownloadWithOpen`。
 
 ## 8a. 知识网关（桌面端 ↔ 知识服务）
 

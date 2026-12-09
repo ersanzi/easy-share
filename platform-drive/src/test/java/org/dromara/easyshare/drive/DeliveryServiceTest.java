@@ -92,14 +92,14 @@ class DeliveryServiceTest {
     }
     @Test void recipientOnlyDownloadAndRevocation() {
         send(); when(deliveries.lockOwned(2L, sent.getDeliveryId())).thenReturn(sent);
-        when(storage.presignDeliveryGetAt(anyString(), anyString())).thenReturn("https://store.test/signed");
+        when(storage.presignDeliveryGetUrlsAt(anyString(), anyString())).thenReturn(new DriveStorage.TransferUrls("https://store.test/signed", null));
         login.when(LoginHelper::getUserId).thenReturn(2L);
         assertEquals("方案.pdf", service.download(sent.getDeliveryId()).fileName());
         sent.setState("revoked"); assertThrows(ServiceException.class, () -> service.download(sent.getDeliveryId()));
         login.when(LoginHelper::getUserId).thenReturn(1L);
         when(deliveries.lockOwned(1L, sent.getDeliveryId())).thenReturn(sent);
         assertThrows(ServiceException.class, () -> service.download(sent.getDeliveryId()));
-        verify(storage, times(1)).presignDeliveryGetAt(anyString(), anyString());
+        verify(storage, times(1)).presignDeliveryGetUrlsAt(anyString(), anyString());
     }
     @Test void completionIsRecipientOnlyAndCannotUndoRejection() {
         send(); when(deliveries.lockOwned(1L, sent.getDeliveryId())).thenReturn(sent);
@@ -135,9 +135,9 @@ class DeliveryServiceTest {
         when(deliveries.lockOwned(2L, sent.getDeliveryId())).thenReturn(sent);
         when(deliveries.mode(2L, 1L)).thenReturn("manual");
         assertThrows(ServiceException.class, () -> service.download(sent.getDeliveryId(), true));
-        verify(storage, never()).presignDeliveryGetAt(anyString(), anyString());
+        verify(storage, never()).presignDeliveryGetUrlsAt(anyString(), anyString());
         when(deliveries.mode(2L, 1L)).thenReturn("auto");
-        when(storage.presignDeliveryGetAt(anyString(), anyString())).thenReturn("https://store.test/signed");
+        when(storage.presignDeliveryGetUrlsAt(anyString(), anyString())).thenReturn(new DriveStorage.TransferUrls("https://store.test/signed", null));
         assertEquals("方案.pdf", service.download(sent.getDeliveryId(), true).fileName());
     }
 

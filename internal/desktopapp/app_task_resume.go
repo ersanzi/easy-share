@@ -95,6 +95,11 @@ func (a *App) uploadResumableFileTracked(core *desktop.Client, client *drive.Cli
 
 // startResumableDownload 始终从零写新临时文件；旧 partial 不冒充可续传区间。
 func (a *App) startResumableDownload(space, key, dir, name string) error {
+	return a.startResumableDownloadWithOpen(space, key, dir, name, false)
+}
+
+// 搜索的“打开”动作先完成同一持久下载，再按当前账号归属打开本地文件。
+func (a *App) startResumableDownloadWithOpen(space, key, dir, name string, openWhenReady bool) error {
 	core, session, err := a.taskClient()
 	if err != nil {
 		return err
@@ -164,7 +169,14 @@ func (a *App) startResumableDownload(space, key, dir, name string) error {
 	if err != nil {
 		return err
 	}
-	go func() { _ = a.runResumableTask(core, client, token, session, lease) }()
+	go func() {
+		if err := a.runResumableTask(core, client, token, session, lease); err != nil {
+			return
+		}
+		if openWhenReady && a.taskSessionCurrent(session) && a.ctx.Err() == nil && !a.isQuitting() {
+			_ = a.OpenFile(target)
+		}
+	}()
 	return nil
 }
 

@@ -13,6 +13,8 @@ import (
 	"strings"
 	"time"
 	"unicode"
+
+	cloudtransport "easyshare/internal/cloud/transport"
 )
 
 type downloadNetworkError struct{ message string }
@@ -75,12 +77,9 @@ func downloadFileWithIdleTimeout(ctx context.Context, ticket Ticket, directory s
 			}
 		}
 	}()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, ticket.URL, nil)
-	if err != nil {
-		return "", fmt.Errorf("创建下载请求失败")
-	}
 	// 签名地址使用独立 HTTP 客户端，不能携带控制面的账号令牌。
-	response, err := (&http.Client{Transport: http.DefaultTransport}).Do(req)
+	transfer := &cloudtransport.Client{Scope: "member-delivery"}
+	response, err := transfer.Open(ctx, cloudtransport.Ticket{URL: ticket.URL, LANURL: ticket.LANURL}, "")
 	if err != nil {
 		return "", &downloadNetworkError{"连接中断，恢复后将重新下载"}
 	}

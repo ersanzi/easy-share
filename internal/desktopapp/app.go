@@ -92,6 +92,8 @@ type App struct {
 	updateDownloading bool
 	// 插件系统与剪切板服务（集成见 app_plugin.go）
 	assetMux         *http.ServeMux
+	previewMu        sync.Mutex
+	previewTickets   map[string]cloudPreviewTicket
 	pluginManager    *plugin.Manager
 	pluginRegistry   *plugin.Registry
 	pluginSDK        fs.FS
@@ -131,6 +133,7 @@ func NewApp() *App {
 	app.assetMux.Handle("GET /search", http.HandlerFunc(app.serveSearchPage))
 	app.assetMux.Handle("GET /member-quick", http.HandlerFunc(app.serveMemberQuickPage))
 	app.assetMux.Handle("GET /member-quick.css", http.HandlerFunc(app.serveMemberQuickStyle))
+	app.assetMux.Handle("GET /drive-preview/{ticket}", http.HandlerFunc(app.serveCloudPreview))
 	return app
 }
 

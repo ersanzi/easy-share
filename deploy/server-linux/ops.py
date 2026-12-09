@@ -157,6 +157,24 @@ def internal_s3_origin(value):
     return value.rstrip('/')
 
 
+def lan_s3_origin(value):
+    """员工可达入口独立于容器内网；客户端实际连接时再核验私有 DNS 地址。"""
+    parsed = urlsplit(value)
+    require(parsed.scheme in ('http', 'https') and parsed.hostname and not parsed.username and not parsed.password
+            and parsed.path in ('', '/') and not parsed.query and not parsed.fragment,
+            'RUSTFS_LAN_ENDPOINT must be an HTTP(S) origin without paths or credentials')
+    require(parsed.hostname.lower() != 'localhost', 'RUSTFS_LAN_ENDPOINT cannot use localhost')
+    try:
+        address = ipaddress.ip_address(parsed.hostname)
+    except ValueError:
+        require(re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9.-]{0,252}', parsed.hostname), 'Invalid LAN storage hostname')
+    else:
+        require(address.is_private and not address.is_loopback and not address.is_link_local and not address.is_unspecified,
+                'RUSTFS_LAN_ENDPOINT must use a non-loopback private IP')
+    require(parsed.port is None or 1 <= parsed.port <= 65535, 'Invalid LAN storage port')
+    return value.rstrip('/')
+
+
 def configuration(root):
     cp = root / 'control-plane'
     values = read_env(cp / 'rustfs.env')
@@ -179,6 +197,9 @@ def configuration(root):
                 'before using the new Compose template; recreating ruoyi invalidates old login tokens')
     for key in ['PUBLIC_CONTROL_URL', 'PUBLIC_KNOWLEDGE_URL', 'RUSTFS_ENDPOINT']:
         https_origin(values[key])
+    if values.get('RUSTFS_LAN_ENDPOINT'):
+        lan_s3_origin(values['RUSTFS_LAN_ENDPOINT'])
+        require(urlsplit(values['RUSTFS_LAN_ENDPOINT']).scheme == 'https', 'HTTPS storage requires an HTTPS LAN endpoint')
     for key in ['POSTGRES_DB', 'POSTGRES_USER']:
         require(re.fullmatch(r'[a-z][a-z0-9_]{0,47}', values[key]), f'Invalid identifier: {key}')
     require(re.fullmatch(r'[a-z0-9][a-z0-9_-]{0,47}', values['COMPOSE_PROJECT_NAME']), 'Invalid Compose project name')
@@ -247,7 +268,12 @@ def initialize(root, args):
         'ARCHIVE_IMAGE': os.environ.get('ARCHIVE_IMAGE') or 'busybox:1.37.0', 'PUBLIC_CONTROL_URL': https_origin(args.public_url or ''),
         'PUBLIC_KNOWLEDGE_URL': https_origin(args.knowledge_url or ''),
         'RUSTFS_ENDPOINT': https_origin(args.s3_url or ''), 'RUSTFS_INTERNAL_ENDPOINT': 'http://rustfs:9000',
+        'RUSTFS_LAN_ENDPOINT': '',
         'RUSTFS_CAPACITY_PATH': str(root)}
+    lan_endpoint = getattr(args, 'lan_s3_url', None) or os.environ.get('RUSTFS_LAN_ENDPOINT', '')
+    if lan_endpoint:
+        values['RUSTFS_LAN_ENDPOINT'] = lan_s3_origin(lan_endpoint)
+        require(urlsplit(values['RUSTFS_LAN_ENDPOINT']).scheme == 'https', 'HTTPS storage requires an HTTPS LAN endpoint')
     values['KNOWLEDGE_RUNTIME'] = getattr(args, 'knowledge_runtime', None) or os.environ.get('KNOWLEDGE_RUNTIME', 'systemd')
     values['S3_PORT'] = str(getattr(args, 's3_port', None) or os.environ.get('S3_PORT', '9000'))
     values['STORAGE_MODE'] = getattr(args, 'storage_mode', None) or os.environ.get('STORAGE_MODE', 'managed')
@@ -1470,6 +1496,7 @@ def parser():
         s.add_argument('--public-url')
         s.add_argument('--knowledge-url')
         s.add_argument('--s3-url')
+        s.add_argument('--lan-s3-url')
         s.add_argument('--knowledge-runtime', choices=['systemd', 'container'])
         s.add_argument('--knowledge-image')
         s.add_argument('--s3-port', type=int)

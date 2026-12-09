@@ -85,24 +85,32 @@ type openRangeer interface {
 	PresignGet(ctx context.Context, token, space, path string) (string, error)
 }
 
+// 实际客户端统一完成两条网络入口的授权与区间读取。
+type routedRangeOpener interface {
+	OpenRange(ctx context.Context, token, space, path string, offset, length int64) (io.ReadCloser, error)
+}
+
 // reopen 重开一条从 0 到对象末尾的流，供 Seek(0, SeekStart) 使用。
 //
 // 不支持预签名的客户端返回 ErrInvalid——保持旧行为，让它明确失败而不是给错数据。
 func (r *readFile) reopen() (int64, error) {
-	pr, ok := r.fs.client.(openRangeer)
-	if r.fs == nil || !ok {
+	if r.fs == nil {
 		return 0, os.ErrInvalid
 	}
 	token, err := r.fs.tokenOrErr()
 	if err != nil {
 		return 0, err
 	}
-	url, err := pr.PresignGet(context.Background(), token, r.fs.space, r.key)
-	if err != nil {
-		return 0, err
+	var rc io.ReadCloser
+	if client, ok := r.fs.client.(routedRangeOpener); ok {
+		rc, err = client.OpenRange(context.Background(), token, r.fs.space, r.key, 0, r.size)
+	} else if pr, ok := r.fs.client.(openRangeer); ok {
+		rc, err = httprange.NewFetcher(func(ctx context.Context) (string, error) {
+			return pr.PresignGet(ctx, token, r.fs.space, r.key)
+		}).Fetch(context.Background(), 0, r.size)
+	} else {
+		return 0, os.ErrInvalid
 	}
-	rc, err := httprange.NewFetcher(func(context.Context) (string, error) { return url, nil }).
-		Fetch(context.Background(), 0, r.size)
 	if err != nil {
 		return 0, err
 	}

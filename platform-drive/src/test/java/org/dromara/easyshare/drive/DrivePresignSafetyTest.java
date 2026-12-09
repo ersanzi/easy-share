@@ -25,7 +25,7 @@ class DrivePresignSafetyTest {
             verifyNoInteractions(uploads, storage, files, versions);
             var s = new EsUploadSession(); s.setSessionId(9007199254740993L); s.setFilePath("a.txt");
             when(uploads.createSingle("personal", 1L, 1L, "a.txt", 0L, 0L, null, null)).thenReturn(s);
-            when(uploads.presignSingle(s)).thenReturn("https://store.invalid/stage");
+            when(uploads.presignSingleUrls(s)).thenReturn(new DriveStorage.TransferUrls("https://store.invalid/stage", null));
             var result = controller.presignPut(new DriveController.PutBo("a.txt", "personal", 0L, null, 0L, null, 2)).getData();
             assertEquals(2, result.commitProtocol()); assertEquals(s.getSessionId(), result.sessionId());
             assertEquals("https://store.invalid/stage", result.url()); assertFalse(result.deduped());

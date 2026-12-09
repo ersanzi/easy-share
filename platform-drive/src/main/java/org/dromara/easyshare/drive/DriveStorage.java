@@ -112,6 +112,7 @@ public class DriveStorage {
     private volatile S3AsyncClient client;
     private volatile S3Presigner presigner;
     private volatile S3Presigner internalPresigner;
+    private volatile S3Presigner lanPresigner;
 
     /**
      * 惰性初始化 S3 客户端，未配置 RustFS 时不影响控制面其余功能启动。
@@ -132,9 +133,15 @@ public class DriveStorage {
                 AwsBasicCredentials.create(properties.getAccessKey(), properties.getSecretKey()));
             Region region = Region.of(properties.getRegion());
             URI endpoint = URI.create(properties.getEndpoint());
-            // 公网地址参与签名；控制面对象操作走内网，避免通过 NPS 回流公网。
+            // 默认客户端地址参与签名；控制面对象操作走独立内网，避免 NPS 回流。
             URI internalEndpoint = isBlank(properties.getInternalEndpoint())
                 ? endpoint : URI.create(properties.getInternalEndpoint());
+            URI lanEndpoint = null;
+            try { lanEndpoint = clientLanEndpoint(); }
+            catch (ServiceException | IllegalArgumentException ex) {
+                // 可选入口误配不能影响默认存储；日志不打印地址、签名或凭据。
+                log.warn("客户端内网入口未启用，请检查内网域名、TLS、路径与端口配置");
+            }
 
             // forcePathStyle：RustFS 与 MinIO 一样不支持 virtual-host 风格桶名
             // checksum WHEN_REQUIRED：SDK 2.30+ 默认发 CRC32 分块校验，RustFS beta 不认
@@ -151,6 +158,14 @@ public class DriveStorage {
                 .endpointOverride(internalEndpoint)
                 .serviceConfiguration(S3Configuration.builder().pathStyleAccessEnabled(true).build())
                 .build();
+            if (lanEndpoint != null && !lanEndpoint.toString().equals(endpoint.toString().replaceAll("/$", ""))) {
+                this.lanPresigner = S3Presigner.builder()
+                    .region(region)
+                    .credentialsProvider(credentials)
+                    .endpointOverride(lanEndpoint)
+                    .serviceConfiguration(S3Configuration.builder().pathStyleAccessEnabled(true).build())
+                    .build();
+            }
             this.client = S3AsyncClient.builder()
                 .credentialsProvider(credentials)
                 .endpointOverride(internalEndpoint)
@@ -176,14 +191,24 @@ public class DriveStorage {
      * @return 预签名 PUT URL
      */
     public String presignPutAt(String prefix, String relative, long size) {
+        return presignPutUrlsAt(prefix, relative, size).url();
+    }
+
+    /** 同一暂存键独立签发两条路径，切换链路不会重新登记上传或推进版本。 */
+    public TransferUrls presignPutUrlsAt(String prefix, String relative, long size) {
         if (size < 0) throw new ServiceException("文件大小无效");
         ensureReady();
         requireSafePutExpiry();
         String key = DriveKeys.keyAt(prefix, relative);
-        return presigner.presignPutObject(b -> b
+        var request = software.amazon.awssdk.services.s3.model.PutObjectRequest.builder()
+            .bucket(properties.getBucket()).key(key).contentLength(size).build();
+        String url = presigner.presignPutObject(b -> b
                 .signatureDuration(properties.getPutExpiry())
-                .putObjectRequest(r -> r.bucket(properties.getBucket()).key(key).contentLength(size)))
+                .putObjectRequest(request))
             .url().toExternalForm();
+        String lanUrl = lanPresigner == null ? null : lanPresigner.presignPutObject(b -> b
+            .signatureDuration(properties.getPutExpiry()).putObjectRequest(request)).url().toExternalForm();
+        return new TransferUrls(url, lanUrl);
     }
 
     /**
@@ -194,21 +219,84 @@ public class DriveStorage {
      * @return 预签名 GET URL
      */
     public String presignGetAt(String prefix, String relative) {
+        return presignGetUrlsAt(prefix, relative).url();
+    }
+
+    /** 正文映射只读取一次，两条地址必须指向同一已发布内容。 */
+    public TransferUrls presignGetUrlsAt(String prefix, String relative) {
         ensureReady();
         String key = DriveKeys.keyAt(prefix, readablePath(prefix, relative));
-        return presigner.presignGetObject(b -> b
+        var request = GetObjectRequest.builder().bucket(properties.getBucket()).key(key).build();
+        String url = presigner.presignGetObject(b -> b
                 .signatureDuration(properties.getGetExpiry())
-                .getObjectRequest(r -> r.bucket(properties.getBucket()).key(key)))
+                .getObjectRequest(request))
             .url().toExternalForm();
+        String lanUrl = lanPresigner == null ? null : lanPresigner.presignGetObject(b -> b
+            .signatureDuration(properties.getGetExpiry()).getObjectRequest(request)).url().toExternalForm();
+        return new TransferUrls(url, lanUrl);
+    }
+
+    /** 默认地址保持旧契约，内网能力仍为同一对象的短期签名，不包含静态密钥。 */
+    public record TransferUrls(String url, String lanUrl) {}
+
+    private URI clientLanEndpoint() {
+        boolean explicit = !isBlank(properties.getLanEndpoint());
+        String value = explicit ? properties.getLanEndpoint() : properties.getInternalEndpoint();
+        if (isBlank(value)) return null;
+        URI origin;
+        try { origin = URI.create(value.trim()); }
+        catch (IllegalArgumentException ex) {
+            throw new ServiceException("客户端内网存储入口无效");
+        }
+        String host = origin.getHost();
+        if (host != null && host.startsWith("[")) host = host.substring(1, host.length() - 1);
+        boolean literal = host != null && (host.contains(":") || host.matches("[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+"));
+        if (!explicit && !literal) return null;
+        // 私有 IP 本身不能证明服务器身份，HTTPS 默认入口的内网路径必须保持 TLS。
+        if ("https".equalsIgnoreCase(URI.create(properties.getEndpoint()).getScheme())
+            && !"https".equalsIgnoreCase(origin.getScheme())) {
+            if (explicit) log.warn("HTTPS 存储的内网入口也必须使用 HTTPS，已保留默认入口");
+            return null;
+        }
+        if (!("https".equals(origin.getScheme()) || "http".equals(origin.getScheme())) || host == null
+            || origin.getUserInfo() != null || origin.getRawQuery() != null || origin.getRawFragment() != null
+            || origin.getPort() == 0 || origin.getPort() > 65535
+            || !(origin.getPath() == null || origin.getPath().isEmpty() || "/".equals(origin.getPath())))
+            throw new ServiceException("客户端内网存储入口必须是完整 HTTP(S) 地址，不能带路径或凭据");
+        if (literal) {
+            try {
+                var address = java.net.InetAddress.getByName(host);
+                byte[] bytes = address.getAddress();
+                boolean privateAddress = address.isSiteLocalAddress() || (bytes.length == 16 && (bytes[0] & 0xfe) == 0xfc);
+                if (!privateAddress || address.isLoopbackAddress() || address.isAnyLocalAddress()) {
+                    if (!explicit) return null;
+                    throw new ServiceException("客户端内网存储入口必须使用非回环私有地址");
+                }
+            } catch (java.net.UnknownHostException ex) {
+                throw new ServiceException("客户端内网存储入口 IP 无效");
+            }
+        } else if ("localhost".equalsIgnoreCase(host)) {
+            throw new ServiceException("客户端内网存储入口不能使用 localhost");
+        }
+        return URI.create(origin.toString().replaceAll("/$", ""));
     }
 
     /** 成员收发不把地址交给页面；一分钟下载窗口降低撤回后的旧签名存活时间。 */
     public String presignDeliveryGetAt(String prefix, String relative) {
+        return presignDeliveryGetUrlsAt(prefix, relative).url();
+    }
+
+    /** 成员投递沿用一分钟窗口，两条入口绑定同一封存正文。 */
+    public TransferUrls presignDeliveryGetUrlsAt(String prefix, String relative) {
         ensureReady();
         String key = DriveKeys.keyAt(prefix, relative);
-        return presigner.presignGetObject(b -> b.signatureDuration(Duration.ofSeconds(60))
-            .getObjectRequest(r -> r.bucket(properties.getBucket()).key(key)))
+        var request = GetObjectRequest.builder().bucket(properties.getBucket()).key(key).build();
+        String url = presigner.presignGetObject(b -> b.signatureDuration(Duration.ofSeconds(60))
+            .getObjectRequest(request))
             .url().toExternalForm();
+        String lanUrl = lanPresigner == null ? null : lanPresigner.presignGetObject(b -> b
+            .signatureDuration(Duration.ofSeconds(60)).getObjectRequest(request)).url().toExternalForm();
+        return new TransferUrls(url, lanUrl);
     }
 
     /** 知识服务专用正文下载地址，仍按目录映射定位已发布内容。 */
@@ -383,15 +471,24 @@ public class DriveStorage {
      * 签发单分片上传 URL（含 uploadId、partNumber 与确切字节数签名）。
      */
     public String presignPartAt(String prefix, String relative, String uploadId, int partNumber, long size) {
+        return presignPartUrlsAt(prefix, relative, uploadId, partNumber, size).url();
+    }
+
+    /** 两条分片地址共享 uploadId、partNumber、字节数，失败回退不创建第二份上传。 */
+    public TransferUrls presignPartUrlsAt(String prefix, String relative, String uploadId, int partNumber, long size) {
         if (size <= 0 || partNumber < 1 || partNumber > 10000) throw new ServiceException("上传分片无效");
         ensureReady();
         requireSafePutExpiry();
         String key = DriveKeys.keyAt(prefix, relative);
-        return presigner.presignUploadPart(b -> b
+        var request = UploadPartRequest.builder().bucket(properties.getBucket()).key(key)
+            .uploadId(uploadId).partNumber(partNumber).contentLength(size).build();
+        String url = presigner.presignUploadPart(b -> b
                 .signatureDuration(properties.getPutExpiry())
-                .uploadPartRequest(r -> r.bucket(properties.getBucket()).key(key)
-                    .uploadId(uploadId).partNumber(partNumber).contentLength(size)))
+                .uploadPartRequest(request))
             .url().toExternalForm();
+        String lanUrl = lanPresigner == null ? null : lanPresigner.presignUploadPart(b -> b
+            .signatureDuration(properties.getPutExpiry()).uploadPartRequest(request)).url().toExternalForm();
+        return new TransferUrls(url, lanUrl);
     }
 
     /** 升级排空及暂存回收以十五分钟为最大签名寿命，配置不能悄悄突破此边界。 */
@@ -640,6 +737,9 @@ public class DriveStorage {
 
     @PreDestroy
     public void close() {
+        if (lanPresigner != null) {
+            lanPresigner.close();
+        }
         if (internalPresigner != null) {
             internalPresigner.close();
         }

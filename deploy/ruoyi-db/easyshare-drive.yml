@@ -10,8 +10,10 @@ easyshare:
     internal-url: ${KNOWLEDGE_INTERNAL_URL:}
   drive:
     endpoint: ${RUSTFS_ENDPOINT:http://127.0.0.1:9000}
-    # 公网只用于签发给客户端的 URL；服务端正文操作可走容器内网，避免 NPS 绕行。
+    # 默认客户端入口；服务端正文操作走独立内网，避免 NPS 绕行。
     internal-endpoint: ${RUSTFS_INTERNAL_ENDPOINT:}
+    # 员工可达的内网入口。留空只从 internal-endpoint 的私有 IP 推导，不下发 Docker 服务名。
+    lan-endpoint: ${RUSTFS_LAN_ENDPOINT:}
     region: us-east-1
     access-key: ${RUSTFS_ACCESS_KEY}
     secret-key: ${RUSTFS_SECRET_KEY}

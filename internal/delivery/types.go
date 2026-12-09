@@ -81,6 +81,7 @@ type Outgoing struct {
 
 type Ticket struct {
 	URL        string `json:"url"`
+	LANURL     string `json:"lanUrl"`
 	FileName   string `json:"fileName"`
 	FileSize   int64  `json:"fileSize"`
 	ContentMD5 string `json:"contentMd5"`

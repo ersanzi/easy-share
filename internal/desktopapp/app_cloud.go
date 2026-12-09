@@ -195,9 +195,15 @@ func (a *App) CloudPreviewInSpace(space, key string) (cloud.Preview, error) {
 	if err := validateDriveSpace(space); err != nil {
 		return cloud.Preview{}, err
 	}
+	a.accountMu.RLock()
+	session := a.accountSession
+	a.accountMu.RUnlock()
 	client, token, err := a.driveClient()
 	if err != nil {
 		return cloud.Preview{}, err
+	}
+	if !a.taskSessionCurrent(session) {
+		return cloud.Preview{}, staleProfileError()
 	}
 	contentType := cloud.ContentTypeForKey(key)
 	preview := cloud.Preview{
@@ -209,12 +215,15 @@ func (a *App) CloudPreviewInSpace(space, key string) (cloud.Preview, error) {
 
 	switch preview.Kind {
 	case cloud.PreviewImage, cloud.PreviewPDF:
-		url, presignErr := client.PresignGet(a.ctx, token, space, key)
+		_, presignErr := client.PresignGet(a.ctx, token, space, key)
 		if presignErr != nil {
 			a.reportError("cloud preview", presignErr)
 			return cloud.Preview{}, presignErr
 		}
-		preview.ContentURL = url
+		preview.ContentURL, err = a.cloudPreviewURL(session, space, key, contentType)
+		if err != nil {
+			return cloud.Preview{}, err
+		}
 		if size, sizeErr := a.driveObjectSize(client, token, space, key); sizeErr == nil {
 			preview.Size = size
 		}
@@ -236,6 +245,9 @@ func (a *App) CloudPreviewInSpace(space, key string) (cloud.Preview, error) {
 		if size, sizeErr := a.driveObjectSize(client, token, space, key); sizeErr == nil {
 			preview.Size = size
 		}
+	}
+	if !a.taskSessionCurrent(session) {
+		return cloud.Preview{}, staleProfileError()
 	}
 	return preview, nil
 }

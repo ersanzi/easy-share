@@ -31,6 +31,13 @@ public class DriveProperties {
     private String internalEndpoint;
 
     /**
+     * 员工客户端可达的内网存储入口；不能填仅在 Docker 内可解析的服务名。
+     * 留空时仅从 internalEndpoint 的非回环私有 IP 推导，域名部署须显式配置。
+     * 默认 HTTPS 的内网入口也须使用 HTTPS；误配可选入口时保留默认存储。
+     */
+    private String lanEndpoint;
+
+    /**
      * 区域，RustFS 无实际意义但 SigV4 签名必需
      */
     private String region = "us-east-1";

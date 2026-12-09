@@ -56,6 +56,11 @@ type Presigner interface {
 	PresignGet(ctx context.Context, token, space, path string) (string, error)
 }
 
+// RangeOpener 由实际客户端统一完成内网选择和回退，旧调用方仍可只实现 Presigner。
+type RangeOpener interface {
+	OpenRange(ctx context.Context, token, space, path string, offset, length int64) (io.ReadCloser, error)
+}
+
 // Config 是一次挂载所需的全部参数。
 type Config struct {
 	// RootPath 是本地同步根目录（必须已存在）。
@@ -284,6 +289,15 @@ func (s *ListState) set(objects []drive.Object, version int64) {
 // 历史：这里曾长期写着「每次取整份对象、缺陷根在控制面接口」——那是**修完之后
 // 没删的旧注释**，与下面五行代码矛盾。改注释前请先看 `internal/cfmount/README.md` §1。
 func Open(cfg Config) cfapi.OpenFunc {
+	if client, ok := cfg.Client.(RangeOpener); ok {
+		return func(ctx context.Context, cloudPath string, offset, length int64) (io.ReadCloser, error) {
+			token := cfg.Token()
+			if token == "" {
+				return nil, fmt.Errorf("cfmount: 未登录")
+			}
+			return client.OpenRange(ctx, token, cfg.Space, cloudPath, offset, length)
+		}
+	}
 	// 若客户端支持预签名，走**带 Range 的直取**（只下需要的区间）。
 	if p, ok := cfg.Client.(Presigner); ok {
 		return func(ctx context.Context, cloudPath string, offset, length int64) (io.ReadCloser, error) {

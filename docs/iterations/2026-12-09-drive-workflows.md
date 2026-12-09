@@ -43,6 +43,8 @@
 
 推送后的 Quality Gates 通过，[自动后端回归](https://github.com/ersanzi/easy-share/actions/runs/48202784688) 发现三处旧断言仍假定每次更新重写全量 JSON/恢复失败仍返回任务数组，以及共享移动在等待行锁前检查权限的真实竞态。修复把恢复断言改为由新 Store 重放检查点和日志、损坏历史明确返回错误；移动在取得当前文件及目标行锁后复核空间授权，同路径操作也执行权限检查。延续用户要求，不在本地运行测试套件，由推送后的 CI 验证修复。
 
+修复提交 `916ff5e3435fddaa7e9205bd66ea9784743af8ef` 已双仓推送；[Quality Gates](https://github.com/ersanzi/easy-share/actions/runs/48207791885) 与[自动后端回归](https://github.com/ersanzi/easy-share/actions/runs/48207791988) 均通过。
+
 ### 已完成
 
 1. **多选上传与完整目录上传**：原生文件框支持多选，有效文件共用远端快照、分块持久登记后执行；单项准备失败显示具体原因，保留已登记任务。同批同名分配冲突副本，目录上传保留空目录并拒绝子级符号链接。证据：`internal/desktopapp/app_cloud_transfer.go` · `CloudUploadInSpace`、`internal/desktopapp/app_task_resume_batch.go` · `uploadResumableSelection`。

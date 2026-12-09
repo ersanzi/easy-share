@@ -326,8 +326,9 @@ public class DriveController {
         if (body.size() == null) throw new org.dromara.common.core.exception.ServiceException("请提供完整文件大小");
         EsUploadSession session = uploadService.createSingle(space, ownerIdOf(space, userId), userId,
             body.path(), body.size(), body.expectedVersion(), body.contentMd5(), body.visibleDepts());
-        return R.ok(new PresignVo(uploadService.presignSingle(session), session.getFilePath(), false,
-            session.getSessionId(), 2));
+        var urls = uploadService.presignSingleUrls(session);
+        return R.ok(new PresignVo(urls.url(), session.getFilePath(), false,
+            session.getSessionId(), 2, urls.lanUrl()));
     }
 
 
@@ -349,7 +350,8 @@ public class DriveController {
         String prefix = readablePrefix(body.space());
         fileService.assertDownloadable(body.space(), ownerIdOf(body.space(), userId), body.path(),
             spaceService.deptIdOf(userId), userId);
-        return R.ok(new PresignVo(storage.presignGetAt(prefix, body.path()), body.path(), false));
+        var urls = storage.presignGetUrlsAt(prefix, body.path());
+        return R.ok(new PresignVo(urls.url(), body.path(), false, null, null, urls.lanUrl()));
     }
 
     /**
@@ -576,8 +578,8 @@ public class DriveController {
     @PostMapping("/upload-session/part")
     public R<PresignVo> uploadPart(@Validated @RequestBody PartBo body) {
         Long userId = LoginHelper.getUserId();
-        String url = uploadService.presignPart(userId, body.sessionId(), body.partNumber());
-        return R.ok(new PresignVo(url, null, false));
+        var urls = uploadService.presignPartUrls(userId, body.sessionId(), body.partNumber());
+        return R.ok(new PresignVo(urls.url(), null, false, null, null, urls.lanUrl()));
     }
 
     /**
@@ -1014,8 +1016,11 @@ public class DriveController {
      * @param path    对应的相对路径
      * @param deduped 秒传命中标记（切片 6）：true = 服务端已复制既有对象，无需上传
      */
-    public record PresignVo(String url, String path, boolean deduped, Long sessionId, Integer commitProtocol) {
-        public PresignVo(String url, String path, boolean deduped) { this(url, path, deduped, null, null); }
+    public record PresignVo(String url, String path, boolean deduped, Long sessionId, Integer commitProtocol, String lanUrl) {
+        public PresignVo(String url, String path, boolean deduped) { this(url, path, deduped, null, null, null); }
+        public PresignVo(String url, String path, boolean deduped, Long sessionId, Integer commitProtocol) {
+            this(url, path, deduped, sessionId, commitProtocol, null);
+        }
     }
 
     /**

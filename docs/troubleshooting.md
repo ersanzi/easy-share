@@ -1,5 +1,13 @@
 # EasyShare 故障排查
 
+## 企业内网优先传输（2026-12-09）
+
+- **人在公司但传输仍慢**：检查员工可达的 `RUSTFS_LAN_ENDPOINT`；服务端的 `RUSTFS_INTERNAL_ENDPOINT=http://rustfs:9000` 不能代表员工电脑可达。域名必须在员工网络解析为私有 IP，HTTPS 证书须可信，也可用内网 DNS 让默认存储域名直达内网。证据：`platform-drive/src/main/java/org/dromara/easyshare/drive/DriveStorage.java` · `clientLanEndpoint`。
+- **内网失败后使用默认入口**：连接、TLS、响应头或服务端错误触发同对象回退；网络故障会暂避内网 30 秒，单文件 403/404 不封锁其他文件。保留正常证书校验，不支持 HTTPS 降成 HTTP。证据：`internal/cloud/transport/client.go` · `transferTargets`。
+- **内网签名失败/403**：确认代理保留原 Host（含端口）、路径及查询串；两条路径必须独立签名，不改既有 URL。可选入口误配保留默认存储并记录日志。证据：`platform-drive/src/main/java/org/dromara/easyshare/drive/DriveStorage.java` · `presignPutUrlsAt`。
+- **下载中途断开**：继续使用传输中心或成员收发的恢复入口，从头下载；新路由解决入口选择与建立连接时的回退，不把已有部分文件称为断点恢复。证据：`internal/drive/transfer_routes.go` · `downloadResponse`。
+- **预览过期/账号已变化**：重新打开文件。临时本机票据绑定账号和空间，服务端每次取数复核下载权，切换账号不继续输出旧内容。证据：`internal/desktopapp/app_cloud_preview.go` · `cloudPreviewReader`。
+
 ## 文件批次和任务日志（2026-12-09）
 
 - **文件任务登记失败，但传输中心已出现任务**：回执可能丢失。登记器不重发同一批 POST；先在传输中心核对并恢复已经登记的项，未登记部分重新选择。证据：`internal/desktopapp/app_task_resume_batch.go` · `flush`。

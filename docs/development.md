@@ -75,6 +75,22 @@ node scripts/diag/check-doc-refs.mjs docs
 
 PowerShell 下 Maven 含点的 `-D` 参数使用引号，避免被拆成生命周期参数。新批量移动依赖 `/easyshare/drive/move-selected`，先更新控制面，再替换客户端和 Core；没有数据库 schema 迁移。只构建桌面或继续连接旧 Core 会使新控制与自动批次协议不可用。源码状态和未执行的真实回归见 [本轮记录](iterations/2026-12-09-drive-workflows.md)。
 
+### 企业内网传输入口（2026-12-09）
+
+服务端配置由 `deploy/ruoyi-db/easyshare-drive.yml` 读取：
+
+| 环境变量 | 用途 |
+| --- | --- |
+| `RUSTFS_ENDPOINT` | 客户端默认入口，可以是企业内网 HTTPS 域名；保留旧客户端能力 |
+| `RUSTFS_INTERNAL_ENDPOINT` | 控制面和知识服务访问存储，允许 `http://rustfs:9000` 这类容器地址 |
+| `RUSTFS_LAN_ENDPOINT` | 员工可达 HTTPS 入口，如 `https://objects-lan.example.com`；域名在员工网络解析为私有 IP，证书必须可信 |
+
+新安装在 `ops.py init` 增加 `--lan-s3-url`，或用 `RUSTFS_LAN_ENDPOINT` 注入；旧安装在受限的 `control-plane/rustfs.env` 配置后按正常服务更新流程部署。四份 Linux Compose 模板均透传新字段，不新增数据库迁移。新服务先部署，再更新桌面与 Core。客户端自动选择入口，员工不填写 IP、端口或网络模式。
+
+内网 DNS 也可让同一默认 HTTPS 域名在公司解析为私有地址，默认字节入口会直接连接并绕过环境代理。内网入口留空时，仅从服务端内网的字面私有 IP 推导，HTTPS 不降为 HTTP；不推断 Docker 域名。服务端误配可选入口会记录安全日志并保留默认入口；生产初始化工具直接拒绝不合格的内网配置。新客户端连接旧服务时继续使用 `url`，旧客户端忽略 `lanUrl`。
+
+路径、查询串和 Host 参与签名，代理须原样保留；不能签好后把域名换成 IP。正文中途断开仍按现有任务从头重试，此轮没有实现真正的下载断点恢复。范围与本地证据见[第二轮记录](iterations/2026-12-09-private-network-transfers.md)。
+
 ### 只调试前端
 
 ```powershell
