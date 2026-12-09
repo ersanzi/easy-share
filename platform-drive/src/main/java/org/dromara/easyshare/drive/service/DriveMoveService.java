@@ -56,11 +56,12 @@ public class DriveMoveService {
         from = DriveKeys.requireUserPath(from); to = DriveKeys.requireUserPath(to);
         writes.begin(userId);
         boolean shared = EsFile.TYPE_SHARED.equals(spaceType);
-        if (shared && ownerId > 0) spaces.requireFileScopeUpload(userId, spaceType, ownerId);
-        else spaces.requireUploadPermission(userId, shared);
         EsFile row = fileService.lockActiveForPresign(spaceType, ownerId, from);
+        // 行锁等待期间权限可能变化，必须在锁住当前文件后复核，原地移动也不能跳过。
+        requireMoveSpaceAccess(userId, spaceType, ownerId);
         if (fileId != null && (row == null || !Objects.equals(row.getFileId(), fileId))) {
             EsFile moved = fileService.lockActiveForPresign(spaceType, ownerId, to);
+            requireMoveSpaceAccess(userId, spaceType, ownerId);
             if (moved != null && Objects.equals(moved.getFileId(), fileId)
                 && (moved.getVersionId() == null ? 0L : moved.getVersionId()) >= expectedVersion) {
                 if (shared) roles.assertEditable(moved, userId);
@@ -123,5 +124,10 @@ public class DriveMoveService {
         row.setFilePath(to); row.setFileName(to.substring(to.lastIndexOf('/') + 1));
         row.setContentPath(contentPath); row.setContentMd5(md5); row.setVersionId(nextVersion);
         changes.record(spaceType, ownerId, EsFileChangeLog.EVENT_MOVED, row, row.getFileId(), to, from);
+    }
+
+    private void requireMoveSpaceAccess(Long userId, String spaceType, Long ownerId) {
+        if (EsFile.TYPE_SHARED.equals(spaceType) && ownerId > 0) spaces.requireFileScopeUpload(userId, spaceType, ownerId);
+        else spaces.requireUploadPermission(userId, EsFile.TYPE_SHARED.equals(spaceType));
     }
 }

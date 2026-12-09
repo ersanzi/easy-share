@@ -2,7 +2,6 @@ package api
 
 import (
 	"easyshare/internal/task"
-	"encoding/json"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -71,12 +70,12 @@ func TestStoppedLANSnapshotAndClearAfterStorageRecovery(t *testing.T) {
 	}
 	s.tasks.EndLANExecution(v.ID)
 	response := taskReviewRequest(t, core, "", "GET", "/api/tasks", nil)
-	var list []task.Task
-	if err = json.Unmarshal(response.Body.Bytes(), &list); err != nil {
-		t.Fatal(err)
+	if response.Code != http.StatusInternalServerError || s.tasks.PersistenceError() == nil {
+		t.Fatal("恢复失败被伪装成正常历史", response.Code, response.Body.String())
 	}
-	if len(list) != 1 || list[0].Status != task.StatusInterrupted || list[0].Speed != 0 || list[0].Error == "" {
-		t.Fatal(response.Code, list)
+	stopped, found := s.tasks.Get(v.ID)
+	if !found || stopped.Status != task.StatusInterrupted || stopped.Speed != 0 || stopped.Error == "" {
+		t.Fatal("停止后的内存任务丢失", stopped)
 	}
 	response = taskReviewRequest(t, core, "", "POST", "/api/tasks/clear", nil)
 	if response.Code != http.StatusInternalServerError {

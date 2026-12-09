@@ -2,7 +2,6 @@ package task
 
 import (
 	"bytes"
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -93,15 +92,13 @@ func TestOrdinaryConcurrentPersistenceKeepsLatestState(t *testing.T) {
 	for err := range fail {
 		t.Fatal(err)
 	}
-	data, err := os.ReadFile(name)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var saved []Task
-	if err = json.Unmarshal(data, &saved); err != nil {
-		t.Fatal(err)
-	}
 	got, _ := s.Get(v.ID)
+	// 不要求进度重写全量检查点；新实例必须仅凭检查点和已刷盘日志恢复全部进度。
+	recovered := NewStore()
+	if err = recovered.EnablePersistence(name); err != nil {
+		t.Fatal(err)
+	}
+	saved := recovered.List()
 	if got.TransferredBytes != 20 || len(saved) != 1 || saved[0].TransferredBytes != 20 {
 		t.Fatal(got, saved)
 	}

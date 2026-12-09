@@ -1,7 +1,6 @@
 package task
 
 import (
-	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -55,19 +54,13 @@ func TestResumeBatchAtomicValidationAndRecovery(t *testing.T) {
 	if first.Resume.ObjectKey != previous.Resume.ObjectKey {
 		t.Fatal("批次共享意图指针")
 	}
-	data, err := os.ReadFile(name)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var stored []Task
-	if err = json.Unmarshal(data, &stored); err != nil {
-		t.Fatal(err)
-	}
-	if len(stored) != len(created)+1 {
-		t.Fatal("未持久完整批次")
-	}
 	recovered := NewStore()
-	recovered.EnablePersistence(name)
+	if err = recovered.EnablePersistence(name); err != nil {
+		t.Fatal(err)
+	}
+	if len(recovered.List()) != len(created)+1 {
+		t.Fatal("日志恢复未持久完整批次")
+	}
 	ids := map[string]bool{previous.ID: true}
 	for _, value := range created {
 		if ids[value.ID] {
@@ -79,9 +72,9 @@ func TestResumeBatchAtomicValidationAndRecovery(t *testing.T) {
 			t.Fatalf("重载丢失意图: %+v", got)
 		}
 	}
-	for _, value := range stored {
+	for _, value := range created {
 		if value.Status != StatusQueued || value.Execution != nil {
-			t.Fatal("磁盘任务不是待执行意图")
+			t.Fatal("提交的批次不是待执行意图")
 		}
 	}
 	if len(recovered.ListFor("bob")) != 0 {
