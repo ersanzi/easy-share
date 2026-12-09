@@ -1,6 +1,6 @@
 # EasyShare 当前架构
 
-> 最后更新：2026-12-08（公司协同空间、桌面职责归位、LAN 提交回执与检索性能整顿）。
+> 最后更新：2026-12-09（完整文件批次、云任务暂停/取消、稳定身份操作与增量任务日志；源码与本地构建，实际部署见进度记录）。
 
 ## 1. 进程模型
 
@@ -148,7 +148,8 @@ Authorization: Bearer <apiToken>
 | `POST` | `/api/tasks/check-path` | 打开已记录云下载路径前验证账号归属 |
 | `POST` | `/api/tasks/resumable` | 持久化受账号约束的恢复意图与源/目标指纹 |
 | `POST` | `/api/tasks/resumable/batch` | 最多 256 条、JSON 总量不超过 1MiB；账号由 Core 派生，整块验证与刷盘后提交；桌面自动分块 |
-| `POST` | `/api/tasks/{id}/retry` | 原子领取新一次执行；拒绝重复恢复或旧账号 |
+| `POST` | `/api/tasks/{id}/retry` | 原子领取新一次执行；拒绝重复恢复或旧账号；`automatic=true` 只领取 queued，不恢复已暂停项 |
+| `POST` | `/api/tasks/{id}/control` | 当前账号暂停/取消自己的云任务；先保存请求，真实执行器停止后释放领取权 |
 | `PATCH` | `/api/tasks/{id}/attempt` | 带执行租约更新进度，拒绝旧 attempt 覆盖新执行 |
 | `POST` | `/api/tasks/{id}/retarget` | 持久化冲突副本的最终目标 |
 | `POST` | `/api/tasks/{id}/abandon` | 放弃受保护的执行意图 |
@@ -426,7 +427,7 @@ desktop eventStream (Go 协程，指数退避重连)
 ## 7. 状态和持久化
 
 - 配置持久化在 `config.json`，使用临时文件加原子替换写入，支持热加载（`/api/config/reload`）。
-- 传输任务：运行中为内存状态；终态（completed/rejected/failed）持久化为 JSON 文件。
+- 传输任务：完整意图、运行状态和终态由同一 Store 持久化。`history.json` 保留旧数组检查点，`history.json.journal` 保存带连续序号与 SHA256 的增量事务；每 512 条或 4 MiB 压成检查点，恢复/正常退出也生成检查点。先刷盘后发布内存；Windows 写穿替换、Unix 同步目录项后才清日志。仅修剪不完整尾部，完整坏记录或坏检查点保留并报错，任务列表及任务归属打开不降级为无历史。证据：`internal/task/journal.go` · `appendJournalLocked`、`internal/task/persist.go` · `Checkpoint`。
 - 网盘文件存储在 RustFS（S3 兼容），凭据只在控制面（`deploy/rustfs/.env` → RuoYi 进程环境），客户端经预签名 URL 直传，不暴露给前端。
 - Windows云根与根外 `cfapi-state` 按稳定服务器/账号/空间身份分隔；`pending.json` 和不可变上传快照用于失败恢复，不能直接覆盖或删掉。普通目录恢复需显式受限ACL授权与原NTFS身份/远端目录身份匹配，JSON不是跨信任边界的签名。
 - peers 是内存状态，Core 退出后丢失。
@@ -443,6 +444,9 @@ desktop eventStream (Go 协程，指数退避重连)
 - `internal/cloud` 仅保留前端契约类型与预览辅助；`internal/cloud/objectstore` 的 provider-neutral 存储抽象（s3store + memory fake）仍在服役（控制面之外的用途）。
 - 本地 RustFS 开发环境见 `deploy/rustfs/`，生产启用受 ADR-0006 门禁约束；凭据真值只在 `deploy/rustfs/.env`（gitignore），由 `run-ruoyi-admin.ps1` 注入控制面进程。
 - **下载不经浏览器（2026-10-20）**：`App.CloudDownload` 在桌面进程内取预签名 GET 流、写入接收目录（`ReceiveDir`，每次从 `config.json` 现读），同名自动加 ` (n)`；字节先落 `.easyshare-download-*.part`，完成后再改名，失败不留半截文件。进度写入 Core 统一任务（`kind=cloud_download`，创建时即带 `localPath`），活动面板与传输列表按任务展示；需要换落点时走 `App.CloudDownloadAs` 的保存框。预签名 URL 不再交给 `BrowserOpenURL`，否则进度、失败原因和完成入口都会脱离应用。
+- **完整批次（2026-12-09，源码）**：上传文件框支持多选，文件选择与目录上传共用有界登记器；有效文件先登记再执行，单个准备失败不会吞掉后续文件，目录上传保留空目录并拒绝子级符号链接。`CloudDownloadBatchInSpace` 展开文件与目录，预留独立接收目录，保留空目录，规范化 Windows 保留名、大小写及 Unicode 等价名称冲突，每个文件仍绑定原空间和远端版本。批次登记回执丢失不重复 POST，已登记意图在任务中心核对。证据：`internal/desktopapp/app_task_resume_batch.go` · `resumableBatchWriter`、`internal/desktopapp/app_cloud_batch_download.go` · `CloudDownloadBatchInSpace`。
+- **真实控制与重试（2026-12-09，源码）**：`PauseTask`/`CancelTask` 经 Core 保存控制请求，心跳取消字节执行器；仍活着的执行占用不会提前释放。暂停上传可复用分片，下载的恢复明确从零重新下载。批次自动执行不重启暂停项；单个任务恢复使用原意图。已经完整提交并核验的文件优先确认完成，取消不回撤已提交文件。证据：`internal/task/control.go` · `RequestControl`、`internal/task/resume.go` · `UpdateAttempt`。
+- **选择限定的维护操作（2026-12-09，源码）**：`CloudDeleteSelected`/`CloudMoveSelected` 接收字符串文件 ID、已读版本、预期账号及原操作编号。单条/目录删除和批量删除共用既有安全回收协议，回执不明核对同一操作；新 `POST /easyshare/drive/move-selected` 在事务中核对身份与版本，并按同一身份已在目标位置确认重试成功。原 `/move` 契约保留，新客户端不回退旧路径移动。批次结果在当前会话中保留逐项原因、停止和重试入口，换账号/空间/权限立即收起并停止后续动作。证据：`internal/desktopapp/app_cloud_selected_mutation.go` · `CloudSelectedMutation`、`platform-drive/src/main/java/org/dromara/easyshare/drive/service/DriveMoveService.java` · `moveSelected`。
 
 ## 8a. 知识网关（桌面端 ↔ 知识服务）
 

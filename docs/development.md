@@ -58,6 +58,23 @@ go run ./cmd/core
 
 如果已有 Core 在运行，新 Core 会识别兼容实例并正常退出。需要替换 Core 二进制时，先在 UI 中点击“退出全部服务”。
 
+### 任务日志与开发构建（2026-12-09）
+
+任务持久化现在同时使用 `history.json` 检查点与 `history.json.journal` 增量日志。复制/恢复须停止 Core 后一起保存两份，不能把新检查点配上另一时刻的日志。正常恢复和有序退出生成完整旧格式检查点；回滚旧程序前，先用新版恢复成功并正常退出全部服务、关闭客户端，确认日志为空，再同时替换桌面与 Core。坏检查点、完整坏日志记录和未知 schema 保留原件并报错，不允许下一次写任务覆盖。
+
+本轮用户明确跳过测试；以下命令仅用于开发构建，不能替代正式发布验收：
+
+```powershell
+wails generate module
+npm --prefix frontend run build
+go build -o build/bin/easyshare-core.exe ./cmd/core
+wails build -s -skipbindings -m -nosyncgomod -nocolour
+mvn -B -ntp -f platform/pom.xml -pl ../platform-drive -am package '-Dmaven.test.skip=true' '-DskipTests=true'
+node scripts/diag/check-doc-refs.mjs docs
+```
+
+PowerShell 下 Maven 含点的 `-D` 参数使用引号，避免被拆成生命周期参数。新批量移动依赖 `/easyshare/drive/move-selected`，先更新控制面，再替换客户端和 Core；没有数据库 schema 迁移。只构建桌面或继续连接旧 Core 会使新控制与自动批次协议不可用。源码状态和未执行的真实回归见 [本轮记录](iterations/2026-12-09-drive-workflows.md)。
+
 ### 只调试前端
 
 ```powershell

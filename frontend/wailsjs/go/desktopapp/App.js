@@ -146,6 +146,10 @@ export function AssetHandler() {
   return window['go']['desktopapp']['App']['AssetHandler']();
 }
 
+export function CancelTask(arg1) {
+  return window['go']['desktopapp']['App']['CancelTask'](arg1);
+}
+
 export function CfapiMountPath() {
   return window['go']['desktopapp']['App']['CfapiMountPath']();
 }
@@ -170,6 +174,10 @@ export function CloudDeleteInSpace(arg1, arg2) {
   return window['go']['desktopapp']['App']['CloudDeleteInSpace'](arg1, arg2);
 }
 
+export function CloudDeleteSelected(arg1) {
+  return window['go']['desktopapp']['App']['CloudDeleteSelected'](arg1);
+}
+
 export function CloudDownload(arg1) {
   return window['go']['desktopapp']['App']['CloudDownload'](arg1);
 }
@@ -180,6 +188,10 @@ export function CloudDownloadAs(arg1) {
 
 export function CloudDownloadAsInSpace(arg1, arg2) {
   return window['go']['desktopapp']['App']['CloudDownloadAsInSpace'](arg1, arg2);
+}
+
+export function CloudDownloadBatchInSpace(arg1, arg2) {
+  return window['go']['desktopapp']['App']['CloudDownloadBatchInSpace'](arg1, arg2);
 }
 
 export function CloudDownloadInSpace(arg1, arg2) {
@@ -216,6 +228,10 @@ export function CloudMove(arg1, arg2) {
 
 export function CloudMoveInSpace(arg1, arg2, arg3) {
   return window['go']['desktopapp']['App']['CloudMoveInSpace'](arg1, arg2, arg3);
+}
+
+export function CloudMoveSelected(arg1) {
+  return window['go']['desktopapp']['App']['CloudMoveSelected'](arg1);
 }
 
 export function CloudPreview(arg1) {
@@ -680,6 +696,10 @@ export function OpenReceiveFolder() {
 
 export function OpenUpdatesFolder() {
   return window['go']['desktopapp']['App']['OpenUpdatesFolder']();
+}
+
+export function PauseTask(arg1) {
+  return window['go']['desktopapp']['App']['PauseTask'](arg1);
 }
 
 export function PluginHostBase() {

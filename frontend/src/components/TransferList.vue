@@ -19,11 +19,11 @@ import {
   taskKindLabel,
   taskPriority,
   taskProgress,
-  taskStatusLabel,
+  taskDisplayStatus,
   taskTimestamp,
 } from '../utils/tasks'
 
-const props = withDefaults(defineProps<{ tasks: TransferTask[]; retryStates?: Record<string, RetryActionState> }>(), { retryStates: () => ({}) })
+const props = withDefaults(defineProps<{ tasks: TransferTask[]; retryStates?: Record<string, RetryActionState>; controlStates?: Record<string, RetryActionState> }>(), { retryStates: () => ({}), controlStates: () => ({}) })
 defineEmits<{
   accept: [id: string]
   acceptAs: [id: string]
@@ -31,6 +31,8 @@ defineEmits<{
   clear: []
   delete: [id: string]
   retry: [id: string]
+  pause: [id: string]
+  cancel: [id: string]
 }>()
 
 interface BatchGroup extends BatchTaskSummary {
@@ -176,7 +178,7 @@ const canConfirmReceive = (task: TransferTask) =>
               <div class="transfer-content">
                 <div class="transfer-heading">
                   <div><strong>{{ item.fileName }}</strong><span>{{ taskAmountLabel(item) }}</span></div>
-                  <span v-content-motion="item.status" :class="['task-status', item.status]">{{ taskStatusLabel(item.status) }}</span>
+                  <span v-content-motion="item.status" :class="['task-status', item.status]">{{ taskDisplayStatus(item) }}</span>
                 </div>
                 <div class="transfer-meta">
                   <span>{{ taskProgress(item) }}%</span>
@@ -194,7 +196,7 @@ const canConfirmReceive = (task: TransferTask) =>
                   </div>
                   <button v-if="taskIsTerminal(item.status)" class="delete-btn" type="button" :aria-label="`删除记录 ${item.fileName}`" @click="$emit('delete', item.id)">×</button>
                 </div>
-                <TaskRetryControl :task="item" :state="retryStates[item.id]" @retry="$emit('retry', $event)" />
+                <TaskRetryControl :task="item" :state="retryStates[item.id]" :control-state="controlStates[item.id]" @retry="$emit('retry', $event)" @pause="$emit('pause', $event)" @cancel="$emit('cancel', $event)" />
               </div>
             </article>
           </div>
@@ -213,7 +215,7 @@ const canConfirmReceive = (task: TransferTask) =>
                 <strong>{{ entry.task.fileName }}</strong>
                 <span>{{ taskActionLabel(entry.task) }} · {{ taskAmountLabel(entry.task) }}</span>
               </div>
-              <span v-content-motion="entry.task.status" :class="['task-status', entry.task.status]">{{ taskStatusLabel(entry.task.status) }}</span>
+              <span v-content-motion="entry.task.status" :class="['task-status', entry.task.status]">{{ taskDisplayStatus(entry.task) }}</span>
             </div>
             <div class="progress-track" role="progressbar" :aria-valuenow="taskProgress(entry.task)" aria-valuemin="0" aria-valuemax="100">
               <i :style="{ transform: `scaleX(${taskProgress(entry.task) / 100})` }" />
@@ -234,7 +236,7 @@ const canConfirmReceive = (task: TransferTask) =>
               </div>
               <button v-if="taskIsTerminal(entry.task.status)" class="delete-btn" type="button" :aria-label="`删除记录 ${entry.task.fileName}`" @click="$emit('delete', entry.task.id)">×</button>
             </div>
-            <TaskRetryControl :task="entry.task" :state="retryStates[entry.task.id]" @retry="$emit('retry', $event)" />
+            <TaskRetryControl :task="entry.task" :state="retryStates[entry.task.id]" :control-state="controlStates[entry.task.id]" @retry="$emit('retry', $event)" @pause="$emit('pause', $event)" @cancel="$emit('cancel', $event)" />
           </div>
         </article>
       </template>

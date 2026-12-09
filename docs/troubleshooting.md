@@ -1,5 +1,13 @@
 # EasyShare 故障排查
 
+## 文件批次和任务日志（2026-12-09）
+
+- **文件任务登记失败，但传输中心已出现任务**：回执可能丢失。登记器不重发同一批 POST；先在传输中心核对并恢复已经登记的项，未登记部分重新选择。证据：`internal/desktopapp/app_task_resume_batch.go` · `flush`。
+- **暂停/取消仍显示正在停止**：请求已保存，但执行器尚未确认停止，不允许提前释放占用或启动同一目标的新执行。已经完整提交的文件会确认完成，取消不删除已完成文件。上传使用原分片恢复，下载从头重试。证据：`internal/task/control.go` · `RequestControl`。
+- **批量移动提示需要升级服务端**：更新控制面的新移动接口；不能退回按旧路径重做。文件被替换或版本变化应刷新并重新选择，原删除已被还原也不能重用旧删除操作再次删。证据：`internal/desktopapp/app_cloud_selected_mutation.go` · `CloudMoveSelected`。
+- **历史无法恢复或任务归属无法核验**：先保留检查点和日志两份原件，停止 Core，从同一备份恢复。缺少检查点、重复/无效记录、完整记录摘要错误或未知日志 schema 都会报错；只有没有换行的末尾片段会被修剪。新版本正常恢复/退出后才能回滚旧程序。证据：`internal/task/persist.go` · `PersistenceError`、`internal/task/journal.go` · `replayJournalLocked`。
+- **下载有同名副本或文件夹无法准备**：本地名称会避开 Windows 设备名（含多扩展名）及大小写/Unicode 等价冲突；已存在的接收目录不混入本次下载。目录结构或目标发生变化时宁可报错，也不覆盖其它文件。证据：`internal/desktopapp/app_cloud_batch_download.go` · `downloadLayout`。
+
 ## 任务状态、失败恢复与增量重放（2026-12-08）
 
 - LAN 接收原先用普通 Update 修改 LocalPath，被不可变字段护栏拒绝，结果文件已落盘但任务还在 running。接收路径与完成改走内部耐久提交：`internal/task/lan.go` · `CompleteLANReceive`；公共 PATCH 不驱动 LAN 状态。

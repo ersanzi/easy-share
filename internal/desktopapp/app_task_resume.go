@@ -41,6 +41,21 @@ func (a *App) RetryTask(id string) error {
 	return nil
 }
 
+// PauseTask/CancelTask 只传任务身份与用户意图，路径和账号始终由 Core 确认。
+func (a *App) PauseTask(id string) error  { return a.controlCloudTask(id, task.ControlPause) }
+func (a *App) CancelTask(id string) error { return a.controlCloudTask(id, task.ControlCancel) }
+
+func (a *App) controlCloudTask(id string, action task.ControlAction) error {
+	core, session, err := a.taskClient()
+	if err != nil {
+		return err
+	}
+	if session == nil || !a.taskSessionCurrent(session) {
+		return staleProfileError()
+	}
+	return core.ControlTask(a.ctx, id, action)
+}
+
 func claimResume(ctx context.Context, core *desktop.Client, id string) (task.AttemptLease, error) {
 	process, err := task.InspectProcess(os.Getpid())
 	if err != nil {
@@ -283,11 +298,14 @@ func (a *App) runResumableTask(core *desktop.Client, client resumeDrive, token s
 	// 完成信息与进度协程串行，避免较晚到达的进度覆盖终态。
 	finishCtx, finishCancel := context.WithTimeout(context.WithoutCancel(a.ctx), 10*time.Second)
 	defer finishCancel()
-	finishErr := core.UpdateTaskAttempt(finishCtx, lease.Task.ID, update)
+	finished, finishErr := core.UpdateTaskAttemptResult(finishCtx, lease.Task.ID, update)
 	if finishErr != nil {
 		releaseCtx, releaseCancel := context.WithTimeout(context.WithoutCancel(a.ctx), 10*time.Second)
 		_ = core.AbandonTaskAttempt(releaseCtx, lease.Task.ID, lease.Token)
 		releaseCancel()
+	}
+	if finishErr == nil && (finished.Status == task.StatusPaused || finished.Status == task.StatusCancelled) {
+		return nil
 	}
 	if err != nil {
 		return err

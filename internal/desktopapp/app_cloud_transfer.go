@@ -3,6 +3,7 @@
 package desktopapp
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path"
@@ -81,20 +82,17 @@ func (a *App) CloudUploadInSpace(space, targetDir string) (string, error) {
 	if err := validateDriveSpace(space); err != nil {
 		return "", err
 	}
-	path, err := runtime.OpenFileDialog(a.ctx, runtime.OpenDialogOptions{Title: "选择要上传到网盘的文件"})
-	if err != nil || path == "" {
+	paths, err := runtime.OpenMultipleFilesDialog(a.ctx, runtime.OpenDialogOptions{Title: "选择要上传到网盘的文件（可多选）"})
+	if err != nil || len(paths) == 0 {
 		return "", err
 	}
-	if _, err := os.Stat(path); err != nil {
+	if err := a.CloudUploadPathsInSpace(space, paths, targetDir); err != nil {
 		return "", err
 	}
-	core, driveClient, token, err := a.uploadClients()
-	if err != nil {
-		return "", err
+	if len(paths) == 1 {
+		return filepath.Base(paths[0]), nil
 	}
-	objectKey := joinObjectKey(targetDir, filepath.Base(path))
-	go a.uploadSingleFile(core, driveClient, token, space, path, objectKey)
-	return filepath.Base(path), nil
+	return fmt.Sprintf("%d 个文件", len(paths)), nil
 }
 
 // CloudUploadPaths 将指定路径（文件或文件夹）上传到当前目标空间，供拖拽调用。
@@ -134,7 +132,29 @@ func (a *App) uploadDir(core *desktop.Client, driveClient *drive.Client, token, 
 		if err != nil {
 			return err
 		}
-		if !info.IsDir() {
+		a.accountMu.RLock()
+		current := a.accountSession != nil && a.accountSession.Token == token
+		a.accountMu.RUnlock()
+		if !current {
+			return staleProfileError()
+		}
+		// 目录遍历不跟随子级符号链接，避免把用户未选择的树外文件上传。
+		if info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("文件夹内包含符号链接，请单独选择链接目标：%s", info.Name())
+		}
+		if info.IsDir() {
+			rel, relErr := filepath.Rel(dir, path)
+			if relErr != nil {
+				return relErr
+			}
+			remoteDir := joinObjectKey(baseDir, folderName)
+			if rel != "." {
+				remoteDir += "/" + filepath.ToSlash(rel)
+			}
+			if _, err := driveClient.CreateDirectory(a.ctx, token, space, remoteDir); err != nil {
+				return fmt.Errorf("创建云端目录 %s：%w", info.Name(), err)
+			}
+		} else {
 			files = append(files, path)
 		}
 		return nil
@@ -171,7 +191,10 @@ func (a *App) CloudUploadFolderInSpace(space, targetDir string) (string, error) 
 	if err != nil {
 		return "", err
 	}
-	go a.uploadDir(core, driveClient, token, space, dir, targetDir)
+	go func() {
+		err := a.uploadDir(core, driveClient, token, space, dir, targetDir)
+		a.reportCloudTransferPreparation(token, err)
+	}()
 	return filepath.Base(dir), nil
 }
 
@@ -275,8 +298,9 @@ func safeCloudDownloadName(key string) (string, error) {
 	if cleaned == "" {
 		cleaned = "下载文件"
 	}
-	stem := strings.TrimSuffix(cleaned, filepath.Ext(cleaned))
-	if windowsReservedNames[strings.ToUpper(stem)] {
+	// 设备名按第一个点前的部分判断，CON.report.pdf 仍是设备名，不能只去最后扩展名。
+	deviceName := strings.TrimRight(strings.SplitN(cleaned, ".", 2)[0], ". ")
+	if windowsReservedNames[strings.ToUpper(deviceName)] {
 		cleaned = "_" + cleaned
 	}
 	return cleaned, nil
@@ -289,6 +313,7 @@ var windowsReservedNames = map[string]bool{
 	"COM6": true, "COM7": true, "COM8": true, "COM9": true,
 	"LPT1": true, "LPT2": true, "LPT3": true, "LPT4": true, "LPT5": true,
 	"LPT6": true, "LPT7": true, "LPT8": true, "LPT9": true,
+	"COM¹": true, "COM²": true, "COM³": true, "LPT¹": true, "LPT²": true, "LPT³": true,
 }
 
 // uniqueDownloadPath 在重名时生成「文件 (1).ext」，与 WPS / 钉钉的下载落盘规则一致。
@@ -320,30 +345,50 @@ func (a *App) CloudUploadPathsInSpace(space string, paths []string, targetDir st
 		return err
 	}
 	paths = append([]string(nil), paths...)
-	for _, source := range paths {
-		if _, err := os.Stat(source); err != nil {
-			return fmt.Errorf("读取上传文件: %w", err)
-		}
-	}
 	go func() {
+		// 无效路径逐项记录，不能因为一个文件已被移走就吞掉整批有效文件。
+		var files, directories []string
+		var failures []error
 		for _, source := range paths {
+			info, err := os.Stat(source)
+			if err != nil {
+				failures = append(failures, fmt.Errorf("%s：%w", filepath.Base(source), err))
+			} else if info.IsDir() {
+				directories = append(directories, source)
+			} else if info.Mode().IsRegular() {
+				files = append(files, source)
+			} else {
+				failures = append(failures, fmt.Errorf("%s 不是普通文件，未上传", info.Name()))
+			}
+		}
+		if len(files) > 0 {
+			failures = append(failures, a.uploadResumableSelection(core, client, token, space, targetDir, files))
+		}
+		for _, source := range directories {
 			a.accountMu.RLock()
 			valid := a.accountSession != nil && a.accountSession.Token == token
 			a.accountMu.RUnlock()
 			if !valid {
 				return
 			}
-			info, err := os.Stat(source)
-			if err != nil {
-				a.reportError("read upload path", err)
-				continue
-			}
-			if info.IsDir() {
-				a.reportError("upload folder", a.uploadDir(core, client, token, space, source, targetDir))
-			} else {
-				a.reportError("upload file", a.uploadSingleFile(core, client, token, space, source, joinObjectKey(targetDir, filepath.Base(source))))
-			}
+			failures = append(failures, a.uploadDir(core, client, token, space, source, targetDir))
 		}
+		a.reportCloudTransferPreparation(token, errors.Join(failures...))
 	}()
 	return nil
+}
+
+// 准备阶段没有任务可展示，错误必须回到当前账号的界面，不能只落日志。
+func (a *App) reportCloudTransferPreparation(token string, err error) {
+	if err == nil {
+		return
+	}
+	a.reportError("prepare cloud transfer", err)
+	a.accountMu.RLock()
+	defer a.accountMu.RUnlock()
+	if a.accountSession != nil && a.accountSession.Token == token && a.ctx != nil {
+		runtime.EventsEmit(a.ctx, "cloud:transfer-error", map[string]string{
+			"ownerId": a.accountSession.User.UserID, "message": err.Error(),
+		})
+	}
 }

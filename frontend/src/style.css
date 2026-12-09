@@ -3248,3 +3248,27 @@ html.member-native, .member-native-body { margin: 0; padding: 0; width: 100%; he
 .member-native-person.over .member-avatar { color: var(--bg); background: var(--blue); border-color: var(--blue); transform: scale(1.12); }
 .member-native-name { max-width: 84px; padding: 3px 7px; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; border-radius: var(--r-md); background: var(--bg); color: var(--text); font-size: 12px; box-shadow: var(--sh-sm); }
 .member-native-footer { position: absolute; left: 50%; bottom: 8px; transform: translateX(-50%); white-space: nowrap; padding: 5px 10px; margin: 0; background: var(--bg); color: var(--muted); border-radius: var(--r-lg); font-size: 11px; box-shadow: var(--sh-sm); }
+
+/* 文件批次：真实逐项结果、可停止操作与传输控制，共用 WPS 语义 token。 */
+.task-control-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-block-start: 8px; }
+.task-control-actions button { min-block-size: 32px; }
+.drive-operation-result { margin-block: 12px; padding: 14px 16px; border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--soft-bg); color: var(--text); }
+.drive-operation-head { display: flex; align-items: flex-start; flex-wrap: wrap; gap: 10px; }
+.drive-operation-head > div { flex: 1; min-inline-size: min(220px, 100%); }
+.drive-operation-head strong { font-size: var(--text-body); font-weight: 600; }
+.drive-operation-head span { display: block; margin-block-start: 4px; font-size: var(--text-sm); color: var(--muted); }
+.drive-operation-head button { min-block-size: 32px; }
+.drive-operation-hint, .drive-operation-destination { margin-block: 8px 0; color: var(--muted); font-size: var(--text-sm); line-height: 1.6; }
+.drive-operation-destination code { color: var(--text); overflow-wrap: anywhere; }
+.drive-operation-progress { display: block; appearance: none; inline-size: 100%; block-size: 4px; margin-block-start: 12px; border: 0; border-radius: var(--r-md); overflow: hidden; background: rgba(var(--fill-rgb), .1); }
+.drive-operation-progress::-webkit-progress-bar { background: transparent; }
+.drive-operation-progress::-webkit-progress-value { background: var(--blue); border-radius: var(--r-md); }
+.drive-operation-progress::-moz-progress-bar { background: var(--blue); border-radius: var(--r-md); }
+.drive-operation-details { margin-block-start: 10px; font-size: var(--text-sm); }
+.drive-operation-details > summary { min-block-size: 32px; display: list-item; align-content: center; color: var(--text); cursor: pointer; }
+.drive-operation-issues { margin-block: 8px; padding: 0; list-style: none; max-block-size: 240px; overflow: auto; }
+.drive-operation-issues li { display: grid; grid-template-columns: minmax(100px, 1fr) minmax(0, 2fr); gap: 6px 16px; padding-block: 8px; border-block-end: 1px solid var(--border); }
+.drive-operation-issues strong { min-inline-size: 0; font-weight: 500; overflow-wrap: anywhere; }
+.drive-operation-issues span { min-inline-size: 0; color: var(--muted); overflow-wrap: anywhere; line-height: 1.5; }
+@media (max-width: 720px) { .drive-operation-issues li { grid-template-columns: minmax(0, 1fr); } .drive-operation-head > div { flex-basis: 100%; } }
+@media (pointer: coarse) { .task-control-actions button, .drive-operation-head button, .drive-operation-details > summary { min-block-size: 44px; } }

@@ -101,6 +101,7 @@ func (server *Server) routes() http.Handler {
 	})))
 	mux.Handle("GET /api/tasks", server.auth(http.HandlerFunc(server.listTasks)))
 	server.registerTaskRetryRoutes(mux)
+	mux.Handle("POST /api/tasks/{id}/control", server.auth(http.HandlerFunc(server.controlTask)))
 	mux.Handle("POST /api/tasks/check-path", server.auth(http.HandlerFunc(server.checkTaskPath)))
 	mux.Handle("POST /api/tasks/clear", server.auth(http.HandlerFunc(server.clearTasks)))
 	mux.Handle("DELETE /api/tasks/{id}", server.auth(http.HandlerFunc(server.deleteTask)))

@@ -437,6 +437,20 @@ public class DriveController {
         return R.ok(new MoveVo(to));
     }
 
+    /** 桌面批量选择使用稳定身份与版本，旧 /move 契约保持可用。 */
+    @PostMapping("/move-selected")
+    public R<MoveVo> moveSelected(@Validated @RequestBody SelectedMoveBo body) {
+        Long userId = LoginHelper.getUserId();
+        String prefix = DriveScope.collaborative(body.space())
+            ? writablePrefix(body.space(), userId, 0L) : DriveKeys.userPrefix(userId);
+        String from = DriveKeys.requireUserPath(body.from());
+        String to = DriveKeys.requireUserPath(body.to());
+        moveService.moveSelected(body.space(), ownerIdOf(body.space(), userId), prefix,
+            from, to, body.fileId(), body.expectedVersion());
+        usageService.invalidate(prefix);
+        return R.ok(new MoveVo(to));
+    }
+
     /**
      * 新建文件夹（目录标记对象）。
      *
@@ -917,6 +931,14 @@ public class DriveController {
         @NotBlank(message = "源路径不能为空") String from,
         @NotBlank(message = "目标路径不能为空") String to,
         String space) {
+    }
+
+    public record SelectedMoveBo(
+        @NotBlank(message = "源路径不能为空") String from,
+        @NotBlank(message = "目标路径不能为空") String to,
+        String space,
+        @NotNull(message = "文件ID不能为空") Long fileId,
+        @NotNull(message = "已读版本不能为空") Long expectedVersion) {
     }
 
     /**

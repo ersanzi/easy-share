@@ -21,7 +21,7 @@ import PluginMarket from './components/PluginMarket.vue'
 import SettingsPanel from './components/SettingsPanel.vue'
 import TransferList from './components/TransferList.vue'
 import TaskRetryControl from './components/TaskRetryControl.vue'
-import { RECYCLE_RETENTION_DAYS, spaceSelector, type Peer, type TransferTask, type Space } from './types/core'
+import { RECYCLE_RETENTION_DAYS, spaceSelector, type Peer, type TransferTask, type Space, type CloudFile } from './types/core'
 import { useEasyShare } from './composables/useEasyShare'
 import { useConfirm } from './composables/useConfirm'
 import { usePlugins } from './composables/usePlugins'
@@ -296,8 +296,21 @@ const handleCloudDownload = async (key: string) => {
 const handleCloudDownloadAs = async (key: string) => {
   await app.cloudDownloadAs(key)
 }
-const handleCloudDelete = async (key: string, subCount?: number, subDirCount?: number) => {
+const handleCloudBatchDownload = async (keys: string[]) => {
+  const result = await app.cloudDownloadBatch(keys)
+  if (result?.queuedFiles && view.value === 'cloud') activityOpen.value = true
+}
+const handleCloudBatchDelete = async (files: CloudFile[]) => {
+  await app.runDriveBatchOperation('delete', app.selectedDriveSpace.value, files)
+  await cloudRef.value?.refresh()
+}
+const handleCloudBatchMove = async (files: CloudFile[], targetDir: string) => {
+  await app.runDriveBatchOperation('move', app.selectedDriveSpace.value, files, targetDir)
+  await cloudRef.value?.refresh()
+}
+const handleCloudDelete = async (key: string, subCount?: number, subDirCount?: number, source?: CloudFile) => {
   const space = app.selectedDriveSpace.value, owner = app.currentUser.value.userId
+  const selection = source ? { ...source } : null
   // 持久目录与内容按同一批次进回收站，确认文案与服务端整批还原保持一致。
   const isDir = key.endsWith('/')
   const name = key.split('/').filter(Boolean).pop() ?? key
@@ -316,7 +329,8 @@ const handleCloudDelete = async (key: string, subCount?: number, subDirCount?: n
   })
   if (!confirmed) return
   if (owner !== app.currentUser.value.userId || space !== app.selectedDriveSpace.value) return
-  await app.cloudDelete(key, space)
+  if (selection) await app.runDriveBatchOperation('delete', space, [selection])
+  else await app.cloudDelete(key, space)
   cloudRef.value?.refresh()
 }
 
@@ -435,7 +449,10 @@ const avatarText = computed(() => {
       :open="activityOpen"
       :tasks="app.snapshot.value.tasks"
       :retry-states="app.taskRetryStates.value"
+      :control-states="app.taskControlStates.value"
       @retry="app.retryTask"
+      @pause="app.controlTask($event, 'pause')"
+      @cancel="app.controlTask($event, 'cancel')"
       :inert="!activityOpen"
       @close="closeActivityDrawer"
       @view-all="showAllTasks"
@@ -706,7 +723,7 @@ const avatarText = computed(() => {
                   <div v-else-if="task.status === 'failed'" class="relay-task-actions">
                     <button class="relay-mini" type="button" @click="view = 'transfers'">查看任务</button>
                   </div>
-                  <TaskRetryControl :task="task" :state="app.taskRetryStates.value[task.id]" @retry="app.retryTask" />
+                  <TaskRetryControl :task="task" :state="app.taskRetryStates.value[task.id]" :control-state="app.taskControlStates.value[task.id]" @retry="app.retryTask" @pause="app.controlTask($event, 'pause')" @cancel="app.controlTask($event, 'cancel')" />
                 </article>
               </section>
             </div>
@@ -784,7 +801,7 @@ const avatarText = computed(() => {
               <p>统一查看局域网传输、云端上传下载和后续同步处理任务。</p>
             </div>
           </header>
-          <TransferList :tasks="app.snapshot.value.tasks" :retry-states="app.taskRetryStates.value" @retry="app.retryTask" @accept="app.accept" @accept-as="app.acceptAs" @reject="app.reject" @clear="app.clearHistory" @delete="app.deleteTask" />
+          <TransferList :tasks="app.snapshot.value.tasks" :retry-states="app.taskRetryStates.value" :control-states="app.taskControlStates.value" @retry="app.retryTask" @pause="app.controlTask($event, 'pause')" @cancel="app.controlTask($event, 'cancel')" @accept="app.accept" @accept-as="app.acceptAs" @reject="app.reject" @clear="app.clearHistory" @delete="app.deleteTask" />
         </template>
 
         <!-- ═══ 知识问答页 ═══ -->
@@ -821,6 +838,9 @@ const avatarText = computed(() => {
             :spaces-error="app.driveSpacesError.value"
             :sidebar-collapsed="app.driveSidebarCollapsed.value"
             :file-layout="app.driveFileLayout.value"
+            :batch-operation="app.driveBatchOperation.value"
+            :download-result="app.driveDownloadResult.value"
+            :download-preparing="app.driveDownloadPreparing.value"
             @toggle-sidebar="toggleDriveNavigation"
             @layout-change="app.setDriveFileLayout"
             @directory-change="app.currentDriveDirectory.value = $event"
@@ -829,6 +849,13 @@ const avatarText = computed(() => {
             @upload-folder="handleCloudUploadFolder"
             @download="handleCloudDownload"
             @download-as="handleCloudDownloadAs"
+            @download-batch="handleCloudBatchDownload"
+            @batch-delete="handleCloudBatchDelete"
+            @batch-move="handleCloudBatchMove"
+            @batch-stop="app.stopDriveBatchOperation"
+            @batch-retry="app.retryDriveBatchOperation"
+            @batch-dismiss="app.dismissDriveBatchOperation"
+            @download-dismiss="app.dismissDriveDownloadResult"
             @delete="handleCloudDelete"
             @member-send="app.openCloudMemberPicker"
           />

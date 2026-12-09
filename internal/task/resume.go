@@ -13,6 +13,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"golang.org/x/text/unicode/norm"
 )
 
 var (
@@ -217,6 +219,13 @@ func cloneTask(value Task) Task {
 func taskView(value Task) Task {
 	value = cloneTask(value)
 	alive := executionAlive(value)
+	if !alive && value.ControlRequested != "" {
+		value.Status, value.ControlRequested = controlStatus(value.ControlRequested), ""
+	}
+	value.Controllable = !value.Hidden && value.Resume != nil && value.OwnerID != "" &&
+		(value.Kind == KindCloudUpload || value.Kind == KindCloudDownload) &&
+		(value.Status == StatusRunning || value.Status == StatusQueued || value.Status == StatusPaused ||
+			value.Status == StatusWaitingNetwork || value.Status == StatusInterrupted || value.Status == StatusFailed)
 	if value.Resume != nil && value.Status == StatusRunning && !alive {
 		value.Status = StatusInterrupted
 		value.Speed = 0
@@ -276,7 +285,7 @@ func (s *Store) CreateResumable(value Task) (Task, error) {
 	return values[0], nil
 }
 
-// CreateResumableMany 全量验证、复制后只写一次快照；刷盘成功前没有部分任务可见。
+// CreateResumableMany 全量验证、复制后只写一条事务日志；刷盘成功前没有部分任务可见。
 func (s *Store) CreateResumableMany(input []Task) ([]Task, error) {
 	if len(input) == 0 || len(input) > ResumableTaskBatchLimit {
 		return nil, ErrInvalidTask
@@ -306,6 +315,7 @@ func (s *Store) CreateResumableMany(input []Task) ([]Task, error) {
 		value.ID, value.CreatedAt, value.UpdatedAt = id, now, now
 		value.Status, value.TransferredBytes, value.Speed = StatusQueued, 0, 0
 		value.Execution, value.Attempt, value.Hidden = nil, 0, false
+		value.ControlRequested, value.Controllable = "", false
 		values[i] = value
 	}
 	s.persistMutex.Lock()
@@ -329,6 +339,15 @@ func (s *Store) CreateResumableMany(input []Task) ([]Task, error) {
 }
 
 func (s *Store) BeginAttempt(id, owner string, process ProcessIdentity) (AttemptLease, error) {
+	return s.beginAttempt(id, owner, process, false)
+}
+
+// BeginQueuedAttempt 给自动批次使用，绝不自动恢复用户已暂停的任务。
+func (s *Store) BeginQueuedAttempt(id, owner string, process ProcessIdentity) (AttemptLease, error) {
+	return s.beginAttempt(id, owner, process, true)
+}
+
+func (s *Store) beginAttempt(id, owner string, process ProcessIdentity, automatic bool) (AttemptLease, error) {
 	actual, err := InspectProcess(process.PID)
 	if err != nil || actual != process {
 		return AttemptLease{}, ErrInvalidTask
@@ -343,6 +362,9 @@ func (s *Store) BeginAttempt(id, owner string, process ProcessIdentity) (Attempt
 		}
 		if executionAlive(v) {
 			return Task{}, ErrTaskBusy
+		}
+		if automatic && (v.Status != StatusQueued || v.ControlRequested != "") {
+			return Task{}, ErrTaskNotQueued
 		}
 		if !taskView(v).Retryable {
 			return Task{}, ErrNotRetryable
@@ -360,6 +382,7 @@ func (s *Store) BeginAttempt(id, owner string, process ProcessIdentity) (Attempt
 		v.Error = ""
 		v.ErrorCode = ""
 		v.SystemCode = ""
+		v.ControlRequested = ""
 		v.Execution = &Execution{Token: nonce, Process: process}
 		return v, nil
 	})
@@ -373,7 +396,7 @@ func sameDestination(a, b Task) bool {
 		return false
 	}
 	if a.Kind == KindCloudDownload {
-		return strings.EqualFold(a.Resume.TargetPath, b.Resume.TargetPath)
+		return strings.EqualFold(norm.NFC.String(a.Resume.TargetPath), norm.NFC.String(b.Resume.TargetPath))
 	}
 	return a.OwnerID == b.OwnerID && a.Resume.Space == b.Resume.Space && a.Resume.ObjectKey == b.Resume.ObjectKey
 }
@@ -383,11 +406,14 @@ func (s *Store) UpdateAttempt(id, owner string, input AttemptUpdate) (Task, erro
 		if !ok || owner == "" || !v.VisibleTo(owner) || v.OwnerID != owner {
 			return Task{}, ErrTaskNotFound
 		}
-		if v.Resume == nil || v.Execution == nil || v.Execution.Token != input.Token || input.Token == "" || v.Status != StatusRunning {
+		if v.Resume == nil || v.Execution == nil || v.Execution.Token != input.Token || input.Token == "" || v.Status != StatusRunning && v.ControlRequested == "" {
 			return Task{}, ErrStaleAttempt
 		}
 		if input.Status != StatusRunning && input.Status != StatusCompleted && input.Status != StatusFailed && input.Status != StatusInterrupted {
 			return Task{}, ErrInvalidTransition
+		}
+		if input.Status == StatusRunning && v.ControlRequested != "" {
+			return Task{}, ErrControlRequested
 		}
 		if input.TransferredBytes < v.TransferredBytes {
 			return Task{}, ErrInvalidProgress
@@ -398,11 +424,17 @@ func (s *Store) UpdateAttempt(id, owner string, input AttemptUpdate) (Task, erro
 		v.Error = input.Error
 		v.ErrorCode = input.ErrorCode
 		v.SystemCode = input.SystemCode
+		// 已完整提交并核验的完成回执优先；停止造成的失败按用户请求确认，不伪装网络故障。
+		if v.ControlRequested != "" && input.Status != StatusCompleted {
+			v.Status = controlStatus(v.ControlRequested)
+			v.Error, v.ErrorCode, v.SystemCode = "", "", ""
+		}
 		if !validProgress(v) {
 			return Task{}, ErrInvalidProgress
 		}
 		if input.Status != StatusRunning {
 			v.Execution = nil
+			v.ControlRequested = ""
 			v.Speed = 0
 		}
 		return v, nil
@@ -418,6 +450,13 @@ func (s *Store) AbandonAttempt(id, token string) error {
 		}
 		v.Execution = nil
 		v.Status = StatusInterrupted
+		if v.ControlRequested != "" {
+			v.Status = controlStatus(v.ControlRequested)
+			v.ControlRequested = ""
+			v.Error, v.ErrorCode, v.SystemCode = "", "", ""
+			v.Speed = 0
+			return v, nil
+		}
 		v.Speed = 0
 		v.ErrorCode = "TASK_INTERRUPTED"
 		v.Error = "传输已中断，请确认账号和网络后重试"

@@ -62,6 +62,10 @@ func (server *Server) taskViewOwner(writer http.ResponseWriter, request *http.Re
 }
 
 func (server *Server) listTasks(writer http.ResponseWriter, request *http.Request) {
+	if err := server.tasks.PersistenceError(); err != nil {
+		writeJSON(writer, http.StatusInternalServerError, ErrorResponse{Code: "task_recovery_failed", Message: err.Error()})
+		return
+	}
 	writeJSON(writer, http.StatusOK, server.tasks.ListFor(server.taskViewOwner(writer, request)))
 }
 
@@ -77,6 +81,10 @@ func (server *Server) taskMutationOwner(writer http.ResponseWriter, request *htt
 // checkTaskPath 防止旧页面持有的云下载路径绕过账号隔离直接打开文件。
 // 这约束应用入口；同一 Windows 用户的操作系统文件权限不由任务历史改变。
 func (server *Server) checkTaskPath(writer http.ResponseWriter, request *http.Request) {
+	if err := server.tasks.PersistenceError(); err != nil {
+		writeJSON(writer, http.StatusInternalServerError, ErrorResponse{Code: "task_recovery_failed", Message: "任务归属记录无法恢复，请先修复任务历史"})
+		return
+	}
 	var input struct {
 		Path string `json:"path"`
 	}

@@ -441,6 +441,20 @@ func (c *Client) Move(ctx context.Context, token, space, from, to string) error 
 	return c.call(ctx, http.MethodPost, "/easyshare/drive/move", token, body, nil)
 }
 
+// MoveSelected 使用独立身份限定接口，旧服务端 404 时拒绝退回不受版本保护的路径移动。
+func (c *Client) MoveSelected(ctx context.Context, token, space, from, to string, fileID, version int64) error {
+	if fileID <= 0 || version < 0 {
+		return fmt.Errorf("文件选择信息不完整，请刷新后重新选择")
+	}
+	body, err := json.Marshal(map[string]any{
+		"from": from, "to": to, "space": normalizeSpace(space), "fileId": fileID, "expectedVersion": version,
+	})
+	if err != nil {
+		return err
+	}
+	return c.call(ctx, http.MethodPost, "/easyshare/drive/move-selected", token, body, nil)
+}
+
 // Star 设置或取消星标（starred=false 为取消）。
 func (c *Client) Star(ctx context.Context, token, space, path string, starred bool) error {
 	body, err := json.Marshal(map[string]any{

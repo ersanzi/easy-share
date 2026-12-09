@@ -176,7 +176,24 @@ func (client *Client) ClaimTaskRetry(ctx context.Context, id string, process tas
 }
 
 func (client *Client) UpdateTaskAttempt(ctx context.Context, id string, input task.AttemptUpdate) error {
-	return client.request(ctx, http.MethodPatch, "/api/tasks/"+url.PathEscape(id)+"/attempt", input, nil)
+	_, err := client.UpdateTaskAttemptResult(ctx, id, input)
+	return err
+}
+
+func (client *Client) UpdateTaskAttemptResult(ctx context.Context, id string, input task.AttemptUpdate) (task.Task, error) {
+	var result task.Task
+	err := client.request(ctx, http.MethodPatch, "/api/tasks/"+url.PathEscape(id)+"/attempt", input, &result)
+	return result, err
+}
+
+func (client *Client) ClaimQueuedTask(ctx context.Context, id string, process task.ProcessIdentity) (task.AttemptLease, error) {
+	var result task.AttemptLease
+	err := client.request(ctx, http.MethodPost, "/api/tasks/"+url.PathEscape(id)+"/retry", map[string]any{"process": process, "automatic": true}, &result)
+	return result, err
+}
+
+func (client *Client) ControlTask(ctx context.Context, id string, action task.ControlAction) error {
+	return client.request(ctx, http.MethodPost, "/api/tasks/"+url.PathEscape(id)+"/control", map[string]task.ControlAction{"action": action}, nil)
 }
 
 func (client *Client) AbandonTaskAttempt(ctx context.Context, id, token string) error {

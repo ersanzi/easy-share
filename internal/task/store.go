@@ -14,6 +14,8 @@ type Store struct {
 	persistMutex  sync.Mutex
 	tasks         map[string]Task
 	persistPath   string
+	journal       journalState
+	persistError  error
 	lanExecutions map[string]struct{}
 }
 
@@ -33,7 +35,7 @@ func (s *Store) CreateLANExecution(value Task) (Task, error) {
 	return s.create(value, true)
 }
 func (s *Store) create(value Task, lanExecution bool) (Task, error) {
-	if value.Resume != nil || value.Execution != nil {
+	if value.Resume != nil || value.Execution != nil || value.ControlRequested != "" {
 		return Task{}, ErrManagedTask
 	}
 	if !validStatus(value.Status) || !validDirection(value.Direction) || !validKind(value.Kind) {
@@ -117,6 +119,9 @@ func (s *Store) Update(id string, update func(*Task) error) (Task, error) {
 			return nil, ErrImmutableID
 		}
 		if next.Resume != nil || next.Execution != nil || next.Attempt != current.Attempt || next.Hidden != current.Hidden || next.OwnerID != current.OwnerID || next.CreatedAt != current.CreatedAt || next.TotalBytes != current.TotalBytes || next.Direction != current.Direction || next.FileName != current.FileName || next.LocalPath != current.LocalPath || next.Peer != current.Peer || next.Kind != current.Kind {
+			return nil, ErrImmutableField
+		}
+		if next.ControlRequested != current.ControlRequested || next.Controllable != current.Controllable {
 			return nil, ErrImmutableField
 		}
 		if !validTransition(current.Status, next.Status) {

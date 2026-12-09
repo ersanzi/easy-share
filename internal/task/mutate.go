@@ -34,18 +34,7 @@ func (s *Store) commitChangesLocked(changes map[string]*Task) error {
 		return nil
 	}
 	if s.persistPath != "" {
-		all := make([]Task, 0, len(s.tasks)+len(changes))
-		for id, v := range s.tasks {
-			if _, changed := changes[id]; !changed {
-				all = append(all, v)
-			}
-		}
-		for _, v := range changes {
-			if v != nil {
-				all = append(all, *v)
-			}
-		}
-		if err := writeHistory(s.persistPath, all); err != nil {
+		if err := s.appendJournalLocked(changes); err != nil {
 			return fmt.Errorf("持久化任务失败：%w", err)
 		}
 	}

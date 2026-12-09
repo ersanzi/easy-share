@@ -51,7 +51,14 @@ func main() {
 		return
 	}
 	taskStore := task.NewStore()
-	taskStore.EnablePersistence(filepath.Join(filepath.Dir(*configPath), "history.json"))
+	if err := taskStore.EnablePersistence(filepath.Join(filepath.Dir(*configPath), "history.json")); err != nil {
+		log.Printf("任务历史恢复失败，持久化变更已停止：%v", err)
+	}
+	defer func() {
+		if err := taskStore.Checkpoint(); err != nil {
+			log.Printf("任务历史检查点失败：%v", err)
+		}
+	}()
 	server := api.NewServer(value, taskStore)
 	server.ConfigureDrive(drive.NewService(value.WebDAVRoot))
 	server.ConfigureShutdown(cancelCore)

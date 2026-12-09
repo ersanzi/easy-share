@@ -47,6 +47,9 @@ export const taskStatusLabel = (status: TaskStatus | string) => ({
   cancelled: '已取消',
 }[status] ?? status)
 
+export const taskDisplayStatus = (task: TransferTask) => task.controlRequested === 'pause' ? '正在暂停…'
+  : task.controlRequested === 'cancel' ? '正在取消…' : taskStatusLabel(task.status)
+
 export const taskIsTerminal = (status: TaskStatus) => terminalStatuses.has(status)
 export const taskIsActive = (status: TaskStatus) => activeStatuses.has(status)
 

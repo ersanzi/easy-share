@@ -46,6 +46,8 @@ export interface TransferTask {
   retryable?: boolean
   retryMode?: 'restart' | 'resume_or_restart' | ''
   retryReason?: string
+  controllable?: boolean
+  controlRequested?: 'pause' | 'cancel' | ''
   // 旧 history.json 中没有 kind，前端按 direction 兼容推断。
   kind?: TaskKind
   fileName: string
@@ -102,6 +104,51 @@ export interface CloudFile {
   /** 覆盖上传递增的版本号；0 或缺失表示首次登记 */
   versionId?: string | number
   effectiveRole?: 'manage' | 'edit' | 'download' | 'read'
+}
+
+export interface CloudTransferBatch {
+  batchId: string
+  queuedFiles: number
+  directoryCount: number
+  targetPath: string
+  failures: Array<{ key: string; error: string }>
+}
+
+export interface DriveBatchItem {
+  key: string
+  name: string
+  fileId: string
+  versionId: string
+  operationId: string
+  status: 'pending' | 'running' | 'succeeded' | 'failed' | 'stopped'
+  error: string
+}
+
+export interface DriveBatchOperation {
+  id: string
+  ownerId: string
+  space: SpaceSelector
+  action: 'move' | 'delete'
+  targetDir: string
+  running: boolean
+  preparing: boolean
+  stopRequested: boolean
+  succeededCount: number
+  failedCount: number
+  stoppedCount: number
+  items: DriveBatchItem[]
+  issues: DriveBatchItem[]
+}
+
+export interface CloudSelectedMutation {
+  space: SpaceSelector
+  key: string
+  fileId: string
+  versionId: string
+  expectedUserId: string
+  targetDir: string
+  operationId: string
+  recursive?: boolean
 }
 
 /**

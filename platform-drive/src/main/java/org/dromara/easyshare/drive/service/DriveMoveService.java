@@ -18,6 +18,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.UUID;
+import java.util.Objects;
 
 /** 改名只发布目录指针；旧正文和旧路径影子保留，失败不依赖对象回滚。 */
 @Service
@@ -33,6 +34,20 @@ public class DriveMoveService {
 
     @Transactional(rollbackFor = Exception.class)
     public void move(String rawSpace, Long ownerId, String prefix, String from, String to) {
+        moveInternal(rawSpace, ownerId, prefix, from, to, null, null);
+    }
+
+    /** 选择快照限定稳定身份与版本；重复调用只确认原文件已在目标位置，不移动替代文件。 */
+    @Transactional(rollbackFor = Exception.class)
+    public void moveSelected(String rawSpace, Long ownerId, String prefix, String from, String to,
+                             Long fileId, Long expectedVersion) {
+        if (fileId == null || fileId <= 0 || expectedVersion == null || expectedVersion < 0)
+            throw new ServiceException("文件选择信息不完整，请刷新后重新选择");
+        moveInternal(rawSpace, ownerId, prefix, from, to, fileId, expectedVersion);
+    }
+
+    private void moveInternal(String rawSpace, Long ownerId, String prefix, String from, String to,
+                              Long fileId, Long expectedVersion) {
         String spaceType = DriveScope.fileType(rawSpace);
         Long userId = LoginHelper.getUserId();
         prefix = FileVersionService.requireScope(userId, spaceType, ownerId, prefix);
@@ -40,12 +55,23 @@ public class DriveMoveService {
             && !prefix.equals(spaces.checkWritableFileScope(userId, spaceType, ownerId, 0))) throw new ServiceException("协同空间授权未确认");
         from = DriveKeys.requireUserPath(from); to = DriveKeys.requireUserPath(to);
         writes.begin(userId);
-        EsFile row = fileService.lockActiveForPresign(spaceType, ownerId, from);
-        if (row == null) throw new ServiceException("文件不存在或身份已变化，未移动");
         boolean shared = EsFile.TYPE_SHARED.equals(spaceType);
         if (shared && ownerId > 0) spaces.requireFileScopeUpload(userId, spaceType, ownerId);
         else spaces.requireUploadPermission(userId, shared);
+        EsFile row = fileService.lockActiveForPresign(spaceType, ownerId, from);
+        if (fileId != null && (row == null || !Objects.equals(row.getFileId(), fileId))) {
+            EsFile moved = fileService.lockActiveForPresign(spaceType, ownerId, to);
+            if (moved != null && Objects.equals(moved.getFileId(), fileId)
+                && (moved.getVersionId() == null ? 0L : moved.getVersionId()) >= expectedVersion) {
+                if (shared) roles.assertEditable(moved, userId);
+                return;
+            }
+            throw new ServiceException("原文件已移动、删除或被替换，未移动当前位置的文件");
+        }
+        if (row == null) throw new ServiceException("文件不存在或身份已变化，未移动");
         if (shared) roles.assertEditable(row, userId);
+        if (expectedVersion != null && (row.getVersionId() == null ? 0L : row.getVersionId()) != expectedVersion)
+            throw new ServiceException("文件版本已变化，请刷新后重新选择，未移动");
         if (from.equals(to)) return;
         if (to.startsWith(from + "/")) throw new ServiceException("不能移动到自身子目录");
         if (fileService.activeAt(spaceType, ownerId, to) != null)

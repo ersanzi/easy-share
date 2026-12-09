@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { presenceMotion, vContentMotion } from '../directives/contentMotion'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import type { CloudFile, CloudPreview as CloudPreviewData, ShareLink, VersionEntry, AuthUser, Space, SpaceSelector } from '../types/core'
+import type { CloudFile, CloudPreview as CloudPreviewData, ShareLink, VersionEntry, AuthUser, Space, SpaceSelector, CloudTransferBatch, DriveBatchOperation } from '../types/core'
 import CollaborationMembersDialog from './CollaborationMembersDialog.vue'
 import DriveMenu from './DriveMenu.vue'
+import DriveBatchResults from './DriveBatchResults.vue'
 import FileMemberEditor from './FileMemberEditor.vue'
 import { spaceSelector, spaceTypeLabel } from '../types/core'
 import CloudPreviewView from './CloudPreview.vue'
@@ -14,8 +15,8 @@ import { core } from '../services/core'
 import { EventsOn } from '../../wailsjs/runtime/runtime'
 
 
-const props = defineProps<{ enabled: boolean; user?: AuthUser; spaces?: Space[]; selectedSpace?: SpaceSelector; spacesLoading?: boolean; spacesError?: string; sidebarCollapsed?: boolean; fileLayout?: 'list' | 'grid' }>()
-const emit = defineEmits<{ upload: [targetDir: string]; uploadFolder: [targetDir: string]; download: [key: string]; downloadAs: [key: string]; delete: [key: string, subCount?: number, subDirCount?: number]; share: [key: string]; memberSend: [file: CloudFile]; directoryChange: [path: string]; refreshSpaces: []; toggleSidebar: []; layoutChange: [layout: 'list' | 'grid'] }>()
+const props = defineProps<{ enabled: boolean; user?: AuthUser; spaces?: Space[]; selectedSpace?: SpaceSelector; spacesLoading?: boolean; spacesError?: string; sidebarCollapsed?: boolean; fileLayout?: 'list' | 'grid'; batchOperation?: DriveBatchOperation | null; downloadResult?: CloudTransferBatch | null; downloadPreparing?: boolean }>()
+const emit = defineEmits<{ upload: [targetDir: string]; uploadFolder: [targetDir: string]; download: [key: string]; downloadBatch: [keys: string[]]; downloadAs: [key: string]; delete: [key: string, subCount?: number, subDirCount?: number, source?: CloudFile]; batchDelete: [files: CloudFile[]]; batchMove: [files: CloudFile[], targetDir: string]; batchStop: []; batchRetry: []; batchDismiss: []; downloadDismiss: []; share: [key: string]; memberSend: [file: CloudFile]; directoryChange: [path: string]; refreshSpaces: []; toggleSidebar: []; layoutChange: [layout: 'list' | 'grid'] }>()
 const fileLayout = computed(() => props.fileLayout ?? 'list')
 const searchInput = ref<HTMLInputElement | null>(null)
 const navigationToggle = ref<HTMLButtonElement | null>(null)
@@ -43,9 +44,7 @@ const roleLabel = (file: CloudFile) => ({ manage: '可管理', edit: '可编辑'
 // 个人别名保留旧 API 兼容；协同空间每一个动作都显式传递空间身份。
 const spaceApi = {
   rename: (key: string, name: string) => personalSelected.value ? core.cloudRename(key, name) : core.cloudRenameInSpace(selectedSpace.value, key, name),
-  move: (key: string, dir: string) => personalSelected.value ? core.cloudMove(key, dir) : core.cloudMoveInSpace(selectedSpace.value, key, dir),
   mkdir: (dir: string, name: string) => personalSelected.value ? core.cloudMkdir(dir, name) : core.cloudMkdirInSpace(selectedSpace.value, dir, name),
-  delete: (key: string) => personalSelected.value ? core.cloudDelete(key) : core.cloudDeleteInSpace(selectedSpace.value, key),
   star: (key: string, starred: boolean) => personalSelected.value ? core.cloudStar(key, starred) : core.cloudStarInSpace(selectedSpace.value, key, starred),
   stars: () => personalSelected.value ? core.cloudStars() : core.cloudStarsInSpace(selectedSpace.value),
   touch: (key: string) => personalSelected.value ? core.cloudTouch(key) : core.cloudTouchInSpace(selectedSpace.value, key),
@@ -291,7 +290,6 @@ const commitRename = async () => {
 // 前几段就是目录，顺路把中间层级补齐即可，不必再加一个「列目录」接口。
 const moveOpen = ref(false)
 const moveTarget = ref('')
-const moveBusy = ref(false)
 
 const allDirs = computed(() => {
   const set = new Set<string>()
@@ -374,10 +372,18 @@ const commitMkdir = async () => {
 // （cloudList 带目录），要按尾斜杠分开数，否则子文件夹会被说成文件。
 const requestDeleteFolder = (folder: { path: string }) => {
   const prefix = `${folder.path}/`
+  if (batchBusy.value) return
+  const directory = files.value.find(file => file.key === prefix)
+  if (!directory) { showNotice('无法确认文件夹信息，请刷新后重新选择'); return }
+  if (!canDelete(directory)) { showNotice('没有管理此文件夹的权限'); return }
   // 排除自身标记：「photos/」也满足 startsWith('photos/')，不去掉会把子文件夹多数一个
   const under = files.value.filter(f => f.key.startsWith(prefix) && f.key !== prefix)
   const subDirs = under.filter(f => f.key.endsWith('/')).length
-  emit('delete', prefix, under.length - subDirs, subDirs)
+  emit('delete', prefix, under.length - subDirs, subDirs, { ...directory })
+}
+
+const requestDeleteFile = (file: CloudFile) => {
+  if (canDelete(file) && !batchBusy.value) emit('delete', file.key, undefined, undefined, { ...file })
 }
 
 // ─── 批量选择 ───
@@ -414,8 +420,9 @@ const openBatchMove = () => {
 }
 
 const batchConfirmOpen = ref(false)
-const batchBusy = ref(false)
-const batchProgress = ref('')
+const batchBusy = computed(() => props.batchOperation?.running === true)
+const batchProgress = computed(() => props.batchOperation?.running
+  ? `${props.batchOperation.succeededCount + props.batchOperation.failedCount + props.batchOperation.stoppedCount}/${props.batchOperation.items.length}` : '')
 
 // 批量操作里单条失败不会中断整批，但结果必须让用户看见——
 // 否则「点了删除、列表里还剩两个」会被当成 bug。
@@ -428,32 +435,14 @@ const showNotice = (message: string) => {
   noticeTimer = window.setTimeout(() => { notice.value = '' }, 4000)
 }
 
-const doBatchDelete = async () => {
+const doBatchDelete = () => {
   const keys = [...checkedKeys.value]
   if (!keys.length || batchBusy.value || !canBatchDelete.value) return
-  const generation = spaceGeneration
-  batchBusy.value = true
   batchConfirmOpen.value = false
-  let done = 0
-  // 逐个删：控制面没有批量接口，但单个失败不该中断整批——
-  // 记录成败后照常刷新，用户能看到「哪些还在」。
-  for (const key of keys) {
-    if (!currentSpaceRequest(generation)) return
-    batchProgress.value = `${done + 1}/${keys.length}`
-    try {
-      await spaceApi.delete(key)
-      done++
-    } catch { /* 单条失败留给列表体现 */ }
-  }
-  if (!currentSpaceRequest(generation)) return
-  batchBusy.value = false
-  batchProgress.value = ''
-  if (done < keys.length) {
-    showNotice(`${keys.length - done} 个文件删除失败，请稍后重试`)
-  }
+  // 选择快照交给集中状态；结果与重试不再依赖后续列表或勾选的变化。
+  emit('batchDelete', files.value.filter(file => checkedKeys.value.has(file.key)).map(file => ({ ...file })))
   clearChecked()
   selectedFile.value = null
-  await loadFiles()
 }
 
 // ─── 星标 ───
@@ -533,6 +522,9 @@ const setFileFilter = (filter: 'all' | 'recent' | 'starred') => {
 }
 const canBatchEdit = computed(() => [...checkedKeys.value].every(key => { const file = files.value.find(file => file.key === key); return !!file && canEdit(file) }))
 const canBatchDelete = computed(() => [...checkedKeys.value].every(key => { const file = files.value.find(file => file.key === key); return !!file && canDelete(file) }))
+const canBatchDownload = computed(() => checkedCount.value > 0 && [...checkedKeys.value].every(key => { const file = files.value.find(file => file.key === key); return !!file && canDownload(file) }))
+const downloadChecked = () => { if (canBatchDownload.value && !props.downloadPreparing) emit('downloadBatch', [...checkedKeys.value]) }
+const downloadFolder = (folderPath: string) => { if (spaceAccessible.value && !props.downloadPreparing) { closeCtxMenu(); emit('downloadBatch', [`${folderPath}/`]) } }
 
 // 最近访问埋点：失败静默，记录「最近」不该阻断用户正在做的事
 const touchRecent = (key: string) => { void spaceApi.touch(key) }
@@ -588,7 +580,7 @@ const openFolderMenu = async (event: MouseEvent, folder: { path: string; name: s
   event.preventDefault(); event.stopPropagation(); ctxMenu.value = null
   menuTrigger = event.currentTarget as HTMLElement
   const rect = menuTrigger.getBoundingClientRect()
-  folderMenu.value = { x: Math.min(rect.right - 180, window.innerWidth - 192), y: Math.min(rect.bottom + 4, window.innerHeight - 100), folder }
+  folderMenu.value = { x: Math.min(rect.right - 180, window.innerWidth - 192), y: Math.min(rect.bottom + 4, window.innerHeight - 144), folder }
   await nextTick(); document.querySelector<HTMLButtonElement>('.ctx-menu button')?.focus()
 }
 const menuKey = (event: KeyboardEvent) => {
@@ -629,7 +621,7 @@ const requestDownload = (key: string) => {
   const file = files.value.find(file => file.key === key)
   if (!file || !canDownload(file)) return
   emit('download', key)
-  showNotice('已开始下载，可在「活动」中查看进度')
+  showNotice('正在准备下载，可在「活动」中查看进度')
 }
 const ctxDownload = () => runCtx(file => requestDownload(file.key))
 const ctxDownloadAs = () => runCtx(file => emit('downloadAs', file.key))
@@ -642,7 +634,7 @@ const ctxMove = () => runCtx(() => {
   moveTarget.value = ''
   moveOpen.value = true
 })
-const ctxDelete = () => runCtx(file => emit('delete', file.key))
+const ctxDelete = () => runCtx(file => requestDeleteFile(file))
 
 // ─── 本地保留（占位符专属）───
 // 对标 WPS / 钉盘的桌面标配：「始终保留在这台电脑上」与「释放空间」
@@ -759,7 +751,7 @@ const onGlobalKeydown = (event: KeyboardEvent) => {
       const file = selectedFile.value
       if (!file || !canDelete(file)) return
       event.preventDefault()
-      emit('delete', file.key)
+      requestDeleteFile(file)
       break
     }
     case 'Escape':
@@ -771,9 +763,8 @@ const onGlobalKeydown = (event: KeyboardEvent) => {
   }
 }
 
-const commitMove = async () => {
-  if (moveBusy.value) return
-  const generation = spaceGeneration
+const commitMove = () => {
+  if (batchBusy.value) return
   const keys = moveMode.value === 'batch'
     ? [...checkedKeys.value]
     : (selectedFile.value ? [selectedFile.value.key] : [])
@@ -784,31 +775,11 @@ const commitMove = async () => {
     moveOpen.value = false
     return
   }
-  moveBusy.value = true
-  let failed = 0
-  try {
-    for (const key of keys) {
-      if (!currentSpaceRequest(generation)) return
-      try {
-        await spaceApi.move(key, moveTarget.value)
-      } catch {
-        // 单条失败不中断整批：部分成功的也要如实反映到列表上
-        failed++
-      }
-    }
-    if (!currentSpaceRequest(generation)) return
-    await loadFiles()
-    // 无论成败都收场：成功的已经搬走，勾选与选中态都失效；
-    // 失败数用顶部提示告知，而不是把弹窗留着让用户以为整批没动
-    moveOpen.value = false
-    selectedFile.value = null
-    clearChecked()
-    if (failed > 0) {
-      showNotice(`${failed} / ${keys.length} 个文件移动失败`)
-    }
-  } finally {
-    if (currentSpaceRequest(generation)) moveBusy.value = false
-  }
+  const selected = new Set(keys)
+  emit('batchMove', files.value.filter(file => selected.has(file.key)).map(file => ({ ...file })), moveTarget.value)
+  moveOpen.value = false
+  selectedFile.value = null
+  clearChecked()
 }
 // 切目录 / 刷新后原选中项可能已不在当前列表里，避免面板挂着过期对象
 watch([() => currentPath.value, files], () => {
@@ -1051,7 +1022,7 @@ watch(() => `${props.user?.userId ?? ''}:${selectedSpace.value}:${spaceAccessibl
   closeCtxMenu(); previewOpen.value = false; previewData.value = null; versionsOpen.value = false; recycleOpen.value = false; sharesOpen.value = false
   mkdirOpen.value = false; moveOpen.value = false; batchConfirmOpen.value = false; renaming.value = false; fileMembersOpen.value = false; fileMembersBusy.value = false
   managingSpace.value = null; cfapiPath.value = ''; notice.value = ''; shareUrl.value = ''; shareId.value = ''; spaceUsage.value = null
-  renameBusy.value = false; mkdirBusy.value = false; moveBusy.value = false; batchBusy.value = false; knowledgeBusy.value = false; starBusy.value = new Set()
+  renameBusy.value = false; mkdirBusy.value = false; knowledgeBusy.value = false; starBusy.value = new Set()
   emit('directoryChange', '')
   if (spaceAccessible.value) { void loadFiles(); void loadStars(); void loadSpaceUsage(); void loadCfapiPath() }
   else { loading.value = false; filesError.value = props.spacesError || '当前空间访问权限已变更，请选择其它空间或刷新重试' }
@@ -1139,6 +1110,7 @@ defineExpose({ refresh: loadFiles, openRecycle: () => { if (spaceAccessible.valu
         <span class="batch-count">已选 <b>{{ checkedCount }}</b> 项</span>
         <span v-if="batchProgress" class="batch-progress">{{ batchProgress }}</span>
         <span class="batch-spacer"></span>
+        <button class="secondary-button compact" type="button" :disabled="downloadPreparing || !canBatchDownload" @click="downloadChecked">{{ downloadPreparing ? '准备下载…' : '下载' }}</button>
         <button class="secondary-button compact" type="button" :disabled="batchBusy || !canBatchEdit" @click="openBatchMove">移动</button>
         <button class="secondary-button compact destructive-text" type="button" :disabled="batchBusy || !canBatchDelete" @click="batchConfirmOpen = true">删除</button>
       </template>
@@ -1169,6 +1141,8 @@ defineExpose({ refresh: loadFiles, openRecycle: () => { if (spaceAccessible.valu
           <button class="drive-icon-button" type="button" aria-label="网格视图" title="网格视图" :aria-pressed="fileLayout === 'grid'" @click="emit('layoutChange', 'grid')"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg></button>
         </div>
       </div>
+
+      <DriveBatchResults :operation="batchOperation" :download="downloadResult" :preparing="downloadPreparing" @stop="emit('batchStop')" @retry="emit('batchRetry')" @close="emit('batchDismiss')" @close-download="emit('downloadDismiss')" />
 
       <Transition v-bind="presenceMotion" name="es-fade">
       <div v-if="notice" class="cloud-notice">{{ notice }}</div>
@@ -1354,7 +1328,7 @@ defineExpose({ refresh: loadFiles, openRecycle: () => { if (spaceAccessible.valu
           <div v-if="detail.versionId"><dt>版本</dt><dd>v{{ detail.versionId }}<button class="link-button" type="button" @click="openVersions">历史</button></dd></div>
         </dl>
 
-        <button v-if="canDelete(detail)" class="detail-danger" type="button" @click="$emit('delete', detail.key)">删除此文件</button>
+        <button v-if="canDelete(detail)" class="detail-danger" type="button" :disabled="batchBusy" @click="requestDeleteFile(detail)">删除此文件</button>
       </div>
     </aside>
     </Transition>
@@ -1394,6 +1368,7 @@ defineExpose({ refresh: loadFiles, openRecycle: () => { if (spaceAccessible.valu
   <!-- 版本历史：留档发生在 presign-put，只有被覆盖过的文件才有记录 -->
   <div v-if="folderMenu" class="ctx-menu" role="menu" aria-label="文件夹操作" :style="{ left: `${folderMenu.x}px`, top: `${folderMenu.y}px` }" @keydown="menuKey" @click.stop>
     <button class="ctx-item" role="menuitem" type="button" @click="() => { const folder = folderMenu?.folder; closeCtxMenu(); if (folder) enterFolder(folder.path) }">打开文件夹</button>
+    <button class="ctx-item" role="menuitem" type="button" :disabled="downloadPreparing" @click="downloadFolder(folderMenu.folder.path)">下载文件夹</button>
     <button v-if="canWrite" class="ctx-item danger" role="menuitem" type="button" @click="() => { const folder = folderMenu?.folder; closeCtxMenu(); if (folder) requestDeleteFolder(folder) }">删除文件夹</button>
   </div>
   <Transition v-bind="presenceMotion" name="es-dialog">
@@ -1504,9 +1479,9 @@ defineExpose({ refresh: loadFiles, openRecycle: () => { if (spaceAccessible.valu
         <button
           class="primary-button compact"
           type="button"
-          :disabled="moveBusy || (moveMode === 'single' && moveTarget === detailDir)"
+          :disabled="batchBusy || (moveMode === 'single' && moveTarget === detailDir)"
           @click="commitMove"
-        >{{ moveMode === 'single' && moveTarget === detailDir ? '已在目标目录' : (moveBusy ? '移动中…' : '移动到这里') }}</button>
+        >{{ moveMode === 'single' && moveTarget === detailDir ? '已在目标目录' : '移动到这里' }}</button>
       </footer>
     </div>
   </div>

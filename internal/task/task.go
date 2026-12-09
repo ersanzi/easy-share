@@ -62,6 +62,9 @@ type Task struct {
 	Retryable   bool          `json:"retryable"`
 	RetryMode   string        `json:"retryMode,omitempty"`
 	RetryReason string        `json:"retryReason,omitempty"`
+	// 控制请求保留领取权，直到真实执行器停止后确认，避免暂停后出现两个写入者。
+	ControlRequested ControlAction `json:"controlRequested,omitempty"`
+	Controllable     bool          `json:"controllable,omitempty"`
 	// Hidden 隐藏历史但保留下载归属，清历史不能解除路径保护。
 	Hidden bool `json:"hidden,omitempty"`
 	// OwnerID 是控制面与稳定账号的组合标识；无归属的历史云任务不能被认领。

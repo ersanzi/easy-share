@@ -2,7 +2,8 @@ import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vu
 import { core } from '../services/core'
 import { useConfirm } from './useConfirm'
 import { taskCanRetry } from '../utils/tasks'
-import type { AuthUser, CoreSnapshot, TransferTask, Space, SpaceSelector, AdminSection, RetryActionState, DeliveryMember, DeliveryPage, DeliveryRecord, DeliverySettings, DeliveryPreference, DeliveryProgress, CloudFile } from '../types/core'
+import { driveOperationId, selectedFileIdentity, yieldDriveOperation } from '../utils/driveOperations'
+import type { AuthUser, CoreSnapshot, TransferTask, Space, SpaceSelector, AdminSection, RetryActionState, DeliveryMember, DeliveryPage, DeliveryRecord, DeliverySettings, DeliveryPreference, DeliveryProgress, CloudFile, CloudTransferBatch, DriveBatchItem, DriveBatchOperation } from '../types/core'
 import { spaceSelector } from '../types/core'
 import { EventsOff, EventsOn, OnFileDrop, OnFileDropOff } from '../../wailsjs/runtime/runtime'
 
@@ -75,14 +76,23 @@ function createEasyShare() {
   const dropSending = ref(false)
   const activeView = ref('overview')
   const taskRetryStates = ref<Record<string, RetryActionState>>({})
+  const taskControlStates = ref<Record<string, RetryActionState>>({})
   let retryGeneration = 0
   const retryOrigins = new Map<string, string>()
+  const controlOrigins = new Map<string, string>()
   const retryStamp = (task: TransferTask) => [task.attempt ?? 0, task.status, task.updatedAt ?? '', task.retryable].join(':')
+  const controlStamp = (task: TransferTask) => [retryStamp(task), task.controlRequested ?? ''].join(':')
   const reconcileRetries = () => {
     for (const [id, state] of Object.entries(taskRetryStates.value)) {
       const task = snapshot.value.tasks.find(item => item.id === id)
       if (state.phase !== 'pending' && (!task || retryOrigins.get(id) !== retryStamp(task))) {
         delete taskRetryStates.value[id]; retryOrigins.delete(id)
+      }
+    }
+    for (const [id, state] of Object.entries(taskControlStates.value)) {
+      const task = snapshot.value.tasks.find(item => item.id === id)
+      if (state.phase !== 'pending' && (!task || controlOrigins.get(id) !== controlStamp(task))) {
+        delete taskControlStates.value[id]; controlOrigins.delete(id)
       }
     }
   }
@@ -121,6 +131,19 @@ function createEasyShare() {
   const driveSpaces = ref<Space[]>([])
   const selectedDriveSpace = ref<SpaceSelector>('personal')
   const currentDriveDirectory = ref('')
+  const driveBatchOperation = ref<DriveBatchOperation | null>(null)
+  const driveDownloadPreparing = ref(false)
+  const driveDownloadResult = ref<CloudTransferBatch | null>(null)
+  let driveOperationGeneration = 0
+  watch([() => currentUser.value.userId, () => currentUser.value.loggedIn, selectedDriveSpace, () => currentUser.value.features?.drive,
+    () => driveSpaces.value.find(space => spaceSelector(space) === selectedDriveSpace.value)?.permission,
+    () => driveSpaces.value.find(space => spaceSelector(space) === selectedDriveSpace.value)?.status], () => {
+    driveOperationGeneration++
+    if (driveBatchOperation.value) driveBatchOperation.value.stopRequested = true
+    driveBatchOperation.value = null
+    driveDownloadResult.value = null
+    driveDownloadPreparing.value = false
+  }, { flush: 'sync' })
   // 只记住用户主动选择的布局；默认随窗口宽度收起空间栏。
   const drivePreferences = ref(readDrivePreferences())
   const driveCompactViewport = ref(window.innerWidth <= 1000)
@@ -245,7 +268,7 @@ function createEasyShare() {
 
   // 换号/撤权立即清掉已经画出的账号历史，迟到快照不能重新填回。
   watch([() => currentUser.value.userId || '', () => currentUser.value.loggedIn, () => currentUser.value.features?.drive === true], () => {
-    ++retryGeneration; taskRetryStates.value = {}; retryOrigins.clear()
+    ++retryGeneration; taskRetryStates.value = {}; retryOrigins.clear(); taskControlStates.value = {}; controlOrigins.clear()
     snapshotRevision++
     snapshot.value = { ...snapshot.value, tasks: snapshot.value.tasks.filter(deviceTask) }
     const current = snapshotRevision
@@ -277,6 +300,29 @@ function createEasyShare() {
     }
   }
 
+  const controlTask = async (id: string, action: 'pause' | 'cancel') => {
+    const task = snapshot.value.tasks.find(item => item.id === id)
+    const state = taskControlStates.value[id]
+    if (inactive() || !currentUser.value.loggedIn || !currentUser.value.features?.drive || !task?.controllable
+      || task.controlRequested || state?.phase === 'pending' || state?.phase === 'accepted') return
+    const generation = retryGeneration
+    const verb = action === 'pause' ? '暂停' : '取消'
+    controlOrigins.set(id, controlStamp(task))
+    taskControlStates.value[id] = { phase: 'pending', message: `正在提交${verb}请求…` }
+    snapshotRevision++
+    try {
+      await (action === 'pause' ? core.pauseTask(id) : core.cancelTask(id))
+      if (inactive() || generation !== retryGeneration) return
+      taskControlStates.value[id] = { phase: 'accepted', message: `${verb}请求已受理，等待传输停止。` }
+      reconcileRetries()
+      await refresh()
+    } catch (value) {
+      if (inactive() || generation !== retryGeneration) return
+      taskControlStates.value[id] = { phase: 'error', message: `${verb}请求失败：${errorMessage(value)}` }
+      reconcileRetries()
+    }
+  }
+
   const act = async (operation: string, action: () => Promise<unknown>) => {
     if (inactive()) return false
     try {
@@ -289,6 +335,111 @@ function createEasyShare() {
       reportError(operation, value)
       if (!inactive()) setError('operation', value)
       return false
+    }
+  }
+
+  const currentDriveOperation = (operation: DriveBatchOperation, generation: number) => !inactive()
+    && generation === driveOperationGeneration && operation.ownerId === currentUser.value.userId
+    && operation.space === selectedDriveSpace.value && currentUser.value.features?.drive === true
+
+  const executeDriveBatch = async (operation: DriveBatchOperation, items: DriveBatchItem[], generation: number, resetStop = true) => {
+    operation.running = true
+    operation.preparing = true
+    if (resetStop) operation.stopRequested = false
+    let deadline = performance.now() + 50
+    try {
+      // 重试沿用原身份、版本、操作编号；只撤下本次重新处理的失败/停止结果。
+      for (const item of items) {
+        if (!currentDriveOperation(operation, generation)) return
+        if (item.status === 'failed') operation.failedCount--
+        if (item.status === 'stopped') operation.stoppedCount--
+        item.status = 'pending'; item.error = ''
+        if (performance.now() >= deadline) { await yieldDriveOperation(); deadline = performance.now() + 50 }
+      }
+      operation.issues = operation.issues.filter(item => item.status === 'failed' || item.status === 'stopped')
+      operation.preparing = false
+      for (const item of items) {
+        if (!currentDriveOperation(operation, generation)) return
+        if (operation.stopRequested) {
+          item.status = 'stopped'; item.error = '已停止，尚未执行'
+          operation.stoppedCount++; operation.issues.push(item)
+        } else {
+          item.status = 'running'
+          try {
+            const input = { space: operation.space, key: item.key, fileId: item.fileId, versionId: item.versionId,
+              expectedUserId: operation.ownerId, targetDir: operation.targetDir, operationId: item.operationId, recursive: item.key.endsWith('/') }
+            if (!item.fileId || !item.versionId) throw new Error('文件信息不完整，请刷新后重新选择')
+            await (operation.action === 'delete' ? core.cloudDeleteSelected(input) : core.cloudMoveSelected(input))
+            if (!currentDriveOperation(operation, generation)) return
+            item.status = 'succeeded'; operation.succeededCount++
+          } catch (value) {
+            if (!currentDriveOperation(operation, generation)) return
+            item.status = 'failed'; item.error = errorMessage(value)
+            operation.failedCount++; operation.issues.push(item)
+          }
+        }
+        if (performance.now() >= deadline) { await yieldDriveOperation(); deadline = performance.now() + 50 }
+      }
+    } finally {
+      operation.running = false
+      operation.preparing = false
+    }
+    if (currentDriveOperation(operation, generation)) await refresh()
+  }
+
+  const runDriveBatchOperation = async (action: 'move' | 'delete', space: SpaceSelector, files: CloudFile[], targetDir = '') => {
+    if (inactive() || !currentUser.value.loggedIn || !currentUser.value.features?.drive || selectedDriveSpace.value !== space
+      || driveBatchOperation.value?.running || !files.length) return
+    const seen = new Set<string>()
+    const items: DriveBatchItem[] = []
+    driveBatchOperation.value = { id: driveOperationId(), ownerId: currentUser.value.userId, space, action, targetDir,
+      running: true, preparing: true, stopRequested: false, succeededCount: 0, failedCount: 0, stoppedCount: 0, items: [], issues: [] }
+    const operation = driveBatchOperation.value
+    const generation = driveOperationGeneration
+    let deadline = performance.now() + 50
+    try {
+      for (const file of files) {
+        if (!currentDriveOperation(operation, generation)) return
+        if (seen.has(file.key)) continue
+        seen.add(file.key)
+        items.push({ key: file.key, name: file.name, fileId: selectedFileIdentity(file.fileId), versionId: selectedFileIdentity(file.versionId),
+          operationId: driveOperationId(), status: 'pending', error: '' })
+        if (performance.now() >= deadline) { await yieldDriveOperation(); deadline = performance.now() + 50 }
+      }
+      operation.items = items
+      // 准备阶段收到的停止请求不能在开始执行时被复位。
+      await executeDriveBatch(operation, operation.items, generation, false)
+    } finally {
+      operation.running = false; operation.preparing = false
+    }
+  }
+
+  const retryDriveBatchOperation = async () => {
+    const operation = driveBatchOperation.value
+    if (!operation || operation.running || !currentDriveOperation(operation, driveOperationGeneration)) return
+    const pending = operation.items.filter(item => item.status === 'failed' || item.status === 'stopped')
+    if (pending.length) await executeDriveBatch(operation, pending, driveOperationGeneration)
+  }
+
+  const stopDriveBatchOperation = () => { if (driveBatchOperation.value?.running) driveBatchOperation.value.stopRequested = true }
+  const dismissDriveBatchOperation = () => { if (!driveBatchOperation.value?.running) driveBatchOperation.value = null }
+  const dismissDriveDownloadResult = () => { if (!driveDownloadPreparing.value) driveDownloadResult.value = null }
+
+  const cloudDownloadBatch = async (keys: string[], space = selectedDriveSpace.value) => {
+    if (inactive() || driveDownloadPreparing.value || selectedDriveSpace.value !== space || !currentUser.value.features?.drive) return null
+    const generation = driveOperationGeneration
+    driveDownloadPreparing.value = true; driveDownloadResult.value = null
+    try {
+      const result = await core.cloudDownloadBatchInSpace(space, [...keys])
+      if (inactive() || generation !== driveOperationGeneration) return null
+      driveDownloadResult.value = result
+      clearError(); await refresh()
+      return result
+    } catch (value) {
+      if (!inactive() && generation === driveOperationGeneration) setError('operation', value)
+      return null
+    } finally {
+      if (generation === driveOperationGeneration) driveDownloadPreparing.value = false
     }
   }
 
@@ -641,6 +792,9 @@ function createEasyShare() {
     EventsOn('auth:expired', handleAuthExpired)
     EventsOn('auth:user-updated', handleUserUpdated)
     EventsOn('auth:restored', handleAuthRestored)
+    EventsOn('cloud:transfer-error', (input: { ownerId: string; message: string }) => {
+      if (!inactive() && input.ownerId === currentUser.value.userId) setError('operation', input.message)
+    })
     EventsOn('delivery:changed', onMemberChanged)
     EventsOn('delivery:received', onMemberReceived)
     EventsOn('delivery:completed', onMemberCompleted)
@@ -684,6 +838,7 @@ function createEasyShare() {
     EventsOff('auth:expired')
     EventsOff('auth:user-updated')
     EventsOff('auth:restored')
+    EventsOff('cloud:transfer-error')
     document.removeEventListener('visibilitychange', handleVisibility)
     OnFileDropOff()
   })
@@ -712,6 +867,8 @@ function createEasyShare() {
     activeTasks,
     taskRetryStates,
     retryTask,
+    controlTask,
+    taskControlStates,
     currentUser,
     adminSection,
     permissionChecking,
@@ -730,6 +887,15 @@ function createEasyShare() {
     closeDriveSidebar,
     setDriveFileLayout,
     selectedDriveSpace,
+    driveBatchOperation,
+    driveDownloadPreparing,
+    driveDownloadResult,
+    runDriveBatchOperation,
+    retryDriveBatchOperation,
+    stopDriveBatchOperation,
+    dismissDriveBatchOperation,
+    dismissDriveDownloadResult,
+    cloudDownloadBatch,
     sharedDriveAvailable,
     loggingIn,
     updateAvailable,

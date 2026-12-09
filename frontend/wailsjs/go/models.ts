@@ -1122,6 +1122,85 @@ export namespace desktopapp {
 		    return a;
 		}
 	}
+	export class CloudSelectedMutation {
+	    space: string;
+	    key: string;
+	    fileId: string;
+	    versionId: string;
+	    expectedUserId: string;
+	    targetDir: string;
+	    operationId: string;
+	    recursive?: boolean;
+
+	    static createFrom(source: any = {}) {
+	        return new CloudSelectedMutation(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.space = source["space"];
+	        this.key = source["key"];
+	        this.fileId = source["fileId"];
+	        this.versionId = source["versionId"];
+	        this.expectedUserId = source["expectedUserId"];
+	        this.targetDir = source["targetDir"];
+	        this.operationId = source["operationId"];
+	        this.recursive = source["recursive"];
+	    }
+	}
+	export class CloudTransferFailure {
+	    key: string;
+	    error: string;
+
+	    static createFrom(source: any = {}) {
+	        return new CloudTransferFailure(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.key = source["key"];
+	        this.error = source["error"];
+	    }
+	}
+	export class CloudTransferBatch {
+	    batchId: string;
+	    queuedFiles: number;
+	    directoryCount: number;
+	    targetPath: string;
+	    failures: CloudTransferFailure[];
+
+	    static createFrom(source: any = {}) {
+	        return new CloudTransferBatch(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.batchId = source["batchId"];
+	        this.queuedFiles = source["queuedFiles"];
+	        this.directoryCount = source["directoryCount"];
+	        this.targetPath = source["targetPath"];
+	        this.failures = this.convertValues(source["failures"], CloudTransferFailure);
+	    }
+
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+
 	export class DriveFileVo {
 	    key: string;
 	    name: string;
@@ -2736,6 +2815,8 @@ export namespace task {
 	    retryable: boolean;
 	    retryMode?: string;
 	    retryReason?: string;
+	    controlRequested?: string;
+	    controllable?: boolean;
 	    hidden?: boolean;
 	    ownerId?: string;
 	    id: string;
@@ -2769,6 +2850,8 @@ export namespace task {
 	        this.retryable = source["retryable"];
 	        this.retryMode = source["retryMode"];
 	        this.retryReason = source["retryReason"];
+	        this.controlRequested = source["controlRequested"];
+	        this.controllable = source["controllable"];
 	        this.hidden = source["hidden"];
 	        this.ownerId = source["ownerId"];
 	        this.id = source["id"];

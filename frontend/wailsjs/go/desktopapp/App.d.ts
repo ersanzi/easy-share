@@ -84,6 +84,8 @@ export function ApplyUpdate():Promise<void>;
 
 export function AssetHandler():Promise<http.Handler>;
 
+export function CancelTask(arg1:string):Promise<void>;
+
 export function CfapiMountPath():Promise<string>;
 
 export function ChangePassword(arg1:string,arg2:string):Promise<void>;
@@ -96,11 +98,15 @@ export function CloudDelete(arg1:string):Promise<void>;
 
 export function CloudDeleteInSpace(arg1:string,arg2:string):Promise<void>;
 
+export function CloudDeleteSelected(arg1:desktopapp.CloudSelectedMutation):Promise<void>;
+
 export function CloudDownload(arg1:string):Promise<void>;
 
 export function CloudDownloadAs(arg1:string):Promise<void>;
 
 export function CloudDownloadAsInSpace(arg1:string,arg2:string):Promise<void>;
+
+export function CloudDownloadBatchInSpace(arg1:string,arg2:Array<string>):Promise<desktopapp.CloudTransferBatch>;
 
 export function CloudDownloadInSpace(arg1:string,arg2:string):Promise<void>;
 
@@ -119,6 +125,8 @@ export function CloudMkdirInSpace(arg1:string,arg2:string,arg3:string):Promise<v
 export function CloudMove(arg1:string,arg2:string):Promise<void>;
 
 export function CloudMoveInSpace(arg1:string,arg2:string,arg3:string):Promise<void>;
+
+export function CloudMoveSelected(arg1:desktopapp.CloudSelectedMutation):Promise<void>;
 
 export function CloudPreview(arg1:string):Promise<cloud.Preview>;
 
@@ -351,6 +359,8 @@ export function OpenFile(arg1:string):Promise<void>;
 export function OpenReceiveFolder():Promise<void>;
 
 export function OpenUpdatesFolder():Promise<void>;
+
+export function PauseTask(arg1:string):Promise<void>;
 
 export function PluginHostBase():Promise<string>;
 

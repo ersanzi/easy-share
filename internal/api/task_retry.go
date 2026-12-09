@@ -20,6 +20,26 @@ func (server *Server) registerTaskRetryRoutes(mux *http.ServeMux) {
 	mux.Handle("PATCH /api/tasks/{id}/attempt", server.auth(http.HandlerFunc(server.patchTaskAttempt)))
 }
 
+func (server *Server) controlTask(w http.ResponseWriter, r *http.Request) {
+	owner, ok := server.requestTaskOwner(w, r)
+	if !ok {
+		return
+	}
+	var input struct {
+		Action task.ControlAction `json:"action"`
+	}
+	if !decodeTaskRetry(w, r, &input) {
+		return
+	}
+	value, err := server.tasks.RequestControl(r.PathValue("id"), owner, input.Action)
+	if err != nil {
+		taskRetryError(w, err)
+		return
+	}
+	server.Publish(Event{Type: "transfer.updated", Data: value.Public()})
+	writeJSON(w, http.StatusOK, value.Public())
+}
+
 func (server *Server) retargetTaskUpload(w http.ResponseWriter, r *http.Request) {
 	owner, ok := server.requestTaskOwner(w, r)
 	if !ok {
@@ -145,7 +165,8 @@ func (server *Server) claimTaskRetry(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var input struct {
-		Process task.ProcessIdentity `json:"process"`
+		Process   task.ProcessIdentity `json:"process"`
+		Automatic bool                 `json:"automatic,omitempty"`
 	}
 	if !decodeTaskRetry(w, r, &input) {
 		return
@@ -161,7 +182,13 @@ func (server *Server) claimTaskRetry(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// 先领取再由执行器校验文件，避免整文件哈希期间占用 Core 请求和重复读盘。
-	lease, err := server.tasks.BeginAttempt(id, owner, input.Process)
+	var lease task.AttemptLease
+	var err error
+	if input.Automatic {
+		lease, err = server.tasks.BeginQueuedAttempt(id, owner, input.Process)
+	} else {
+		lease, err = server.tasks.BeginAttempt(id, owner, input.Process)
+	}
 	if err != nil {
 		taskRetryError(w, err)
 		return
@@ -213,6 +240,10 @@ func taskRetryError(w http.ResponseWriter, err error) {
 		status, code, message = 404, "task_not_found", "任务不存在"
 	case errors.Is(err, task.ErrTaskBusy):
 		code, message = "task_busy", err.Error()
+	case errors.Is(err, task.ErrTaskNotQueued):
+		code, message = "task_not_queued", err.Error()
+	case errors.Is(err, task.ErrControlRequested):
+		code, message = "task_control_requested", err.Error()
 	case errors.Is(err, task.ErrNotRetryable):
 		code, message = "task_not_retryable", err.Error()
 	case errors.Is(err, task.ErrStaleAttempt):

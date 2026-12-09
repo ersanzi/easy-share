@@ -15,7 +15,7 @@ import {
   taskKindLabel,
   taskProgress,
   taskSection,
-  taskStatusLabel,
+  taskDisplayStatus,
 } from '../utils/tasks'
 
 const props = withDefaults(defineProps<{
@@ -23,16 +23,20 @@ const props = withDefaults(defineProps<{
   open?: boolean
   limit?: number
   retryStates?: Record<string, RetryActionState>
+  controlStates?: Record<string, RetryActionState>
 }>(), {
   limit: 8,
   open: true,
   retryStates: () => ({}),
+  controlStates: () => ({}),
 })
 
 const emit = defineEmits<{
   close: []
   viewAll: []
   retry: [id: string]
+  pause: [id: string]
+  cancel: [id: string]
 }>()
 
 const closeButton = ref<HTMLButtonElement | null>(null)
@@ -163,7 +167,7 @@ onBeforeUnmount(() => {
                   <strong>{{ item.fileName }}</strong>
                   <span>{{ taskActionLabel(item) }} · {{ taskAmountLabel(item) }}</span>
                 </div>
-                <span v-content-motion="item.status" :class="['task-status', item.status]">{{ taskStatusLabel(item.status) }}</span>
+                <span v-content-motion="item.status" :class="['task-status', item.status]">{{ taskDisplayStatus(item) }}</span>
               </div>
 
               <div class="activity-progress" role="progressbar" :aria-valuenow="taskProgress(item)" aria-valuemin="0" aria-valuemax="100">
@@ -178,7 +182,7 @@ onBeforeUnmount(() => {
               </div>
 
               <!-- 完成后的两个落点动作；下载到应用内才有的闭环（原先浏览器下载没有） -->
-              <TaskRetryControl :task="item" :state="retryStates[item.id]" @retry="emit('retry', $event)" />
+              <TaskRetryControl :task="item" :state="retryStates[item.id]" :control-state="controlStates[item.id]" @retry="emit('retry', $event)" @pause="emit('pause', $event)" @cancel="emit('cancel', $event)" />
               <div v-if="item.status === 'completed' && item.localPath" class="row-actions activity-actions">
                 <button class="secondary-button compact" type="button" @click="openLocalFile(item)">打开文件</button>
                 <button class="secondary-button compact" type="button" @click="showInFolder(item)">打开所在文件夹</button>
