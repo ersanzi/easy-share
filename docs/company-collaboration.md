@@ -32,4 +32,6 @@
 
 先执行 `deploy/ruoyi-db/easyshare-collaboration-spaces.sql`，再更新全部控制面实例和知识服务，然后更新 Core 与桌面端。知识服务必须把 `spaces/` 纳入受管来源，才能可信入库与实时撤权。迁移沿用原 personal/shared 别名、`users/{userId}/` 与 `shared/` 对象分区；新空间使用稳定空间 ID 和 `spaces/{spaceId}/` 分区，文件生命周期表内部保留 shared 类型并以空间 ID 隔离 owner 分区。
 
-部门/项目目前是应用内工作区，尚未增加 Windows CFAPI 或资源管理器的独立根。暂停空间保留正文和历史；回滚旧控制面不得删除新空间数据，也不能把新空间映射为个人或公司分区。本轮本地构建与独立活栈验收不代表已更新公司服务器，完整证据见[迭代记录](iterations/2026-12-08-company-collaboration.md)。
+Windows 源码已为公司资料、部门和项目增加独立 CFAPI 根；空间菜单可在资源管理器中打开，已确认缓存可保留/释放。只读原生工作区不上传本地新增或修改；纯预览文件仍在应用内查看。撤权或停用后取消同步、撤入口并保留本机内容，跨空间提醒可以打开本人原副本。权限每 30 秒及账号刷新时重读，已下载字节不承诺远程撤回。
+
+暂停空间保留正文和历史；回滚旧控制面不得删除新空间数据，也不能把新空间映射为个人或公司分区。第五轮没有新增 SQL，但须先完成第三、第四轮控制面升级并确认目录、上传发布与安全回收能力；客户端与 Core 同时更新。原生源码/本地构建不代表已安装、公司活栈或真实 Explorer 验收，macOS FileProvider 仍待后续，见[第五轮记录](iterations/2026-12-10-native-collaboration-workspaces.md)；原协同部署证据见[迭代记录](iterations/2026-12-08-company-collaboration.md)。

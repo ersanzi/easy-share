@@ -173,6 +173,8 @@ const persistCompanyDemo = () => localStorage.setItem('company-demo', JSON.strin
 const clone = <T>(value: T): T => structuredClone(value)
 // 可重复的大目录界面夹具；仅供本机预览，不是服务端性能结果。
 const largeDirectoryCount = Math.min(20000, Math.max(0, Number(new URLSearchParams(location.search).get('large')) || 0))
+let nativeFixtureReads = 0
+const nativeFixtureNotified = new Set<string>()
 if (largeDirectoryCount) {
   demoFiles.personal = [...demoFiles.personal, demoFile('大目录/', 0, 0), ...Array.from({ length: largeDirectoryCount }, (_, index) =>
     demoFile(`大目录/文件_${String(index + 1).padStart(5, '0')}.txt`, index % 50 + 1024, index % 50))]
@@ -347,6 +349,24 @@ const app: Record<string, (...args: any[]) => Promise<any>> = {
     { id: 'ocr', name: '扫描件识别', description: '把扫描件转成可检索的文字，进入知识库自动建索引', icon: '🔍', author: '北岸工作室', version: '1.3.2', notes: '识别速度提升', publishedAt: iso(7000), updateAvailable: true },
   ]),
   CfapiMountPath: () => ok('D:\\EasyShare\\网盘'),
+  CloudNativeWorkspace: async (space: string) => {
+    const target = demoSpaces.find(item => (['personal', 'shared'].includes(item.spaceType) ? item.spaceType : item.spaceId) === space)
+    const mode = new URLSearchParams(location.search).get('native') || 'ready'
+    const state = mode === 'connecting' && ++nativeFixtureReads < 3 ? 'connecting' : ['paused', 'error', 'unsupported'].includes(mode) ? mode : 'ready'
+    const readOnly = target?.permission === 'read' || mode === 'readonly' || mode === 'late' && target?.spaceType === 'department'
+    const result = { space, spaceName: target?.spaceName ?? '', state, readOnly,
+      canOpen: !!target && state !== 'connecting' && state !== 'unsupported', canCache: !!target && ['ready', 'error'].includes(state),
+      localContentRetained: state === 'paused', message: state === 'paused' ? '空间权限已变化，本机副本与未提交修改保留' : state === 'connecting' ? '正在连接原生工作区' : state === 'error' ? '部分修改尚未同步，本机内容保留' : readOnly ? '只读工作区，本地新增与修改不会上传' : '原生工作区已连接' }
+    if (state === 'paused' && target && !nativeFixtureNotified.has(space)) {
+      nativeFixtureNotified.add(space)
+      setTimeout(() => runtimeListeners.get('cloud:native-space-retained')?.forEach(callback => callback({ ownerId: user.userId, space, spaceName: target.spaceName, message: '空间权限已变化，本机副本与未提交修改保留' })), 500)
+    }
+    if (mode === 'late' && target?.spaceType === 'department') await new Promise(resolve => setTimeout(resolve, 1200))
+    return result
+  },
+  CloudOpenNativeWorkspace: (space: string) => { document.body.dataset.nativeOpenedSpace = space; return ok(undefined) },
+  CloudKeepOnDeviceInSpace: (space: string, key: string) => { document.body.dataset.nativeCacheSpace = space; document.body.dataset.nativeCacheKey = key; document.body.dataset.nativeCacheAction = 'keep'; return ok(undefined) },
+  CloudFreeUpSpaceInSpace: (space: string, key: string) => { document.body.dataset.nativeCacheSpace = space; document.body.dataset.nativeCacheKey = key; document.body.dataset.nativeCacheAction = 'release'; return ok(undefined) },
   AdminListUsers: (pageNum = 1, pageSize = 30) => ok({ total: adminDirectoryRows.length, rows: adminDirectoryRows.slice((pageNum - 1) * pageSize, pageNum * pageSize) }),
   AdminQueryUsers: (query) => {
     const term = String(query.keyword || '').toLowerCase()

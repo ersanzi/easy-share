@@ -85,6 +85,10 @@ type Config struct {
 	State *ListState
 	// Writable 仅在接入条件写回及保护同步后设置。
 	Writable bool
+	// ReadOnly 由执行层拒绝云端写操作，不只依赖文件只读属性。
+	ReadOnly bool
+	// EnforceFileRoles 为协同根按每个文件的 edit/manage 权限开放编辑属性。
+	EnforceFileRoles bool
 	// CacheIdleFor 为自动回收空闲期；0 使用五分钟。
 	CacheIdleFor time.Duration
 }
@@ -106,7 +110,7 @@ func Entries(objects []drive.Object) []cfapi.CloudEntry {
 }
 
 // entries 对无有效 FileId 的文件不生成占位符；List 会先返回明确错误。
-func entries(objects []drive.Object, writable bool) []cfapi.CloudEntry {
+func entries(objects []drive.Object, writable bool, enforceFileRoles ...bool) []cfapi.CloudEntry {
 	out := make([]cfapi.CloudEntry, 0, len(objects))
 	seenDir := map[string]bool{}
 
@@ -158,7 +162,7 @@ func entries(objects []drive.Object, writable bool) []cfapi.CloudEntry {
 			// internal/cfapi/write_probe_windows_test.go 的 TestResyncSameRoot）。
 			// 置位后写入得到明确的「拒绝访问」，且**不影响按需读取**（hydration 已实测正常）。
 			// 双向同步（切片 5b）落地时要连同写回调一起放开这里。
-			ReadOnly: !writable,
+			ReadOnly: !writable || len(enforceFileRoles) > 0 && enforceFileRoles[0] && o.EffectiveRole != "edit" && o.EffectiveRole != "manage",
 		})
 	}
 	return out
@@ -186,7 +190,7 @@ func List(cfg Config) cfapi.ListFunc {
 			if err != nil {
 				return nil, fmt.Errorf("cfmount: 列举空间 %s 失败: %w", cfg.Space, err)
 			}
-			return projectEntries(objects, cfg.Writable)
+			return projectEntries(objects, cfg.Writable, cfg.EnforceFileRoles)
 		}
 
 		base, since := cfg.State.snapshot()
@@ -207,13 +211,13 @@ func List(cfg Config) cfapi.ListFunc {
 				return nil, fmt.Errorf("cfmount: 列举空间 %s 失败: %w", cfg.Space, listErr)
 			}
 			cfg.State.set(objects, 0)
-			return projectEntries(objects, cfg.Writable)
+			return projectEntries(objects, cfg.Writable, cfg.EnforceFileRoles)
 		}
 		view := result.Files
 		if sincePtr != nil && result.Files == nil {
 			view = drive.ApplyChanges(base, result.Changes)
 		}
-		out, err := projectEntries(view, cfg.Writable)
+		out, err := projectEntries(view, cfg.Writable, cfg.EnforceFileRoles)
 		if err != nil {
 			return nil, err
 		}
@@ -223,13 +227,13 @@ func List(cfg Config) cfapi.ListFunc {
 }
 
 // projectEntries 不给缺失文件身份的对象制造无法读回的占位符。
-func projectEntries(objects []drive.Object, writable bool) ([]cfapi.CloudEntry, error) {
+func projectEntries(objects []drive.Object, writable bool, enforceFileRoles ...bool) ([]cfapi.CloudEntry, error) {
 	for _, o := range objects {
 		if !o.Directory && o.FileId <= 0 {
 			return nil, fmt.Errorf("cfmount: 文件 %q 缺少有效 FileId，无法创建可水合占位符", o.Path)
 		}
 	}
-	return entries(objects, writable), nil
+	return entries(objects, writable, enforceFileRoles...), nil
 }
 
 // ChangeLister 是**可选**能力：支持增量列举的客户端（`*drive.Client` 满足）。

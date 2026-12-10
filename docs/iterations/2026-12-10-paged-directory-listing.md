@@ -64,3 +64,5 @@
 临时 PostgreSQL 容器已核对身份后移除，5179 端口的预览服务已停止；预览产物归入 `build/diag/fourth-round/ui-preview/` 留作复查。构建与探针日志保留在同一忽略目录，不把生成预览文件加入源码变更。
 
 上述耗时是同机隔离 SQL/触发器对照，浏览器使用独立 Wails 夹具，不代表公司请求链路、真实 TLS/存储、断电、Mac 或已安装 Windows 客户端的运行验收。历史整理的首次耗时与原生全量读取成本仍需结合公司数据验证；分页完成不会自动修复外部程序直接改写对象存储的内容。新接口部署必须先执行 SQL 并升级控制面。
+
+2026-12-10 用户要求提交推送：第三、第四轮共同提交 `79cd5fa` 已同步双仓 dev。Quality Gates 抓到旧回归夹具在首次异步请求尚未发起时就点击刷新，未形成要验证的并发场景；`8332b2d` 补齐首次请求等待，保持原迟到响应断言并已同步双仓。该修正的 [Quality Gates](https://github.com/ersanzi/easy-share/actions/runs/48496603682) 与 [Backend regression](https://github.com/ersanzi/easy-share/actions/runs/48496603742) 均通过；本轮未安装、部署或发布。

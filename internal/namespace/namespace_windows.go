@@ -62,6 +62,8 @@ type Entry struct {
 	// writableFilesystem 仅由 SpaceEntries 为已通过上层可写能力闸门的
 	// CFAPI 个人同步根设置；不把共享、WebDAV 或任意品牌入口声明成拖放目标。
 	writableFilesystem bool
+	// nativeIdentity 标记可复算的协同根，供启动清理精确识别本产品入口。
+	nativeIdentity string
 }
 
 // WebDAVUNC 将 WebDAV 端口号转换为 Windows 资源管理器可识别的 UNC 路径。
@@ -285,6 +287,11 @@ func registerOne(entry Entry) error {
 		return fmt.Errorf("create CLSID key: %w", err)
 	}
 	defer clsidKey.Close()
+	if entry.nativeIdentity != "" {
+		if err := clsidKey.SetStringValue("EasyShareWorkspaceIdentity", entry.nativeIdentity); err != nil {
+			return fmt.Errorf("configure native workspace identity: %w", err)
+		}
+	}
 
 	_ = clsidKey.SetStringValue("", entry.Name)
 	_ = clsidKey.SetDWordValue("System.IsPinnedToNameSpaceTree", 1)

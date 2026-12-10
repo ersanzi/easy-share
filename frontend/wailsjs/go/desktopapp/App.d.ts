@@ -114,7 +114,11 @@ export function CloudDownloadInSpace(arg1:string,arg2:string):Promise<void>;
 
 export function CloudFreeUpSpace(arg1:string):Promise<void>;
 
+export function CloudFreeUpSpaceInSpace(arg1:string,arg2:string):Promise<void>;
+
 export function CloudKeepOnDevice(arg1:string):Promise<void>;
+
+export function CloudKeepOnDeviceInSpace(arg1:string,arg2:string):Promise<void>;
 
 export function CloudList():Promise<Array<cloud.File>>;
 
@@ -129,6 +133,10 @@ export function CloudMove(arg1:string,arg2:string):Promise<void>;
 export function CloudMoveInSpace(arg1:string,arg2:string,arg3:string):Promise<void>;
 
 export function CloudMoveSelected(arg1:desktopapp.CloudSelectedMutation):Promise<void>;
+
+export function CloudNativeWorkspace(arg1:string):Promise<desktopapp.NativeWorkspaceInfo>;
+
+export function CloudOpenNativeWorkspace(arg1:string):Promise<void>;
 
 export function CloudPreview(arg1:string):Promise<cloud.Preview>;
 

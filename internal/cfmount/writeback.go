@@ -62,6 +62,12 @@ type DeleteMover interface {
 	DeleteTree(ctx context.Context, token, space, path string) error
 }
 
+// TrackedMover 可选地把已观察的稳定身份与版本带进移动事务。
+// 协同根不以路径替代该前提；旧适配器继续沿用原接口。
+type TrackedMover interface {
+	MoveTracked(context.Context, string, string, string, string, int64, int64) error
+}
+
 // localIdentity 是 NTFS 身份的可持久化形式（hex），改名/移动推断跨重启依赖它。
 // nil 表示该记录尚无可信本机身份（旧记录或身份读取失败）。
 type localIdentity struct {
@@ -747,7 +753,13 @@ func (e *WritebackEngine) propagateRenames(ctx context.Context, token string, pr
 			continue
 		}
 		if aExists {
-			if err := mover.Move(ctx, token, e.cfg.Space, a, b); err != nil {
+			var moveErr error
+			if tracked, ok := mover.(TrackedMover); ok {
+				moveErr = tracked.MoveTracked(ctx, token, e.cfg.Space, a, b, r.FileID, r.Version)
+			} else {
+				moveErr = mover.Move(ctx, token, e.cfg.Space, a, b)
+			}
+			if err := moveErr; err != nil {
 				out.Issues = append(out.Issues, WritebackIssue{a, "move", fmt.Errorf("改名回传失败: %w", err).Error()})
 				noDelete[a] = true // 移动失败不升级为删除
 				continue

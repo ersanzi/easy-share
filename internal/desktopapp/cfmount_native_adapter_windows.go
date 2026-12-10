@@ -72,7 +72,7 @@ func prepareNativeCFAPI(ctx context.Context, cfg cfmount.Config, stateDir, ident
 	if !supported {
 		return nil, nil, fmt.Errorf("CFAPI 服务端未声明持久化空目录、幂等创建及文件冲突保护能力")
 	}
-	cfg.Writable = true
+	cfg.Writable = !cfg.ReadOnly
 	remote := cfmount.List(cfg)
 	// 桌面通过能力闸门后才创建同步根；在首次 List 中、创建任何占位符之前初始化写回引擎。
 	var mu sync.Mutex
@@ -127,13 +127,13 @@ func prepareNativeCFAPI(ctx context.Context, cfg cfmount.Config, stateDir, ident
 		}
 		result, err := e.Tick(ctx)
 		if err != nil {
-			return nil, errors.Join(err, nativeWritebackIssues(result))
+			return nil, errors.Join(err, nativeWritebackIssues(result, cfg.EnforceFileRoles))
 		}
 		if !cfapi.ProtectPaths(ctx, result.ProtectedPaths) {
 			return nil, fmt.Errorf("CFAPI 初始清单必须通过支持保护路径的 MountSpace 调用")
 		}
 		// 初始冲突明确记录但不阻止访问已受保护的同步根；后续问题返回桌面日志。
-		if issue := nativeWritebackIssues(result); issue != nil {
+		if issue := nativeWritebackIssues(result, cfg.EnforceFileRoles); issue != nil {
 			log.Printf("cfapi mount: 写回/同步失败，保留本地内容: %v", issue)
 		}
 		entries, err := remote(ctx)
@@ -172,7 +172,7 @@ func prepareNativeCFAPI(ctx context.Context, cfg cfmount.Config, stateDir, ident
 		if status != nil {
 			status.reconcile(ctx, m, engine)
 		}
-		return errors.Join(deletionErr, err, nativeWritebackIssues(result))
+		return errors.Join(deletionErr, err, nativeWritebackIssues(result, cfg.EnforceFileRoles))
 	}
 	return initial, reconcile, nil
 }
@@ -188,9 +188,12 @@ func nativeLifetimeContext(request, lifetime context.Context) (context.Context, 
 	return ctx, func() { stop(); cancel() }
 }
 
-func nativeWritebackIssues(result cfmount.WritebackResult) error {
+func nativeWritebackIssues(result cfmount.WritebackResult, ignoreSkipped ...bool) error {
 	var issues []error
 	for _, issue := range result.Issues {
+		if len(ignoreSkipped) > 0 && ignoreSkipped[0] && issue.Kind == "skipped" {
+			continue // 未水合占位符正常受保护，不把它显示成修改同步失败。
+		}
 		issues = append(issues, fmt.Errorf("%s [%s]: %s", issue.Path, issue.Kind, issue.Message))
 	}
 	return errors.Join(issues...)

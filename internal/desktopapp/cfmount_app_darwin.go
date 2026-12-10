@@ -11,6 +11,19 @@ import "errors"
 // cfapiMounts 是 Windows 版 cfapiMounts 的空壳（无字段无行为）。
 type cfapiMounts struct{}
 
+type nativeWorkspaceMounts struct{}
+
+func (a *App) clearNativeWorkspaceEntriesOnStartup() {}
+func (a *App) nativeWorkspaceInfo(space string) (NativeWorkspaceInfo, error) {
+	return NativeWorkspaceInfo{Space: space, State: "unsupported", Message: "此平台的协同原生工作区尚未接通"}, nil
+}
+func (a *App) openNativeWorkspace(string) error {
+	return errors.New("此平台的协同原生工作区尚未接通")
+}
+func (a *App) applyNativeWorkspaceCache(string, string, bool) error {
+	return errors.New("此平台不支持协同工作区本地缓存操作")
+}
+
 // 非 Windows 保留既有 WebDAV/Finder 生命周期。
 func (a *App) refreshNativeSpaceMounts() bool        { return false }
 func (a *App) openNativeCurrentSpace() (bool, error) { return false, nil }

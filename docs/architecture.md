@@ -94,7 +94,7 @@ build/assets_darwin.go          macOS 图标嵌入
 | `internal/account` | 控制面账号客户端：登录态、用户/空间/配额管理（P1/P3）、成员功能权限/权限角色与个人资料（`permission.go`/`profile.go`，2026-10-27）；会话落盘用户级 `account-session.json`（0600，不含密码），启动恢复并校验，401 时清空退回登录页 |
 | `internal/spacedav` | 空间 WebDAV 文件系统（P4 挂载的服务层）：建在 `internal/drive` 客户端之上，每个操作经控制面，配额与共享授权对资源管理器同样生效 |
 | `internal/winui` | Win32 窗口几何与工具（悬停浮窗定位/多显示器适配） |
-| `internal/desktopapp/space_mount.go` + `internal/desktopapp/cfmount_app_windows.go` | 登录态与平台挂载编排：Windows 个人CFAPI、非Windows原空间通路、悬浮窗空间目标 |
+| `internal/desktopapp/space_mount.go` + `internal/desktopapp/cfmount_app_windows.go` + `internal/desktopapp/native_workspace_windows.go` | 登录态与平台挂载编排：Windows 个人及独立协同CFAPI根、非Windows原空间通路、悬浮窗空间目标 |
 | `internal/cfapi` + `internal/cfmount` | 按需读取、持久同步根、条件写回、受保护目录投影及已验证缓存回收 |
 | `internal/shellroot` + `internal/shellstatus` + `internal/explorerview` | 完整WinRT提供方展示、原生volatile活动/进度、云盘专属状态图标/默认详细视图；生命周期不破坏性注销根，不读取正文来猜状态 |
 | `internal/desktopapp/app_update.go` + `internal/update` | 客户端在线升级（检查/下载/SHA256 校验/静默安装，升级源为控制面，见第 4b 节） |
@@ -222,6 +222,14 @@ Authorization: Bearer <apiToken>
 历史登记独立使用逐层 S3 分页和数据库检查点，每批至多 500 项，不读取正文；旧对象只增加 `legacy_listing_verified`，保留 `content_path=NULL` 的原有语义。存储读取限时 8 秒，登记事务限时 6 秒；同进程每空间只推进一批，跨实例仍由租约与空间水位避免旧清单认领。`parent_path` 与查询索引、扫描表及结构守卫调整由 `easyshare-directory-pagination.sql` 交付。结构守卫保持空间事务锁，精确查询祖先与子树，仅在路径/身份/类型/生命周期发生变化时执行。证据：`platform-drive/src/main/java/org/dromara/easyshare/drive/service/DriveDirectoryIndexService.java` · `advance`、`deploy/ruoyi-db/easyshare-directory-pagination.sql` · `es_file_directory_guard`。
 
 桌面通过 `CloudDirectoryPage` 把字符串身份的当前页交给前端；`useDriveDirectoryPages` 统一列表与移动目录选择的状态、翻页、搜索防抖和迟到响应保护，每页固定 100 项，不再全空间聚合或无界渲染。旧控制面在 Go 侧完整读取再分页，仍承担原列举成本；新分页接口失败不回退旧接口。证据：`internal/desktopapp/app_cloud_directory.go` · `CloudDirectoryPage`、`frontend/src/composables/useEasyShare.ts` · `useDriveDirectoryPages`。
+
+## 4a-1. 协同原生工作区（2026-12-10）
+
+Windows 公司资料、部门和项目各自使用按服务器/账号/稳定空间身份分区的 CFAPI 根与写回状态；个人根保留原编排。Shell GUID 可复算，空间名称变化只重标展示；启动只清理本数据目录内带产品身份标记的旧入口。原生列表包含持久空目录及可下载文件，纯预览角色继续在应用内使用。证据：`internal/desktopapp/native_workspace_windows.go` · `nativeWorkspacePlans`、`internal/namespace/native_spaces_windows.go` · `OwnedNativeEntries`。
+
+挂载核对当前账号、协同功能、空间状态/配额和显式目录能力，可写根还要求上传发布校验与安全回收。只读客户端在所有云端写路径前拒绝操作；edit/manage 决定文件可写属性，本地新增/修改保留而不上传。改名使用已观察的稳定 fileId/版本；删除依赖原生确认记录，不把停机时扫描缺席直接转为路径删除。条件冲突保留本地字节和持久快照。证据：`internal/desktopapp/native_workspace_client_windows.go` · `guard`、`internal/cfmount/writeback.go` · `propagateRenames`。
+
+每根独立取消与扫描互斥，同时最多构建两个根；每 30 秒及账号刷新重读权限，检测撤权/停用/换号后先取消 I/O、再断连并撤入口，不注销持久根或删除本机内容。桌面新增 CloudNativeWorkspace、CloudOpenNativeWorkspace、CloudKeepOnDeviceInSpace、CloudFreeUpSpaceInSpace；前端事件合并并按账号/空间作废迟到状态，跨空间保留提醒可打开本人原目录。原生仍完整核对元数据，不使用应用内分页作为完整同步清单；macOS FileProvider 尚未接通。证据：`internal/desktopapp/native_workspace_windows.go` · `stopNativeWorkspaces`、`frontend/src/composables/useEasyShare.ts` · `useNativeWorkspace`。
 
 ## 4b. 控制面升级接口（platform-drive，2026-08-31 起）
 

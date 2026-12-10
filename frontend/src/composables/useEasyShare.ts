@@ -1,6 +1,6 @@
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import type { ComputedRef } from 'vue'
-import type { DriveDirectoryPage, DriveDirectoryQuery, DriveFileEntry } from '../types/core'
+import type { DriveDirectoryPage, DriveDirectoryQuery, DriveFileEntry, NativeWorkspaceInfo } from '../types/core'
 import { core } from '../services/core'
 import { useConfirm } from './useConfirm'
 import { taskCanRetry } from '../utils/tasks'
@@ -104,6 +104,38 @@ export function useDriveDirectoryPages(source: ComputedRef<{ identity: string; s
   return { files, page, loading, error, indexing, pageNumber, hasMore, canPrevious, notice, refresh, next, previous }
 }
 
+/** 原生状态按账号/空间失效；事件合并，只有连接过程中短暂补查本机状态。 */
+export function useNativeWorkspace(source: ComputedRef<{ identity: string; space: string } | null>) {
+  const info = shallowRef<NativeWorkspaceInfo | null>(null)
+  let revision = 0, disposed = false
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let stop: (() => void) | undefined
+  const refresh = async () => {
+    const request = ++revision, options = source.value
+    clearTimeout(timer)
+    if (!options || disposed) { info.value = null; return }
+    try {
+      const result = await core.cloudNativeWorkspace(options.space)
+      if (disposed || request !== revision || result.space !== options.space) return
+      info.value = result
+      if (result.state === 'connecting' && document.visibilityState !== 'hidden') {
+        timer = setTimeout(() => { if (!disposed && request === revision) void refresh() }, 1000)
+      }
+    } catch {
+      if (!disposed && request === revision) info.value = null
+    }
+  }
+  const schedule = () => {
+    ++revision; clearTimeout(timer)
+    if (!disposed && source.value && document.visibilityState !== 'hidden') timer = setTimeout(() => void refresh(), 100)
+  }
+  watch(source, () => { ++revision; clearTimeout(timer); info.value = null; void refresh() }, { immediate: true, flush: 'sync' })
+  const visible = () => { if (document.visibilityState !== 'hidden') schedule(); else { ++revision; clearTimeout(timer) } }
+  onMounted(() => { stop = EventsOn('cloud:native-spaces-changed', schedule); document.addEventListener('visibilitychange', visible) })
+  onBeforeUnmount(() => { disposed = true; ++revision; clearTimeout(timer); stop?.(); document.removeEventListener('visibilitychange', visible) })
+  return { info, refresh }
+}
+
 type DrivePreferences = { sidebar: 'auto' | 'expanded' | 'collapsed'; layout: 'list' | 'grid' }
 const drivePreferenceKey = 'easyshare.drive.preferences.v1'
 const readDrivePreferences = (): DrivePreferences => {
@@ -181,6 +213,15 @@ function createEasyShare() {
     features: { knowledge: false, meeting: false, drive: false, shared: false, plugin: false },
   }
   const currentUser = ref<AuthUser>({ ...emptyUser })
+  const nativeRetainedNotices = ref<Array<{ ownerId: string; space: string; spaceName: string; message: string }>>([])
+  watch(() => currentUser.value.userId, () => { nativeRetainedNotices.value = [] }, { flush: 'sync' })
+  const openNativeRetained = async (space: string) => {
+    const owner = currentUser.value.userId
+    if (!nativeRetainedNotices.value.some(notice => notice.space === space && notice.ownerId === owner)) return
+    try { await core.cloudOpenNativeWorkspace(space) }
+    catch (value) { if (!disposed && currentUser.value.userId === owner) setError('operation', value) }
+  }
+  const dismissNativeRetained = (space: string) => { nativeRetainedNotices.value = nativeRetainedNotices.value.filter(notice => notice.space !== space) }
   const adminSection = ref<AdminSection>('overview')
   const permissionChecking = ref(false)
   const permissionError = ref('')
@@ -867,6 +908,10 @@ function createEasyShare() {
     EventsOn('cloud:transfer-error', (input: { ownerId: string; message: string }) => {
       if (!inactive() && input.ownerId === currentUser.value.userId) setError('operation', input.message)
     })
+    EventsOn('cloud:native-space-retained', (input: { ownerId: string; space: string; spaceName: string; message: string }) => {
+      if (disposed || !currentUser.value.loggedIn || input?.ownerId !== currentUser.value.userId || !input.space || !input.message) return
+      nativeRetainedNotices.value = [...nativeRetainedNotices.value.filter(notice => notice.space !== input.space), input].slice(-8)
+    })
     EventsOn('delivery:changed', onMemberChanged)
     EventsOn('delivery:received', onMemberReceived)
     EventsOn('delivery:completed', onMemberCompleted)
@@ -911,6 +956,7 @@ function createEasyShare() {
     EventsOff('auth:user-updated')
     EventsOff('auth:restored')
     EventsOff('cloud:transfer-error')
+    EventsOff('cloud:native-space-retained')
     document.removeEventListener('visibilitychange', handleVisibility)
     OnFileDropOff()
   })
@@ -920,6 +966,7 @@ function createEasyShare() {
       ['pending', 'accepted', 'running', 'queued', 'paused', 'waiting_network'].includes(t.status)))
 
   return {
+    nativeRetainedNotices, openNativeRetained, dismissNativeRetained,
     memberDirectory, memberPickerOpen, memberFiles, memberDirectoryLoading, memberSending, memberError, memberHistory,
     memberHistoryLoading, memberDirection, memberInbox, memberSettings, memberPreferences, memberProgress, memberNotice, memberNotificationAllowed,
     memberNoticeText, memberBusy, firstMemberReceipt, pendingMemberCount,

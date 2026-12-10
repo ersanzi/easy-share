@@ -12,7 +12,7 @@ import CloudPreviewView from './CloudPreview.vue'
 import RecyclePanel from './RecyclePanel.vue'
 import { breadcrumbsFor, relativeDir } from '../utils/driveFolder'
 import type { DriveSortDir, DriveSortKey } from '../utils/driveFolder'
-import { useDriveDirectoryPages } from '../composables/useEasyShare'
+import { useDriveDirectoryPages, useNativeWorkspace } from '../composables/useEasyShare'
 import { core } from '../services/core'
 import { EventsOn } from '../../wailsjs/runtime/runtime'
 
@@ -70,8 +70,6 @@ const previewError = ref('')
 const previewData = ref<CloudPreviewData | null>(null)
 // 回收站视图开关（P1）：打开时以覆盖层展示回收站面板
 const recycleOpen = ref(false)
-// CfApi 占位符目录（切片 5）：登录且系统支持时非空；入口按它隐藏
-const cfapiPath = ref('')
 // 空间用量（对标 WPS 的侧栏常驻用量条）：网盘页直接可见「还剩多少」，
 // 不必跳去设置页。0/-1 分别表示未分配与不限，展示时分别处理。
 const spaceUsage = ref<{ usedBytes: number; quotaBytes: number } | null>(null)
@@ -106,21 +104,10 @@ const usageLabel = computed(() => {
   return `已用 ${formatSize(usage.usedBytes)} / ${formatSize(usage.quotaBytes)}`
 })
 
-const loadCfapiPath = async () => {
-  const generation = spaceGeneration
-  if (!personalSelected.value) { cfapiPath.value = ''; return }
-  try {
-    const path = await core.cfapiMountPath()
-    if (currentSpaceRequest(generation) && personalSelected.value) cfapiPath.value = path
-  } catch {
-    cfapiPath.value = ''
-  }
-}
-
-const openCfapiFolder = () => {
-  if (cfapiPath.value) {
-    core.openCfapiFolder()
-  }
+const openNativeFolder = async () => {
+  const generation = spaceGeneration, space = selectedSpace.value
+  try { await core.cloudOpenNativeWorkspace(space) }
+  catch (error) { if (currentSpaceRequest(generation)) showNotice(error instanceof Error ? error.message : '原生工作区暂时无法打开') }
 }
 
 // 目录导航状态：currentPath 为相对根的目录（'' = 根）；搜索跨当前目录全部后代
@@ -137,6 +124,10 @@ const sortKey = ref<DriveSortKey>('lastModified')
 const sortDir = ref<DriveSortDir>('desc')
 
 const directoryIdentity = computed(() => `${props.user?.userId ?? ''}:${activeSpace.value?.permission ?? ''}`)
+const nativeWorkspace = useNativeWorkspace(computed(() => props.enabled ? {
+  identity: `${directoryIdentity.value}:${activeSpace.value?.status ?? ''}`, space: selectedSpace.value,
+} : null))
+const nativeInfo = nativeWorkspace.info
 const directoryPager = useDriveDirectoryPages(computed(() => spaceAccessible.value ? {
   identity: directoryIdentity.value, space: selectedSpace.value,
   query: { directory: currentPath.value, query: searchQuery.value, sort: sortKey.value, direction: sortDir.value,
@@ -507,7 +498,7 @@ const openCtxMenu = (event: MouseEvent, file: CloudFile) => {
   selectedFile.value = file
   // 贴边翻转，避免菜单被窗口边缘裁掉
   const width = 184
-  const height = cfapiPath.value ? 332 : 268
+  const height = nativeInfo.value?.canCache ? 332 : 268
   ctxMenu.value = {
     x: Math.min(event.clientX, window.innerWidth - width - 8),
     y: Math.min(event.clientY, window.innerHeight - height - 8),
@@ -592,17 +583,18 @@ const runPlaceholderOp = async (
   op: (key: string) => Promise<void>,
   key: string,
 ) => {
+  const generation = spaceGeneration
   try {
     await op(key)
-    showNotice(`${label}：已对「${key.split('/').pop() || key}」生效`)
+    if (currentSpaceRequest(generation)) showNotice(`${label}：已对「${key.split('/').pop() || key}」生效`)
   } catch (err) {
-    showNotice(err instanceof Error ? err.message : `${label}失败`)
+    if (currentSpaceRequest(generation)) showNotice(err instanceof Error ? err.message : `${label}失败`)
   }
 }
 const ctxKeepOnDevice = () =>
-  runCtx(file => { void runPlaceholderOp('始终保留在这台电脑上', core.cloudKeepOnDevice, file.key) })
+  runCtx(file => { const space = selectedSpace.value; void runPlaceholderOp('始终保留在这台电脑上', key => core.cloudKeepOnDeviceInSpace(space, key), file.key) })
 const ctxFreeUpSpace = () =>
-  runCtx(file => { void runPlaceholderOp('释放空间', core.cloudFreeUpSpace, file.key) })
+  runCtx(file => { const space = selectedSpace.value; void runPlaceholderOp('释放空间', key => core.cloudFreeUpSpaceInSpace(space, key), file.key) })
 
 // ─── 键盘导航 ───
 // 只遍历文件：文件夹没有详情面板，选中它没有可展示的内容。
@@ -967,10 +959,10 @@ watch(() => `${props.user?.userId ?? ''}:${selectedSpace.value}:${spaceAccessibl
   directoryHistory.value = ['']; directoryCursor.value = 0
   closeCtxMenu(); previewOpen.value = false; previewData.value = null; versionsOpen.value = false; recycleOpen.value = false; sharesOpen.value = false
   mkdirOpen.value = false; moveOpen.value = false; batchConfirmOpen.value = false; renaming.value = false; fileMembersOpen.value = false; fileMembersBusy.value = false
-  managingSpace.value = null; cfapiPath.value = ''; notice.value = ''; shareUrl.value = ''; shareId.value = ''; spaceUsage.value = null
+  managingSpace.value = null; notice.value = ''; shareUrl.value = ''; shareId.value = ''; spaceUsage.value = null
   renameBusy.value = false; mkdirBusy.value = false; knowledgeBusy.value = false; starBusy.value = new Set()
   emit('directoryChange', '')
-  if (spaceAccessible.value) { void loadSpaceUsage(); void loadCfapiPath() }
+  if (spaceAccessible.value) { void loadSpaceUsage() }
   else { loading.value = false; filesError.value = props.spacesError || '当前空间访问权限已变更，请选择其它空间或刷新重试' }
 })
 
@@ -982,7 +974,6 @@ onMounted(() => {
     clearTimeout(cloudRefreshTimer)
     cloudRefreshTimer = setTimeout(() => { if (currentSpaceRequest(generation)) { void loadFiles(); void loadSpaceUsage() } }, 150)
   })
-  loadCfapiPath()
   loadSpaceUsage()
   emit('directoryChange', '')
   document.addEventListener('keydown', onGlobalKeydown)
@@ -1034,10 +1025,15 @@ defineExpose({ refresh: loadFiles, openRecycle: () => { if (spaceAccessible.valu
           <template #trigger><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg></template>
           <button type="button" @click="recycleOpen = true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V5h6v2M6 7l1 13h10l1-13M10 11v6M14 11v6"/></svg>回收站</button>
           <button v-if="personalSelected" type="button" @click="openShares"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 12 6-4m-6 4 6 4"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="6" r="3"/><circle cx="18" cy="18" r="3"/></svg>我的分享</button>
-          <button v-if="cfapiPath" type="button" @click="openCfapiFolder"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h7l2 2h9v12H3z"/></svg>在资源管理器中打开</button>
+          <button v-if="nativeInfo?.canOpen" type="button" @click="openNativeFolder"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h7l2 2h9v12H3z"/></svg>{{ nativeInfo.localContentRetained && !nativeInfo.canCache ? '打开本机副本' : '在资源管理器中打开' }}</button>
         </DriveMenu>
       </div>
     </header>
+
+    <div v-if="nativeInfo && (nativeInfo.readOnly || ['connecting', 'paused', 'error'].includes(nativeInfo.state))" class="drive-native-status" role="status">
+      <span>{{ nativeInfo.message }}</span>
+      <button v-if="nativeInfo.localContentRetained && nativeInfo.canOpen" class="text-button" type="button" @click="openNativeFolder">打开本机副本</button>
+    </div>
 
     <div v-if="!enabled" class="empty-state">
       <span class="empty-illustration cloud-off">
@@ -1310,9 +1306,9 @@ defineExpose({ refresh: loadFiles, openRecycle: () => { if (spaceAccessible.valu
     <button v-if="canEdit(ctxMenu.file)" class="ctx-item" role="menuitem" type="button" @click="ctxRename">重命名</button>
     <button v-if="canEdit(ctxMenu.file)" class="ctx-item" role="menuitem" type="button" @click="ctxMove">移动到…</button>
     <div class="ctx-sep"></div>
-    <template v-if="cfapiPath">
-      <button class="ctx-item" type="button" title="占位符会下载并留在本机，之后断网也能打开" @click="ctxKeepOnDevice">始终保留在这台电脑上</button>
-      <button class="ctx-item" type="button" title="只退回本地内容，云上的文件不受影响" @click="ctxFreeUpSpace">释放空间</button>
+    <template v-if="nativeInfo?.canCache && canDownload(ctxMenu.file)">
+      <button class="ctx-item" role="menuitem" type="button" title="占位符会下载并留在本机，之后断网也能打开" @click="ctxKeepOnDevice">始终保留在这台电脑上</button>
+      <button class="ctx-item" role="menuitem" type="button" title="只退回本地内容，云上的文件不受影响" @click="ctxFreeUpSpace">释放空间</button>
       <div class="ctx-sep"></div>
     </template>
     <button v-if="canDelete(ctxMenu.file)" class="ctx-item danger" role="menuitem" type="button" @click="ctxDelete">删除</button>

@@ -2,7 +2,9 @@ package account
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 )
 
@@ -61,6 +63,35 @@ type MyPermission struct {
 	FeatureFlags
 	AdminScope string   `json:"adminScope"`
 	Roles      []string `json:"roles"`
+}
+
+// UnmarshalJSON 保留账号身份精度，兼容控制面把短 ID 发为数字、雪花 ID 发为字符串。
+func (permission *MyPermission) UnmarshalJSON(data []byte) error {
+	type plainPermission MyPermission
+	decoded := struct {
+		*plainPermission
+		UserID json.RawMessage `json:"userId"`
+	}{plainPermission: (*plainPermission)(permission)}
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		return err
+	}
+	raw := strings.TrimSpace(string(decoded.UserID))
+	if raw == "" || raw == "null" {
+		permission.UserID = ""
+		return nil
+	}
+	userID := raw
+	if strings.HasPrefix(raw, "\"") {
+		if err := json.Unmarshal(decoded.UserID, &userID); err != nil {
+			return fmt.Errorf("解析权限账号身份: %w", err)
+		}
+	}
+	id, err := strconv.ParseInt(userID, 10, 64)
+	if err != nil || id <= 0 || strconv.FormatInt(id, 10) != userID {
+		return fmt.Errorf("权限账号身份不是有效的正整数")
+	}
+	permission.UserID = userID
+	return nil
 }
 
 // MyPermission 读当前账号的生效权限与管理范围。

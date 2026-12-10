@@ -97,6 +97,12 @@ PowerShell 下 Maven 含点的 `-D` 参数使用引号，避免被拆成生命�
 
 无需新控制面 API、数据库迁移或配置字段；两份客户端 EXE 同时更新。没有强 ETag 或不支持 Range 的存储会完整读取并匹配前缀，因此该兼容路径仍会传输已接收字节；ETag 的多段上传格式不被当作 MD5。完成前另读实际磁盘 SHA256，服务端 MD5 存在时同时验证；最终授权失败不落位。证据：`internal/drive/download.go` · `OpenDownload`、`internal/task/download.go` · `DownloadCommitted`。
 
+### 协同原生工作区开发（2026-12-10）
+
+Windows 根编排与应用内列表分离，Wails 状态/打开/缓存动作显式传空间；改过 App 导出方法后按绑定级联重生成模型与 service/types。协同根要求控制面账号身份、协同功能、持久目录、上传发布与安全回收能力，缺能力不回退个人盘或 WebDAV；本轮没有专用 SQL。只读属性不代替执行层拒写，原生仍按完整元数据核对，不把 100 项的应用页当完整同步清单。
+
+隔离探针存档为 `build/diag/fifth-round/NativeWorkspaceProbe.go`，报告为 `build/diag/fifth-round/workspace-report.json`；重跑时临时复制到 internal/desktopapp 的 Windows Go 文件，再执行忽略目录下的 workspace-probe 主程序，完成后移除临时入口。它验证实际客户端、身份/权限、生命周期与写回引擎，不注册真实同步根；真实 Explorer、安装切换、公司活栈和 macOS 仍独立验收。收尾不能调用 UnregisterSyncRoot 或清空 cloud-drive/cfapi-state，见[第五轮记录](iterations/2026-12-10-native-collaboration-workspaces.md)。
+
 ### 大目录分页开发与升级（2026-12-10）
 
 新控制面通过 `pagedDirectoryListing` 协商目录页；工作区和移动目录选择固定每页 100 项。先按发布清单执行 `easyshare-directory-pagination.sql`，再重编部署控制面，最后同时替换桌面与 Core。该迁移依赖持久目录、上传发布、文件成员与标记；增加 parent_path、旧对象核验标记及扫描状态，并优化目录结构守卫。首次接入历史空间会按批整理，暂停客户端不会丢弃已确认的扫描位置。旧正文路径不会被改写成封存引用。

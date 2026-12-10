@@ -101,11 +101,21 @@ func nativeSpaceIdentity(base, userID, space string) string {
 }
 
 // boundSessionToken 只能为创建挂载的那次登录取令牌；同账号重新登录也不能复用旧根回调。
-func (a *App) boundSessionToken(session *account.Session, base string) cfmount.TokenFunc {
+func (a *App) boundSessionToken(session *account.Session, base string, expectedUserID ...string) cfmount.TokenFunc {
+	userID := ""
+	if len(expectedUserID) > 0 {
+		userID = expectedUserID[0]
+	} else {
+		a.accountMu.RLock()
+		if session != nil {
+			userID = session.User.UserID
+		}
+		a.accountMu.RUnlock()
+	}
 	return func() string {
 		a.accountMu.RLock()
 		defer a.accountMu.RUnlock()
-		if a.accountSession != session || session == nil || strings.TrimSpace(a.config.PlatformBaseURL) != base {
+		if a.accountSession != session || session == nil || session.User.UserID != userID || strings.TrimSpace(a.config.PlatformBaseURL) != base {
 			return ""
 		}
 		return session.Token
@@ -115,6 +125,7 @@ func (a *App) boundSessionToken(session *account.Session, base string) cfmount.T
 // refreshNativeSpaceMounts 完全接管 Windows 云空间；不影响局域网 WebDAV。
 func (a *App) refreshNativeSpaceMounts() bool {
 	defer a.publishTrayUser()
+	go a.refreshNativeWorkspaces()
 	// 清理历史云空间端点，不允许失败时回退 UNC。
 	a.stopUnkeptServices(map[string]bool{})
 	a.cfapi.mu.Lock()
@@ -134,12 +145,12 @@ func (a *App) mountCfapiSpaces() {
 	base := strings.TrimSpace(a.config.PlatformBaseURL)
 	a.accountMu.RUnlock()
 	if session == nil || session.Token == "" || base == "" {
-		a.unmountCfapiSpaces()
+		a.unmountCapturedPersonalSpace(session, base)
 		return
 	}
 
 	if err := validateNativeMountIdentity(session); err != nil {
-		a.unmountCfapiSpaces()
+		a.unmountCapturedPersonalSpace(session, base)
 		a.cfapi.mu.Lock()
 		a.cfapi.lastError = err
 		a.cfapi.mu.Unlock()
@@ -150,9 +161,12 @@ func (a *App) mountCfapiSpaces() {
 	a.cfapi.mu.Lock()
 	expectedRoot := filepath.Join(filepath.Dir(a.configPath), "cloud-drive", nativeSpaceIdentity(base, session.User.UserID, drive.SpacePersonal))
 	changed := a.cfapi.session != nil && (a.cfapi.session != session || a.cfapi.personalRoot != expectedRoot)
+	previousLifetime := a.cfapi.lifetime
 	a.cfapi.mu.Unlock()
 	if changed {
-		a.unmountCfapiSpaces()
+		if previousLifetime != nil {
+			a.unmountCfapiLifetime(previousLifetime)
+		}
 	}
 	a.cfapi.lifecycleMu.Lock()
 	a.cfapi.mu.Lock()
@@ -338,6 +352,7 @@ func (a *App) mountCfapiSpaces() {
 	a.cfapi.mu.Unlock()
 	a.accountMu.RUnlock()
 	a.logger.Printf("cfapi mount: 个人空间已挂载 %s", root)
+	a.nativeWorkspacesChanged(session)
 	if deletion != nil {
 		menu, err := a.startNativeUndoMenu(root, mount, deletion, lifetime)
 		if err != nil {
@@ -379,6 +394,7 @@ func (a *App) cfapiSyncLoop(stop chan struct{}, mount *cfapi.Mount, reconcile fu
 }
 
 func (a *App) unmountCfapiSpaces() {
+	a.stopNativeWorkspaces(nil, "同步已断开，本机副本与未提交修改保留")
 	a.unmountCfapiLifetime(nil)
 }
 

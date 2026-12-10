@@ -9,6 +9,7 @@ import (
 
 // 同账号重标只更新Shell展示，不重建CFAPI根、会话或pending。
 func (a *App) refreshNativeSpaceLabel() {
+	go a.refreshNativeWorkspaces()
 	// 与同步/删除回调保持同一锁序：先挂载状态，再账号；不能持账号锁等待同步。
 	a.cfapi.mu.Lock()
 	defer a.cfapi.mu.Unlock()

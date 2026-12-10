@@ -164,9 +164,7 @@ func (a *App) startNativeUndoMenu(root string, mount *cfapi.Mount, deletion *nat
 			return fmt.Errorf("网盘已退出登录，未删除")
 		}
 		// 不持cfapi.mu跨Shell操作：原生回调须读取当前会话，避免互相等待。
-		a.cfapi.mu.Lock()
-		current := a.cfapi.personal == mount && a.cfapi.deleteCoordinator == deletion && a.cfapi.lifetime == lifetime
-		a.cfapi.mu.Unlock()
+		current := a.nativeDeleteMountCurrent(mount, deletion, lifetime)
 		if !current {
 			return fmt.Errorf("当前网盘身份已变化，未删除")
 		}

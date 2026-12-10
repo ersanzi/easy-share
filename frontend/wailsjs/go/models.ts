@@ -1308,6 +1308,32 @@ export namespace desktopapp {
 	        this.dirs = source["dirs"];
 	    }
 	}
+	export class NativeWorkspaceInfo {
+	    space: string;
+	    spaceName: string;
+	    state: string;
+	    canOpen: boolean;
+	    canCache: boolean;
+	    readOnly: boolean;
+	    message: string;
+	    localContentRetained: boolean;
+
+	    static createFrom(source: any = {}) {
+	        return new NativeWorkspaceInfo(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.space = source["space"];
+	        this.spaceName = source["spaceName"];
+	        this.state = source["state"];
+	        this.canOpen = source["canOpen"];
+	        this.canCache = source["canCache"];
+	        this.readOnly = source["readOnly"];
+	        this.message = source["message"];
+	        this.localContentRetained = source["localContentRetained"];
+	    }
+	}
 	export class PluginInvokeResult {
 	    ok: boolean;
 	    data?: number[];

@@ -13,6 +13,7 @@ vi.mock('../../services/core', () => ({ core: {
   cloudPreview: cloudMocks.preview,
   mySpaces: cloudMocks.spaces,
   cfapiMountPath: vi.fn().mockResolvedValue(''),
+  cloudNativeWorkspace: async (space: string) => ({ space, spaceName: '', state: 'unavailable', canOpen: false, canCache: false, readOnly: false, message: '', localContentRetained: false }),
   cloudStars: vi.fn().mockResolvedValue([]),
   cloudTouch: vi.fn().mockResolvedValue(undefined),
 } }))

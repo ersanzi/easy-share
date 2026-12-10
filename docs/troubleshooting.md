@@ -597,6 +597,15 @@ Windows hosted runner 可能缺少 Cloud Files 查询能力，或返回 Shell �
 4. **排序同值时翻页重复或漏项**：名称、大小和时间均须用稳定 fileId 做二级游标；Unicode 小写排序值由数据库返回，不能在另一个语言环境重算。查询、账号或空间版本不同直接重置，不继续拼接旧结果。证据：`platform-drive/src/main/java/org/dromara/easyshare/drive/service/DriveDirectoryPageService.java` · `readCursor`。
 5. **暂停在“正在整理历史文件”或整理后出现旧路径**：未完成与失败状态不能当空目录；领取失败不推进检查点，空间版本变化回滚本批并重列。旧控制面兼容标记会显示“兼容模式”，其完整列举成本仍存在。证据：`platform-drive/src/main/java/org/dromara/easyshare/drive/service/DriveDirectoryIndexService.java` · `advance`。
 
+## 协同原生工作区（2026-12-10）
+
+1. **部门/项目入口落进个人盘**：原生状态、打开和缓存操作必须传稳定空间 ID；未知/重复身份拒绝，不套用个人别名。空间显示名只重标，不能决定本地根。证据：`internal/desktopapp/native_workspace_windows.go` · `nativeWorkspacePlans`。
+2. **只读根可新增本地文件**：目录只读属性不拦截所有本地新增，执行适配器必须拒绝上传、创建目录、移动、删除和还原；保留本地字节并明确不会上传。证据：`internal/desktopapp/native_workspace_client_windows.go` · `guard`。
+3. **管理员等短账号 ID 无法挂载**：控制面 Long 在 JS 安全范围内是数字、雪花 ID 是字符串；账号身份解析须兼容两种格式并保留精度，不能跳过身份核对。证据：`internal/account/permission.go` · `UnmarshalJSON`。
+4. **登出/撤权或菜单收尾卡住**：先取消挂载上下文，再等扫描；关闭菜单和内核句柄时不持扫描互斥。旧空会话与旧生命周期不能取消后来登录，撤入口不等于注销持久根。证据：`internal/desktopapp/native_workspace_windows.go` · `stopNativeWorkspaces`、`close`。
+5. **改名后覆盖另一台电脑的新对象**：移动须携带已观察的 fileId/版本，失败不退回路径接口；没有原生确认记录的扫描删除不能按路径重删。证据：`internal/desktopapp/native_workspace_client_windows.go` · `MoveTracked`、`Delete`。
+6. **切到其它空间后找不到撤权副本**：保留提醒独立于当前选择，动作按原空间打开本人已有目录，切账号清除旧提醒；已下载字节不会被远程撤回。证据：`internal/desktopapp/native_workspace_windows.go` · `notifyNativeWorkspaceRetained`、`openNativeWorkspace`。
+
 ## 成员投递与统一登录（2026-12-08）
 
 1. **知识票据有效却连到旧服务器**：仅核对登录和用户名不足以发现服务迁移；状态读取和对账必须共用控制面已登记地址规则。未登记地址的兼容不能覆盖已登记地址。证据：`internal/desktopapp/app_knowledge_session.go` · `knowledgeTargetChanged`。

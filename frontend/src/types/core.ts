@@ -759,6 +759,17 @@ export interface DriveDirectoryQuery {
   limit: number
 }
 
+export interface NativeWorkspaceInfo {
+  space: SpaceSelector
+  spaceName: string
+  state: 'unavailable' | 'unsupported' | 'connecting' | 'ready' | 'paused' | 'error'
+  canOpen: boolean
+  canCache: boolean
+  readOnly: boolean
+  message: string
+  localContentRetained: boolean
+}
+
 export interface DriveDirectoryPage {
   items: DriveFileEntry[]
   nextCursor: string

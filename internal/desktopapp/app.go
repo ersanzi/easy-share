@@ -80,6 +80,8 @@ type App struct {
 	// cfapi 管 CfApi 按需占位符同步根（切片 5 生产接入，见 cfmount_app_windows.go；
 	// 非 Windows 平台该结构为空壳，不参与任何流程）。
 	cfapi cfapiMounts
+	// nativeWorkspaces 独立管理公司、部门与项目原生根，不复用个人盘身份。
+	nativeWorkspaces nativeWorkspaceMounts
 	// dropSpace 是悬浮窗切换器选中的目标空间（拖入的文件进哪个空间）。
 	// 空串表示未选择，按个人空间处理。由浮窗线程写、上传路径读，故加锁。
 	dropSpaceMu sync.Mutex
@@ -221,6 +223,7 @@ func (a *App) registerNamespace() {
 // 它们的有效性完全取决于登录态，而进程刚起时没有登录态。登录后
 // refreshSpaceMounts 会按实际授权重新挂上。
 func (a *App) clearSpaceEntriesOnStartup() {
+	a.clearNativeWorkspaceEntriesOnStartup()
 	stale := []namespace.Entry{
 		{CLSID: namespace.PersonalCLSID()},
 		{CLSID: namespace.SharedCLSID()},

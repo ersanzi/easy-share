@@ -206,8 +206,16 @@ export function CloudFreeUpSpace(arg1) {
   return window['go']['desktopapp']['App']['CloudFreeUpSpace'](arg1);
 }
 
+export function CloudFreeUpSpaceInSpace(arg1, arg2) {
+  return window['go']['desktopapp']['App']['CloudFreeUpSpaceInSpace'](arg1, arg2);
+}
+
 export function CloudKeepOnDevice(arg1) {
   return window['go']['desktopapp']['App']['CloudKeepOnDevice'](arg1);
+}
+
+export function CloudKeepOnDeviceInSpace(arg1, arg2) {
+  return window['go']['desktopapp']['App']['CloudKeepOnDeviceInSpace'](arg1, arg2);
 }
 
 export function CloudList() {
@@ -236,6 +244,14 @@ export function CloudMoveInSpace(arg1, arg2, arg3) {
 
 export function CloudMoveSelected(arg1) {
   return window['go']['desktopapp']['App']['CloudMoveSelected'](arg1);
+}
+
+export function CloudNativeWorkspace(arg1) {
+  return window['go']['desktopapp']['App']['CloudNativeWorkspace'](arg1);
+}
+
+export function CloudOpenNativeWorkspace(arg1) {
+  return window['go']['desktopapp']['App']['CloudOpenNativeWorkspace'](arg1);
 }
 
 export function CloudPreview(arg1) {

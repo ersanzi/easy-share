@@ -92,6 +92,8 @@ const initialView = (() => {
 })()
 
 const app = useEasyShare()
+// 当前云盘内已有完整状态提示；跨空间提醒保留给其它空间或其它工作入口。
+const visibleNativeRetainedNotices = computed(() => app.nativeRetainedNotices.value.filter(notice => view.value !== 'cloud' || !viewAllowed.value || notice.space !== app.selectedDriveSpace.value))
 const { confirmState, confirm, settle } = useConfirm()
 const pluginSys = usePlugins()
 const view = ref<View>(initialView)
@@ -595,6 +597,13 @@ const avatarText = computed(() => {
       </aside>
 
       <section v-content-motion="view" :class="['workspace', activePlugin ? 'is-plugin' : '']">
+        <div v-if="visibleNativeRetainedNotices.length" class="native-retained-notices" role="region" aria-label="原生工作区本机副本提醒">
+          <div v-for="notice in visibleNativeRetainedNotices" :key="notice.space" class="native-retained-notice" role="status">
+            <span><strong>{{ notice.spaceName }}</strong> · {{ notice.message }}</span>
+            <button class="secondary-button compact" type="button" @click="app.openNativeRetained(notice.space)">打开本机副本</button>
+            <button class="text-button" type="button" :aria-label="'关闭' + notice.spaceName + '本机副本提醒'" @click="app.dismissNativeRetained(notice.space)">×</button>
+          </div>
+        </div>
         <section v-if="!viewAllowed" class="card permission-unavailable" role="alert">
           <h1>当前功能权限不可用</h1><p>受限内容已收起。确认权限后会回到原来的页面。</p>
           <p v-if="app.permissionError.value">{{ app.permissionError.value }}</p>

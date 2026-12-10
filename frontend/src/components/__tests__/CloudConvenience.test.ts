@@ -19,6 +19,7 @@ vi.mock('../../services/core', () => ({ core: {
   cloudPreview: api.preview, cloudPreviewInSpace: api.preview,
   cloudTouch: vi.fn().mockResolvedValue(undefined), cloudTouchInSpace: vi.fn().mockResolvedValue(undefined),
   mySpaces: vi.fn().mockResolvedValue([]), cfapiMountPath: api.cfapi,
+  cloudNativeWorkspace: async (space: string) => { const path = await api.cfapi(); return { space, spaceName: '', state: path ? 'ready' : 'unavailable', canOpen: !!path, canCache: !!path, readOnly: false, message: '', localContentRetained: false } },
 } }))
 vi.mock('../../../wailsjs/runtime/runtime', () => ({ EventsOn: vi.fn(() => () => {}) }))
 vi.mock('../RecyclePanel.vue', () => ({ default: { template: '<div />' } }))

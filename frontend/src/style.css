@@ -3283,3 +3283,15 @@ html.member-native, .member-native-body { margin: 0; padding: 0; width: 100%; he
 .drive-operation-issues span { min-inline-size: 0; color: var(--muted); overflow-wrap: anywhere; line-height: 1.5; }
 @media (max-width: 720px) { .drive-operation-issues li { grid-template-columns: minmax(0, 1fr); } .drive-operation-head > div { flex-basis: 100%; } }
 @media (pointer: coarse) { .task-control-actions button, .drive-operation-head button, .drive-operation-details > summary { min-block-size: 44px; } }
+
+/* 协同原生工作区：只显示连接、只读及本机副本保留的必要状态。 */
+.drive-native-status { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; padding: 8px 16px; border-block-end: 1px solid var(--border); color: var(--muted); background: var(--bg-panel); font-size: var(--text-sm); line-height: 1.6; }
+.drive-native-status > span { flex: 1 1 220px; min-inline-size: 0; overflow-wrap: anywhere; }
+.drive-native-status > button { flex: none; min-block-size: 32px; }
+@media (pointer: coarse) { .drive-native-status > button { min-block-size: 44px; } }
+.native-retained-notices { flex: none; display: flex; flex-direction: column; gap: 8px; max-block-size: 180px; overflow: auto; }
+.native-retained-notice { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; padding: 8px 12px; border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--bg-panel); color: var(--muted); font-size: var(--text-sm); line-height: 1.6; }
+.native-retained-notice > span { flex: 1 1 180px; min-inline-size: 0; overflow-wrap: anywhere; }
+.native-retained-notice strong { color: var(--text); font-weight: 600; }
+.native-retained-notice > button { flex: none; min-block-size: 32px; }
+@media (pointer: coarse) { .native-retained-notice > button { min-block-size: 44px; } }
