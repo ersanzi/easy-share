@@ -14,11 +14,16 @@ const eligible = computed(() => taskCanRetry(props.task))
 const locked = computed(() => props.state?.phase === 'pending' || props.state?.phase === 'accepted')
 const controlLocked = computed(() => !!props.task.controlRequested || props.controlState?.phase === 'pending' || props.controlState?.phase === 'accepted')
 const canPause = computed(() => props.task.controllable && ['running', 'queued', 'waiting_network'].includes(props.task.status))
-const label = computed(() => props.task.retryMode === 'resume_or_restart' ? '继续上传' : '重新下载')
+const label = computed(() => props.task.retryMode === 'resume_or_restart'
+  ? taskKind(props.task) === 'cloud_download' ? '继续下载' : '继续上传'
+  : '重新下载')
 const explanation = computed(() => {
   if (props.task.controlRequested) return '正在停止传输，请等待确认后继续操作。已完成的文件会保留。'
   if (props.task.retryReason && !eligible.value) return props.task.retryReason
   if (!eligible.value) return '此任务暂不可恢复，请刷新任务状态或重新发起传输。'
+  if (props.task.retryMode === 'resume_or_restart' && taskKind(props.task) === 'cloud_download') {
+    return '核验已保存的下载片段与云端版本后继续下载；片段无法复用时重新下载。'
+  }
   return props.task.retryMode === 'resume_or_restart'
     ? '先核对源文件与云端版本；可用分片继续上传，无法复用时重新上传。'
     : '从头重新下载到临时文件；旧下载片段不会作为续传数据。'

@@ -100,9 +100,22 @@ func (server *Server) checkTaskPath(writer http.ResponseWriter, request *http.Re
 		return value
 	}
 	target := normalize(input.Path)
+	artifact := strings.HasPrefix(strings.ToLower(filepath.Base(input.Path)), ".easyshare-download-")
 	var latest *task.Task
 	for _, value := range server.tasks.List() {
-		if value.Kind != task.KindCloudDownload || value.LocalPath == "" || normalize(value.LocalPath) != target {
+		if value.Kind != task.KindCloudDownload || value.LocalPath == "" {
+			continue
+		}
+		matches := normalize(value.LocalPath) == target
+		if !matches && artifact && value.Resume != nil {
+			paths, err := task.DownloadArtifactPaths(value)
+			if err == nil {
+				for _, path := range paths {
+					matches = matches || normalize(path) == target
+				}
+			}
+		}
+		if !matches {
 			continue
 		}
 		// 完成记录才能证明目标文件已落盘；同一路径以最后完成的归属为准。

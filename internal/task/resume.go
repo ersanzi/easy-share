@@ -242,11 +242,12 @@ func taskView(value Task) Task {
 		}
 		return value
 	}
-	value.RetryMode = "restart"
-	if value.Kind == KindCloudUpload {
-		value.RetryMode = "resume_or_restart"
-	}
+	value.RetryMode = "resume_or_restart"
 	value.Retryable = !value.Hidden && !alive && (value.Status == StatusInterrupted || value.Status == StatusFailed || value.Status == StatusQueued || value.Status == StatusWaitingNetwork || value.Status == StatusPaused)
+	if value.Kind == KindCloudDownload && value.ErrorCode == "TASK_REMOTE_CHANGED" {
+		value.Retryable = false
+		value.RetryReason = "云端文件身份或版本已变化，请重新发起下载"
+	}
 	if !value.Retryable && alive {
 		value.RetryReason = "正在传输"
 	}

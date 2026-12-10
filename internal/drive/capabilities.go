@@ -14,6 +14,7 @@ type Capabilities struct {
 	RecycleBatches           bool `json:"recycleBatches,omitempty"`
 	RecycleOperations        bool `json:"recycleOperations,omitempty"`
 	UploadCommitVerification bool `json:"uploadCommitVerification,omitempty"`
+	PagedDirectoryListing    bool `json:"pagedDirectoryListing,omitempty"`
 }
 
 // Capabilities 不从空对象列表猜测能力，服务端未部署对应接口时直接报错。

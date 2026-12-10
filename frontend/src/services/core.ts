@@ -35,6 +35,7 @@ import {
   FileMemberList,
   FileMemberCandidates,
   CloudListInSpace,
+  CloudDirectoryPage,
   CloudDownloadInSpace,
   CloudDownloadAsInSpace,
   CloudRenameInSpace,
@@ -195,6 +196,8 @@ import type {
   FileMemberRole,
   FileMemberCandidate,
   DriveFileEntry,
+  DriveDirectoryQuery,
+  DriveDirectoryPage,
   SharedFileEntry,
   FeatureFlags,
   KnowledgeStats,
@@ -432,6 +435,7 @@ export const core = {
   // 文档级成员角色（企业权限第三片）：上传者/manage 档读写，控制面按四档梯子裁决
   // 空间感知动作：服务端权限是裁决源，前端不拼对象存储前缀。
   cloudListInSpace: (space: string) => CloudListInSpace(space) as Promise<DriveFileEntry[]>,
+  cloudDirectoryPage: (space: string, query: DriveDirectoryQuery) => CloudDirectoryPage(space, query) as Promise<DriveDirectoryPage>,
   cloudDownloadInSpace: CloudDownloadInSpace,
   cloudDownloadAsInSpace: CloudDownloadAsInSpace,
   cloudRenameInSpace: CloudRenameInSpace,

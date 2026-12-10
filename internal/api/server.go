@@ -410,6 +410,9 @@ func (server *Server) clearTasks(writer http.ResponseWriter, request *http.Reque
 		writeJSON(writer, http.StatusInternalServerError, ErrorResponse{Code: "task_persistence_failed", Message: err.Error()})
 		return
 	}
+	if err := server.tasks.CleanupEndedDownloadPartials(); err != nil {
+		log.Printf("清理已移除下载的片段失败：%v", err)
+	}
 	writeJSON(writer, http.StatusOK, map[string]bool{"cleared": true})
 }
 
@@ -418,6 +421,7 @@ func (server *Server) deleteTask(writer http.ResponseWriter, request *http.Reque
 	if !ok {
 		return
 	}
+	value, _ := server.tasks.Get(request.PathValue("id"))
 	if err := server.tasks.DeleteFor(request.PathValue("id"), owner); err != nil {
 		status, code := http.StatusInternalServerError, "task_persistence_failed"
 		if errors.Is(err, task.ErrTaskNotFound) {
@@ -427,6 +431,11 @@ func (server *Server) deleteTask(writer http.ResponseWriter, request *http.Reque
 		}
 		writeJSON(writer, status, ErrorResponse{Code: code, Message: err.Error()})
 		return
+	}
+	if value.Kind == task.KindCloudDownload && value.Resume != nil {
+		if err := task.CleanupDownloadPartial(value); err != nil {
+			log.Printf("清理已移除下载的片段失败（任务 %s）：%v", value.ID, err)
+		}
 	}
 	writeJSON(writer, http.StatusOK, map[string]bool{"deleted": true})
 }

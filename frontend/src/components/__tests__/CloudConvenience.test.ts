@@ -2,10 +2,19 @@ import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import CloudPanel from '../CloudPanel.vue'
 import type { CloudFile } from '../../types/core'
+import { buildDriveView } from '../../utils/driveFolder'
 
 const api = vi.hoisted(() => ({ list: vi.fn(), stars: vi.fn(), recents: vi.fn(), preview: vi.fn(), cfapi: vi.fn() }))
 vi.mock('../../services/core', () => ({ core: {
   cloudListInSpace: api.list, cloudStars: api.stars, cloudStarsInSpace: api.stars,
+  cloudDirectoryPage: async (_space: string, query: { directory: string; query: string; sort: 'name' | 'size' | 'lastModified'; direction: 'asc' | 'desc'; filter: string; kind: string }) => {
+    let files = await api.list() as CloudFile[]
+    const starredPaths = await api.stars() as string[]
+    if (query.filter === 'starred') files = files.filter(file => starredPaths.includes(file.key))
+    if (query.filter === 'recent') { const recent = await api.recents() as string[]; files = files.filter(file => recent.includes(file.key)) }
+    const view = buildDriveView(files, { path: query.directory, query: query.query, sortKey: query.sort, sortDir: query.direction, flat: query.filter !== 'all' })
+    return { items: [...view.folders.map(folder => ({ ...files[0], key: folder.path + '/', name: folder.name })), ...(query.kind === 'directories' ? [] : view.files)], nextCursor: '', hasMore: false, indexing: false, legacy: false, starredPaths }
+  },
   cloudRecents: api.recents, cloudRecentsInSpace: api.recents,
   cloudPreview: api.preview, cloudPreviewInSpace: api.preview,
   cloudTouch: vi.fn().mockResolvedValue(undefined), cloudTouchInSpace: vi.fn().mockResolvedValue(undefined),
@@ -28,6 +37,7 @@ const start = async () => { const wrapper = mount(CloudPanel, { props: { enabled
 const names = (wrapper: ReturnType<typeof mount>) => wrapper.findAll('.file-name-button').map(button => button.text())
 const clickName = async (wrapper: ReturnType<typeof mount>, name: string) => {
   await wrapper.findAll('.file-name-button').find(button => button.text() === name)!.trigger('click')
+  await flushPromises()
 }
 const filter = async (wrapper: ReturnType<typeof mount>, label: string) => {
   await wrapper.findAll('.drive-file-filters button').find(button => button.text() === label)!.trigger('click')
@@ -58,7 +68,7 @@ describe('网盘便捷浏览', () => {
     await filter(wrapper, '最近')
     expect(names(wrapper).sort()).toEqual(['deep.md', 'root.md'])
     await wrapper.get('input[type="search"]').setValue('deep')
-    expect(names(wrapper)).toEqual(['deep.md'])
+    await vi.waitFor(() => expect(names(wrapper)).toEqual(['deep.md']))
   })
 
   it('全选只选择可见收藏；布局切换保留选择，搜索隐藏后清除', async () => {
@@ -74,7 +84,7 @@ describe('网盘便捷浏览', () => {
     expect(wrapper.get('.cloud-file-tile .row-check').attributes('aria-checked')).toBe('true')
     await wrapper.get('input[type="search"]').setValue('不存在')
     expect(wrapper.find('.cloud-batch-bar').exists()).toBe(false)
-    expect(wrapper.text()).toContain('没有匹配的文件')
+    await vi.waitFor(() => expect(wrapper.text()).toContain('没有匹配的文件'))
   })
 
   it('目录往返保留正确分支，换空间后历史失效', async () => {
@@ -82,11 +92,15 @@ describe('网盘便捷浏览', () => {
     await clickName(wrapper, 'one'); await clickName(wrapper, 'sub')
     expect(names(wrapper)).toEqual(['deep.md'])
     await wrapper.get('[aria-label="后退"]').trigger('click')
+    await flushPromises()
     expect(names(wrapper)).toEqual(['sub'])
     await wrapper.get('[aria-label="前进"]').trigger('click')
+    await flushPromises()
     expect(names(wrapper)).toEqual(['deep.md'])
     await wrapper.get('[aria-label="后退"]').trigger('click')
+    await flushPromises()
     await wrapper.get('.drive-breadcrumbs .crumb').trigger('click')
+    await flushPromises()
     await clickName(wrapper, 'two')
     expect(wrapper.get('[aria-label="前进"]').attributes('disabled')).toBeDefined()
     expect(names(wrapper)).toEqual(['second.md'])

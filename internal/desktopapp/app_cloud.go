@@ -36,6 +36,7 @@ func (a *App) driveClient() (*drive.Client, string, error) {
 		return nil, "", staleProfileError()
 	}
 	client.VerifyUploadCommit = capabilities.UploadCommitVerification
+	client.PagedDirectoryListing = capabilities.PagedDirectoryListing
 	// 大文件会话持久化目录：与 config.json 同级（数据根），进程重启后同指纹
 	// 文件自动续传（断点续传的"断点"落在本机，服务端会话状态由控制面记账）
 	client.Sessions = drive.NewScopedSessionStore(filepath.Join(filepath.Dir(a.configPath), "upload-sessions"), base, session.User.UserID)

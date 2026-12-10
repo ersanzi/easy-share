@@ -198,6 +198,11 @@ public class SpaceService {
         return user == null ? null : user.getDeptId();
     }
 
+    /** 目录页读取与权限写入共用实时账号有效性判据。 */
+    public void requireReadableAccount(Long userId) {
+        subjects.requireActiveUser(userId);
+    }
+
     /**
      * 列举共享空间的成员授权。
      *

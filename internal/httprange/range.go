@@ -197,6 +197,11 @@ func ParseContentRangeTotal(v string) (int64, bool) {
 	return total, true
 }
 
+// ParseContentRange 让持久下载复用原生入口的单区间解析，未知总长仍返回 -1。
+func ParseContentRange(v string) (start, end, total int64, ok bool) {
+	return parseContentRange(v)
+}
+
 // parseContentRange只接受单个合法字节区间；未知总长用-1表达，不能推断成空文件。
 func parseContentRange(v string) (start, end, total int64, ok bool) {
 	fields := strings.Fields(v)

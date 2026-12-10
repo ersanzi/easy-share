@@ -1253,6 +1253,47 @@ export namespace desktopapp {
 		    return a;
 		}
 	}
+	export class DriveDirectoryPageVo {
+	    items: DriveFileVo[];
+	    nextCursor: string;
+	    hasMore: boolean;
+	    indexing: boolean;
+	    legacy: boolean;
+	    starredPaths: string[];
+
+	    static createFrom(source: any = {}) {
+	        return new DriveDirectoryPageVo(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.items = this.convertValues(source["items"], DriveFileVo);
+	        this.nextCursor = source["nextCursor"];
+	        this.hasMore = source["hasMore"];
+	        this.indexing = source["indexing"];
+	        this.legacy = source["legacy"];
+	        this.starredPaths = source["starredPaths"];
+	    }
+
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+
 	export class FilesDroppedEvent {
 	    files: string[];
 	    dirs: string[];
@@ -1450,6 +1491,32 @@ export namespace discovery {
 
 export namespace drive {
 
+	export class DirectoryQuery {
+	    directory: string;
+	    query: string;
+	    sort: string;
+	    direction: string;
+	    filter: string;
+	    kind: string;
+	    cursor: string;
+	    limit: number;
+
+	    static createFrom(source: any = {}) {
+	        return new DirectoryQuery(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.directory = source["directory"];
+	        this.query = source["query"];
+	        this.sort = source["sort"];
+	        this.direction = source["direction"];
+	        this.filter = source["filter"];
+	        this.kind = source["kind"];
+	        this.cursor = source["cursor"];
+	        this.limit = source["limit"];
+	    }
+	}
 	export class FileMemberCandidate {
 	    memberType: string;
 	    memberId: string;

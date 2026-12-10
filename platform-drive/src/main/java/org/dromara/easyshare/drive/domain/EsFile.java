@@ -23,6 +23,8 @@ import java.time.LocalDateTime;
 public class EsFile extends BaseEntity {
     /** 已发布正文的不可变对象键；null 表示升级前按 filePath 存放。 */
     private String contentPath;
+    /** 仅证明索引时旧逻辑对象存在；不把可移动的旧正文路径冒充封存指针。 */
+    private Boolean legacyListingVerified;
 
     /** 个人空间 */
     public static final String TYPE_PERSONAL = EsSpace.TYPE_PERSONAL;

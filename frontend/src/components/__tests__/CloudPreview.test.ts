@@ -9,6 +9,7 @@ const cloudMocks = vi.hoisted(() => ({
 }))
 vi.mock('../../services/core', () => ({ core: {
   cloudListInSpace: cloudMocks.list,
+  cloudDirectoryPage: async () => ({ items: await cloudMocks.list(), nextCursor: '', hasMore: false, indexing: false, legacy: false, starredPaths: [] }),
   cloudPreview: cloudMocks.preview,
   mySpaces: cloudMocks.spaces,
   cfapiMountPath: vi.fn().mockResolvedValue(''),

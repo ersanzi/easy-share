@@ -71,6 +71,14 @@ public class FileMarkService {
             .collect(Collectors.toSet());
     }
 
+    /** 只读取当前页的星标，避免打开一页却加载账号的全部收藏。 */
+    public Set<String> starredPathsForPage(Long userId, String selector, List<String> paths) {
+        if (paths.isEmpty()) return Set.of();
+        return markMapper.selectList(Wrappers.<EsFileMark>lambdaQuery().eq(EsFileMark::getUserId, userId)
+            .eq(EsFileMark::getSpaceType, selector).eq(EsFileMark::getKind, EsFileMark.KIND_STAR)
+            .in(EsFileMark::getFilePath, paths)).stream().map(EsFileMark::getFilePath).collect(Collectors.toSet());
+    }
+
     /** 最近访问的路径，按时间倒序 */
     public List<String> recentPaths(Long userId, String spaceType, int limit) {
         int capped = Math.max(1, Math.min(limit, RECENT_KEEP));

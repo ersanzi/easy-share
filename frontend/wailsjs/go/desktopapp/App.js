@@ -178,6 +178,10 @@ export function CloudDeleteSelected(arg1) {
   return window['go']['desktopapp']['App']['CloudDeleteSelected'](arg1);
 }
 
+export function CloudDirectoryPage(arg1, arg2) {
+  return window['go']['desktopapp']['App']['CloudDirectoryPage'](arg1, arg2);
+}
+
 export function CloudDownload(arg1) {
   return window['go']['desktopapp']['App']['CloudDownload'](arg1);
 }

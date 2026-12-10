@@ -71,6 +71,8 @@ public class DriveController {
     private final SpaceService spaceService;
     private final SpaceUsageService usageService;
     private final DriveFileService fileService;
+    @org.springframework.beans.factory.annotation.Autowired
+    private org.dromara.easyshare.drive.service.DriveDirectoryPageService directoryPages;
     private final org.dromara.easyshare.drive.service.FileRoleService fileRoleService;
     private final DriveUploadService uploadService;
     private final DriveMoveService moveService;
@@ -111,6 +113,28 @@ public class DriveController {
 
     public record DirectoryBo(@NotBlank String path, String space) {
     }
+
+    /** 当前目录按页读元数据；旧 /objects 仍服务原生挂载、目录下载和旧客户端。 */
+    @GetMapping("/objects/page")
+    public R<DirectoryPageVo> directoryPage(
+        @RequestParam(defaultValue = EsSpace.TYPE_PERSONAL) String space,
+        @RequestParam(defaultValue = "") String directory, @RequestParam(defaultValue = "") String query,
+        @RequestParam(defaultValue = "lastModified") String sort, @RequestParam(defaultValue = "desc") String direction,
+        @RequestParam(defaultValue = "all") String filter, @RequestParam(defaultValue = "all") String kind,
+        @RequestParam(defaultValue = "") String cursor, @RequestParam(defaultValue = "100") @Min(1) @Max(200) int limit) {
+        Long user = LoginHelper.getUserId();
+        String prefix = readablePrefix(space);
+        var page = directoryPages.page(space, ownerIdOf(space, user), user, prefix,
+            new org.dromara.easyshare.drive.service.DriveDirectoryPageService.Request(directory, query, sort, direction, filter, kind, cursor, limit));
+        Map<String, EsFile> rows = page.listing().activeByPath();
+        Map<Long, String> names = uploaderNamesOf(rows);
+        return R.ok(new DirectoryPageVo(page.listing().objects().stream()
+            .map(object -> toFileVo(object, page.listing(), rows, names)).toList(), page.nextCursor(), page.hasMore(),
+            page.indexing(), page.spaceVersion(), page.starredPaths()));
+    }
+
+    public record DirectoryPageVo(List<FileVo> items, String nextCursor, boolean hasMore, boolean indexing,
+                                  long spaceVersion, List<String> starredPaths) { }
 
     /**
      * 列举指定空间内的文件。默认个人空间。响应按 es_file 目录层回填稳定 fileId

@@ -695,6 +695,33 @@ public class DriveStorage {
         return null;
     }
 
+    /** 历史逻辑路径逐层登记；delimiter 跳过整棵内部封存正文，不读取任何正文。 */
+    public LegacyListingPage legacyListingPage(String prefix, String directory, String continuation) {
+        ensureReady();
+        String relativePrefix = directory.isEmpty() ? "" : DriveKeys.normalizeRelative(directory) + "/";
+        ListObjectsV2Response response = join(client.listObjectsV2(b -> b.bucket(properties.getBucket())
+            .prefix(prefix + relativePrefix).delimiter("/").maxKeys(500).continuationToken(continuation)
+            .overrideConfiguration(override -> override.apiCallTimeout(Duration.ofSeconds(8)))));
+        List<DriveObject> objects = new ArrayList<>();
+        response.contents().forEach(object -> {
+            if (!object.key().startsWith(prefix)) throw new ServiceException("历史目录响应越过空间边界");
+            String path = object.key().substring(prefix.length());
+            if (!path.isEmpty() && !internalPath(path)) objects.add(new DriveObject(path, object.size(), object.lastModified()));
+        });
+        List<String> directories = new ArrayList<>();
+        response.commonPrefixes().forEach(common -> {
+            if (!common.prefix().startsWith(prefix)) throw new ServiceException("历史目录响应越过空间边界");
+            String path = common.prefix().substring(prefix.length()).replaceAll("/+$", "");
+            if (!path.isEmpty() && !internalPath(path)) directories.add(DriveKeys.normalizeRelative(path));
+        });
+        String next = Boolean.TRUE.equals(response.isTruncated()) ? response.nextContinuationToken() : null;
+        if (Boolean.TRUE.equals(response.isTruncated()) && (next == null || next.isBlank() || next.equals(continuation)))
+            throw new ServiceException("历史目录分页位置无效，请重试");
+        return new LegacyListingPage(objects, directories, next);
+    }
+
+    public record LegacyListingPage(List<DriveObject> objects, List<String> directories, String next) { }
+
     /**
      * 翻页遍历某前缀下的对象，屏蔽 continuation token 细节。
      */

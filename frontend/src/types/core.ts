@@ -44,6 +44,7 @@ export interface TransferTask {
   hidden?: boolean
   attempt?: number
   retryable?: boolean
+  // 下载同样可核验检查点后续传；旧 Core 的 restart 仍展示重新下载。
   retryMode?: 'restart' | 'resume_or_restart' | ''
   retryReason?: string
   controllable?: boolean
@@ -744,6 +745,27 @@ export interface DriveFileEntry extends Omit<CloudFile, 'fileId' | 'versionId'> 
   fileId: string
   versionId: string
   effectiveRole?: FileMemberRole['role']
+}
+
+/** 目录页只传递用户可理解的查询条件，存储前缀和权限由控制面推断。 */
+export interface DriveDirectoryQuery {
+  directory: string
+  query: string
+  sort: 'name' | 'size' | 'lastModified'
+  direction: 'asc' | 'desc'
+  filter: 'all' | 'starred' | 'recent'
+  kind: 'all' | 'directories'
+  cursor: string
+  limit: number
+}
+
+export interface DriveDirectoryPage {
+  items: DriveFileEntry[]
+  nextCursor: string
+  hasMore: boolean
+  indexing: boolean
+  legacy: boolean
+  starredPaths: string[]
 }
 
 // 共享空间文件条目（管理页「文件访问角色」卡选文件用）。

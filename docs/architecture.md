@@ -215,6 +215,14 @@ Authorization: Bearer <apiToken>
 
 **增量与区间读取（2026-12-08）**：大批事件按路径索引合并并统一压实，常见小批保留逐条实现；移动重放或来源缺失不删除目标，新旧快照不共用可写数组。206 必须核验 Content-Range 坐标，允许合法对象末尾裁剪且不会读取区间外字节；200 兼容回退流式跳过前缀并限长，避免整文件内存分配。证据：`internal/drive/changes_apply.go` · `ApplyChanges`、`internal/httprange/range.go` · `Fetcher`。
 
+## 4a. 云盘目录分页（2026-12-10）
+
+**目录分页（2026-12-10）**：控制面新增 `GET /easyshare/drive/objects/page`，参数为 space、directory、query、sort、direction、filter、kind、cursor、limit；显式能力为 `pagedDirectoryListing`。已发布文件、已核验旧对象和持久目录按账号/空间/文件权限过滤，再按目录优先及稳定排序游标交付最多 200 项。游标绑定查询、账号和空间版本；数据变化要求从第一页重读。旧 `/objects` 继续供原生挂载、完整目录下载与旧客户端使用。证据：`platform-drive/src/main/java/org/dromara/easyshare/drive/service/DriveDirectoryPageService.java` · `page`。
+
+历史登记独立使用逐层 S3 分页和数据库检查点，每批至多 500 项，不读取正文；旧对象只增加 `legacy_listing_verified`，保留 `content_path=NULL` 的原有语义。存储读取限时 8 秒，登记事务限时 6 秒；同进程每空间只推进一批，跨实例仍由租约与空间水位避免旧清单认领。`parent_path` 与查询索引、扫描表及结构守卫调整由 `easyshare-directory-pagination.sql` 交付。结构守卫保持空间事务锁，精确查询祖先与子树，仅在路径/身份/类型/生命周期发生变化时执行。证据：`platform-drive/src/main/java/org/dromara/easyshare/drive/service/DriveDirectoryIndexService.java` · `advance`、`deploy/ruoyi-db/easyshare-directory-pagination.sql` · `es_file_directory_guard`。
+
+桌面通过 `CloudDirectoryPage` 把字符串身份的当前页交给前端；`useDriveDirectoryPages` 统一列表与移动目录选择的状态、翻页、搜索防抖和迟到响应保护，每页固定 100 项，不再全空间聚合或无界渲染。旧控制面在 Go 侧完整读取再分页，仍承担原列举成本；新分页接口失败不回退旧接口。证据：`internal/desktopapp/app_cloud_directory.go` · `CloudDirectoryPage`、`frontend/src/composables/useEasyShare.ts` · `useDriveDirectoryPages`。
+
 ## 4b. 控制面升级接口（platform-drive，2026-08-31 起）
 
 客户端在线升级（`internal/update` + `internal/desktopapp/app_update.go`）。升级检查先于登录发生，故前两个端点**匿名**（`security.excludes` 白名单放行，`@SaIgnore` 只是注解层保险；安装包本就公开）；管理端点要求 superadmin。安装包本体存 RustFS `releases/{version}/` 前缀，控制面不在数据路径上。
@@ -428,13 +436,14 @@ desktop eventStream (Go 协程，指数退避重连)
 
 - 配置持久化在 `config.json`，使用临时文件加原子替换写入，支持热加载（`/api/config/reload`）。
 - 传输任务：完整意图、运行状态和终态由同一 Store 持久化。`history.json` 保留旧数组检查点，`history.json.journal` 保存带连续序号与 SHA256 的增量事务；每 512 条或 4 MiB 压成检查点，恢复/正常退出也生成检查点。先刷盘后发布内存；Windows 写穿替换、Unix 同步目录项后才清日志。仅修剪不完整尾部，完整坏记录或坏检查点保留并报错，任务列表及任务归属打开不降级为无历史。证据：`internal/task/journal.go` · `appendJournalLocked`、`internal/task/persist.go` · `Checkpoint`。
+- 云盘下载片段与 `.part.json` 位于目标同目录，文件名和检查点身份由任务 ID、稳定账号及完整意图派生，不含签名或令牌。只确认同步到磁盘的前缀，写入时按 8 MiB/2 秒保存，恢复重算 SHA256 并截去未确认尾部。暂停保留；取消、隐藏历史及启动清理已结束任务的片段，已落位用户文件保留。正文/检查点的应用内打开同样校验任务归属，派生路径不依赖目录当前可达性。证据：`internal/task/download.go` · `OpenDownloadPartial`、`internal/task/download.go` · `CleanupEndedDownloadPartials`、`internal/api/task_scope.go` · `checkTaskPath`。
 - 网盘文件存储在 RustFS（S3 兼容），凭据只在控制面（`deploy/rustfs/.env` → RuoYi 进程环境），客户端经预签名 URL 直传，不暴露给前端。
 - Windows云根与根外 `cfapi-state` 按稳定服务器/账号/空间身份分隔；`pending.json` 和不可变上传快照用于失败恢复，不能直接覆盖或删掉。普通目录恢复需显式受限ACL授权与原NTFS身份/远端目录身份匹配，JSON不是跨信任边界的签名。
 - peers 是内存状态，Core 退出后丢失。
 - 知识服务登录态持久化在 `knowledge.json`（与 config.json 同目录，仅 Core 读写）：桌面进程保存设置时整份回写旧 config.json，令牌若存其中会被冲掉，故独立成文件。`mode` 区分手动登录（password）与随客户端账号的统一登录（sso），登出客户端账号只清后者。令牌不出 Core，前端只见登录态视图（`internal/knowledge`）。
 - 插件系统（桌面端进程，见 §4c）：登记表 `plugins.json`、插件包 `plugins/{id}/`、插件私有 KV `plugins-data/{id}.json`（均在 config.json 同目录）；剪切板历史 `clipboard/history.jsonl`（追加写 + 环形截断默认 1000 条）与图片 `clipboard/files/{sha256}.png`（默认 200MB LRU），设置在 `clipboard/settings.json`。
 
-任务恢复的资格来自服务端保存的意图，不能从失败文案推断。进程身份由 PID 与创建时间共同确认；旧版缺少恢复信息的任务只读展示。恢复前验证账号、源文件和目标版本；上传可重用相同内容的分片会话，下载从头重试并在替换目标前重新核验。点击重试只表示请求已受理，真正 running/completed 由后续事件确认，错误留在对应行。前端快照采用浅层不可变更新，保留未变化的任务身份，避免高频进度触发全表深层追踪。证据：`internal/task/resume.go` · `ResumeIntent`、`frontend/src/composables/useEasyShare.ts` · `useEasyShare`。
+任务恢复的资格来自服务端保存的意图，不能从失败文案推断。进程身份由 PID 与创建时间共同确认；旧版缺少恢复信息的任务只读展示。恢复前验证账号、源文件和目标版本；上传可重用相同内容的分片会话，云盘下载核验检查点后续传，片段无效时从零开始。点击重试只表示请求已受理，真正 running/completed 由后续事件确认，错误留在对应行。前端快照采用浅层不可变更新，保留未变化的任务身份，避免高频进度触发全表深层追踪。证据：`internal/task/resume.go` · `ResumeIntent`、`frontend/src/composables/useEasyShare.ts` · `useEasyShare`。
 
 ## 8. 云盘与对象存储
 
@@ -443,9 +452,10 @@ desktop eventStream (Go 协程，指数退避重连)
 - `/api/cloud/*` 七条路由与 `cloud.Service`、`webdavfs`、desktop.Client 的 Cloud* 方法已删除（KI-5 已关闭）：P4 空间挂载走 `internal/spacedav`（建在 `internal/drive` 之上），不存在"不经控制面的云盘 WebDAV"路径，隔离边界不再有死代码可绕。
 - `internal/cloud` 仅保留前端契约类型与预览辅助；`internal/cloud/objectstore` 的 provider-neutral 存储抽象（s3store + memory fake）仍在服役（控制面之外的用途）。
 - 本地 RustFS 开发环境见 `deploy/rustfs/`，生产启用受 ADR-0006 门禁约束；凭据真值只在 `deploy/rustfs/.env`（gitignore），由 `run-ruoyi-admin.ps1` 注入控制面进程。
-- **下载不经浏览器（2026-10-20）**：`App.CloudDownload` 在桌面进程内取预签名 GET 流、写入接收目录（`ReceiveDir`，每次从 `config.json` 现读），同名自动加 ` (n)`；字节先落 `.easyshare-download-*.part`，完成后再改名，失败不留半截文件。进度写入 Core 统一任务（`kind=cloud_download`，创建时即带 `localPath`），活动面板与传输列表按任务展示；需要换落点时走 `App.CloudDownloadAs` 的保存框。预签名 URL 不再交给 `BrowserOpenURL`，否则进度、失败原因和完成入口都会脱离应用。
+- **下载不经浏览器（2026-10-20，2026-12-09 加固）**：`App.CloudDownload` 在桌面进程内取预签名 GET 流、写入接收目录（`ReceiveDir`，每次从 `config.json` 现读），同名自动加 ` (n)`；字节先落 `.easyshare-download-*.part`，完成后再改名，未完成内容仅供同一任务核验后续传。进度写入 Core 统一任务（`kind=cloud_download`，创建时即带 `localPath`），活动面板与传输列表按任务展示；需要换落点时走 `App.CloudDownloadAs` 的保存框。预签名 URL 不交给 `BrowserOpenURL`，进度、失败原因和完成入口保留在应用。
 - **完整批次（2026-12-09，源码）**：上传文件框支持多选，文件选择与目录上传共用有界登记器；有效文件先登记再执行，单个准备失败不会吞掉后续文件，目录上传保留空目录并拒绝子级符号链接。`CloudDownloadBatchInSpace` 展开文件与目录，预留独立接收目录，保留空目录，规范化 Windows 保留名、大小写及 Unicode 等价名称冲突，每个文件仍绑定原空间和远端版本。批次登记回执丢失不重复 POST，已登记意图在任务中心核对。证据：`internal/desktopapp/app_task_resume_batch.go` · `resumableBatchWriter`、`internal/desktopapp/app_cloud_batch_download.go` · `CloudDownloadBatchInSpace`。
-- **真实控制与重试（2026-12-09，源码）**：`PauseTask`/`CancelTask` 经 Core 保存控制请求，心跳取消字节执行器；仍活着的执行占用不会提前释放。暂停上传可复用分片，下载的恢复明确从零重新下载。批次自动执行不重启暂停项；单个任务恢复使用原意图。已经完整提交并核验的文件优先确认完成，取消不回撤已提交文件。证据：`internal/task/control.go` · `RequestControl`、`internal/task/resume.go` · `UpdateAttempt`。
+- **真实控制与重试（2026-12-09，源码）**：`PauseTask`/`CancelTask` 经 Core 保存控制请求，心跳取消字节执行器；仍活着的执行占用不会提前释放。暂停上传可复用分片，下载可核验检查点后继续剩余区间。批次自动执行不重启暂停项；单个任务恢复使用原意图。已经完整提交并核验的文件优先确认完成，取消不回撤已提交文件。证据：`internal/task/control.go` · `RequestControl`、`internal/task/resume.go` · `UpdateAttempt`。
+- **持久下载断点（2026-12-09，第三轮源码）**：同一领取最多三次短重连，每次重新授权并保留强 ETag 的 If-Match 与剩余 Range；206 严查区间/长度/总长/编码/验证器。200 或缺少强验证器时完整读取并核验旧前缀。完整 MD5 与实际磁盘 SHA256 通过后，再核验版本、原件权限、目标与账号并原子落位；检查点可恢复落位后丢失的回执，已有进度不计入本轮网络速度。程序重启后手动继续，云端版本变化要求重新发起。证据：`internal/drive/download.go` · `DownloadToPartial`、`internal/desktopapp/app_task_resume_download.go` · `resumeDownload`。
 - **选择限定的维护操作（2026-12-09，源码）**：`CloudDeleteSelected`/`CloudMoveSelected` 接收字符串文件 ID、已读版本、预期账号及原操作编号。单条/目录删除和批量删除共用既有安全回收协议，回执不明核对同一操作；新 `POST /easyshare/drive/move-selected` 在事务中核对身份与版本，并按同一身份已在目标位置确认重试成功。原 `/move` 契约保留，新客户端不回退旧路径移动。批次结果在当前会话中保留逐项原因、停止和重试入口，换账号/空间/权限立即收起并停止后续动作。证据：`internal/desktopapp/app_cloud_selected_mutation.go` · `CloudSelectedMutation`、`platform-drive/src/main/java/org/dromara/easyshare/drive/service/DriveMoveService.java` · `moveSelected`。
 
 ### 企业内网字节链路（2026-12-09）

@@ -1,17 +1,24 @@
 # EasyShare 故障排查
 
+## 云盘下载断点与缓存（2026-12-09）
+
+- **继续后从零开始**：检查点缺失、格式/前缀摘要不符或旧任务随机片段没有绑定意图时会重新下载。不要手工修改 `.part.json` 的字节位置；元数据 I/O/权限错误会保留片段并报错。证据：`internal/task/download.go` · `OpenDownloadPartial`。
+- **网络失败但进度保留**：同一领取最多三次短重连，连续失败后由用户继续；程序重启也需手动继续。没有强 ETag 或存储忽略 Range 时完整读取并核验旧前缀，因此该兼容路径仍消耗全文件流量。证据：`internal/drive/download.go` · `DownloadToPartial`。
+- **云端正文/版本已变化**：原任务不再提供继续，重新选择云盘文件下载；412/416、错区间、错总长或不同 ETag 不可拼接。最终下载权限被撤销时不会落位，取消可释放对应缓存。证据：`internal/task/resume.go` · `taskView`。
+- **换号后打开片段被拒绝**：正文和检查点受原任务账号约束，Windows 路径大小写变化也不解除该检查。它约束应用入口，操作系统本身的文件权限仍由同一 Windows 用户管理。证据：`internal/task/download.go` · `DownloadArtifactPaths`。
+
 ## 企业内网优先传输（2026-12-09）
 
 - **人在公司但传输仍慢**：检查员工可达的 `RUSTFS_LAN_ENDPOINT`；服务端的 `RUSTFS_INTERNAL_ENDPOINT=http://rustfs:9000` 不能代表员工电脑可达。域名必须在员工网络解析为私有 IP，HTTPS 证书须可信，也可用内网 DNS 让默认存储域名直达内网。证据：`platform-drive/src/main/java/org/dromara/easyshare/drive/DriveStorage.java` · `clientLanEndpoint`。
 - **内网失败后使用默认入口**：连接、TLS、响应头或服务端错误触发同对象回退；网络故障会暂避内网 30 秒，单文件 403/404 不封锁其他文件。保留正常证书校验，不支持 HTTPS 降成 HTTP。证据：`internal/cloud/transport/client.go` · `transferTargets`。
 - **内网签名失败/403**：确认代理保留原 Host（含端口）、路径及查询串；两条路径必须独立签名，不改既有 URL。可选入口误配保留默认存储并记录日志。证据：`platform-drive/src/main/java/org/dromara/easyshare/drive/DriveStorage.java` · `presignPutUrlsAt`。
-- **下载中途断开**：继续使用传输中心或成员收发的恢复入口，从头下载；新路由解决入口选择与建立连接时的回退，不把已有部分文件称为断点恢复。证据：`internal/drive/transfer_routes.go` · `downloadResponse`。
+- **下载中途断开**：云盘同一任务自动短重连并保留已确认片段，连续三次失败后在传输中心点击「继续下载」；内网正文故障重连切默认入口，Range/If-Match 条件保留。成员收发仍使用原恢复入口。证据：`internal/drive/download.go` · `DownloadToPartial`。
 - **预览过期/账号已变化**：重新打开文件。临时本机票据绑定账号和空间，服务端每次取数复核下载权，切换账号不继续输出旧内容。证据：`internal/desktopapp/app_cloud_preview.go` · `cloudPreviewReader`。
 
 ## 文件批次和任务日志（2026-12-09）
 
 - **文件任务登记失败，但传输中心已出现任务**：回执可能丢失。登记器不重发同一批 POST；先在传输中心核对并恢复已经登记的项，未登记部分重新选择。证据：`internal/desktopapp/app_task_resume_batch.go` · `flush`。
-- **暂停/取消仍显示正在停止**：请求已保存，但执行器尚未确认停止，不允许提前释放占用或启动同一目标的新执行。已经完整提交的文件会确认完成，取消不删除已完成文件。上传使用原分片恢复，下载从头重试。证据：`internal/task/control.go` · `RequestControl`。
+- **暂停/取消仍显示正在停止**：请求已保存，但执行器尚未确认停止，不允许提前释放占用或启动同一目标的新执行。已经完整提交的文件会确认完成，取消不删除已完成文件。上传使用原分片恢复，云盘下载核验检查点后续传；用户暂停项不会自动启动。证据：`internal/task/control.go` · `RequestControl`。
 - **批量移动提示需要升级服务端**：更新控制面的新移动接口；不能退回按旧路径重做。文件被替换或版本变化应刷新并重新选择，原删除已被还原也不能重用旧删除操作再次删。证据：`internal/desktopapp/app_cloud_selected_mutation.go` · `CloudMoveSelected`。
 - **历史无法恢复或任务归属无法核验**：先保留检查点和日志两份原件，停止 Core，从同一备份恢复。缺少检查点、重复/无效记录、完整记录摘要错误或未知日志 schema 都会报错；只有没有换行的末尾片段会被修剪。新版本正常恢复/退出后才能回滚旧程序。证据：`internal/task/persist.go` · `PersistenceError`、`internal/task/journal.go` · `replayJournalLocked`。
 - **下载有同名副本或文件夹无法准备**：本地名称会避开 Windows 设备名（含多扩展名）及大小写/Unicode 等价冲突；已存在的接收目录不混入本次下载。目录结构或目标发生变化时宁可报错，也不覆盖其它文件。证据：`internal/desktopapp/app_cloud_batch_download.go` · `downloadLayout`。
@@ -123,7 +130,7 @@
 
 - **上传签名成功但未显示完成**：签发和传字节不等于发布成功。新协议必须取得 Complete 回执，核对返回的 fileId/版本；响应丢失时重试同一会话，不能另造成功状态。旧版客户端会被 commitProtocol=2 门禁拒绝，须同批升级控制面、Core 与桌面。
 - **升级后旧上传覆盖新文件**：新正文使用独立封存键，升级前仍须排空旧版对逻辑键的签名。先核实旧配置的最大 TTL，再执行 quiesce 并等待该上界；最低十五分钟不代表旧配置一定只有十五分钟。迁移失败不得启动新写入，也不能直接降级到忽略 content_path 的旧服务。
-- **恢复任务提示源文件/目标已变化**：这是保留新内容的保护。上传只有源内容、版本和账号一致才复用分片；下载从头重试，在最终落位前核验目标。旧任务缺少恢复意图时不提供“继续”。重试受理后仍要等真实运行事件，拒绝和错误显示在对应行。
+- **恢复任务提示源文件/目标已变化**：这是保留新内容的保护。上传只有源内容、版本和账号一致才复用分片；云盘下载续传前和最终落位前核验目标，文件身份/版本变化需重新发起。旧任务缺少恢复意图时不提供“继续”。重试受理后仍要等真实运行事件，拒绝和错误显示在对应行。
 - **回收站清理后容量仍未下降**：文件历史可能仍引用不可变正文；永久删除与物理回收不是同一步。不要手工删除 .content/.versions/.recycle 前缀；检查引用与清理日志，再按保留策略处置。全盘孤儿和历史保留策略仍未闭环。
 - **知识更新失败或个人旧数据不可见**：可读取的上次成功版本会保留。新企业身份使用 issuer + subject_id，不能用重命名或复用用户名抢认旧归属；缺少可证明身份的数据需要专门迁移。监听目录不可达应修复挂载，不能当作批量删除信号。
 - **health 正常但发布被拒绝**：知识 /health 只做存活检查，/ready 才验证依赖。检查其 jobs/index/storage/runner 状态与服务日志，不能改脚本跳过 503 或把旧健康响应当就绪。
@@ -581,6 +588,14 @@ Windows hosted runner 可能缺少 Cloud Files 查询能力，或返回 Shell �
 发布登录返回 HTTP 200 仍可能是业务失败，必须同时检查业务 code。管理员口令文件是留存记录，账号实际密码以控制面数据库为准；先离线 bcrypt 校验候选来源，避免反复请求触发锁定。来源不匹配时取得当前口令或重设授权，验证登录成功后同步 CI Secret。不能为了通过发版恢复初始默认密码或关闭认证。
 
 桌面 EXE 有版本资源，但 Windows `FileVersionInfo.ProductVersion` 仍为空时，检查 `build/windows/info.json` 是否包含 `FileVersion` 字符串。仅有 `ProductVersion` 字符串与固定文件版本不足以通过实际读回；改语言编号也不能修复。本轮补齐 `FileVersion` 后实际通过，并补齐原先为 0.0.0.0 的固定产品版本。桌面程序与 NSIS 两份产物都必须通过 [实际版本校验](../scripts/check-windows-product-version.ps1)，不能只检查 wails.json 或安装包。
+
+## 大目录分页与历史整理（2026-12-10）
+
+1. **只在前端分页仍然慢**：旧 `/objects` 会遍历对象存储并补账整个空间；新目录页直接查询数据库，历史补账按批推进且与正常读取分离。先核对控制面分页能力与 SQL 迁移，不要把旧接口的完整数组切片说成服务端分页。证据：`platform-drive/src/main/java/org/dromara/easyshare/drive/mapper/DriveDirectoryPageSql.java` · `files`。
+2. **旧文件整理后无法移动**：核验旧对象存在不代表正文已封存，不能把旧逻辑路径填进 content_path；安全移动会拒绝非 `.content/` 的已发布引用。核验写入独立标记，保留旧正文处理路径。证据：`platform-drive/src/main/java/org/dromara/easyshare/drive/service/DriveDirectoryIndexService.java` · `importObjects`、`platform-drive/src/main/java/org/dromara/easyshare/drive/service/DriveMoveService.java` · `move`。
+3. **目录补账或大样本装载耗时异常**：结构守卫不应反复检查只更新正文/版本/索引信息的行；路径范围与索引必须使用一致的排序规则。隔离数据库首次装载应先构造已有数据，再执行迁移及 ANALYZE，另跑结构失败和并发矩阵；把空表上的十万行单事务触发器成本混入首屏测试，会误判列表性能。证据：`deploy/ruoyi-db/easyshare-directory-pagination.sql` · `es_file_directory_update_guard`。
+4. **排序同值时翻页重复或漏项**：名称、大小和时间均须用稳定 fileId 做二级游标；Unicode 小写排序值由数据库返回，不能在另一个语言环境重算。查询、账号或空间版本不同直接重置，不继续拼接旧结果。证据：`platform-drive/src/main/java/org/dromara/easyshare/drive/service/DriveDirectoryPageService.java` · `readCursor`。
+5. **暂停在“正在整理历史文件”或整理后出现旧路径**：未完成与失败状态不能当空目录；领取失败不推进检查点，空间版本变化回滚本批并重列。旧控制面兼容标记会显示“兼容模式”，其完整列举成本仍存在。证据：`platform-drive/src/main/java/org/dromara/easyshare/drive/service/DriveDirectoryIndexService.java` · `advance`。
 
 ## 成员投递与统一登录（2026-12-08）
 

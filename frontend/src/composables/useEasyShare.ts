@@ -1,4 +1,6 @@
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import type { ComputedRef } from 'vue'
+import type { DriveDirectoryPage, DriveDirectoryQuery, DriveFileEntry } from '../types/core'
 import { core } from '../services/core'
 import { useConfirm } from './useConfirm'
 import { taskCanRetry } from '../utils/tasks'
@@ -31,6 +33,76 @@ const reportError = (operation: string, value: unknown) => {
 }
 
 type ErrorSource = 'refresh' | 'operation' | ''
+
+/** 两个目录浏览器共用有界状态与迟到请求保护，不缓存跨账号的列表或权限。 */
+export function useDriveDirectoryPages(source: ComputedRef<{ identity: string; space: string; query: DriveDirectoryQuery } | null>) {
+  const files = shallowRef<DriveFileEntry[]>([])
+  const page = shallowRef<DriveDirectoryPage | null>(null)
+  const loading = ref(false), error = ref(''), indexing = ref(false), pageNumber = ref(1)
+  const cursors = ref<string[]>([''])
+  const notice = ref('')
+  let revision = 0, disposed = false
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let debounceTimer: ReturnType<typeof setTimeout> | undefined
+  const hasMore = computed(() => !!page.value?.hasMore)
+  const canPrevious = computed(() => pageNumber.value > 1 && !loading.value)
+  const current = (request: number) => !disposed && request === revision
+  const clearTimers = () => { clearTimeout(timer); clearTimeout(debounceTimer) }
+
+  const read = async (cursor: string, number: number, resetRetry = false): Promise<void> => {
+    const request = ++revision
+    clearTimers()
+    const options = source.value
+    files.value = []; page.value = null; error.value = ''; indexing.value = false
+    if (!options || disposed) { loading.value = false; return }
+    loading.value = true
+    try {
+      const result = await core.cloudDirectoryPage(options.space, { ...options.query, cursor })
+      if (!current(request)) return
+      if (!result || !Array.isArray(result.items) || result.items.length > options.query.limit
+        || result.hasMore && !result.nextCursor || !result.hasMore && result.nextCursor) throw new Error('目录分页结果不完整，请刷新重试')
+      if (result.indexing) {
+        if (result.items.length || result.hasMore) throw new Error('历史文件整理结果不完整，请刷新重试')
+        indexing.value = true
+        timer = setTimeout(() => { if (current(request)) void read('', 1, resetRetry) }, 250)
+        return
+      }
+      page.value = result; files.value = result.items; pageNumber.value = number
+      cursors.value = cursors.value.slice(0, number)
+      cursors.value[number - 1] = cursor
+      if (result.hasMore) cursors.value[number] = result.nextCursor
+    } catch (value) {
+      if (!current(request)) return
+      const message = errorMessage(value)
+      if (message.includes('DRIVE_DIRECTORY_RESET_REQUIRED') && !resetRetry) {
+        cursors.value = ['']; pageNumber.value = 1; notice.value = '目录已更新，已回到第一页'
+        await read('', 1, true)
+        return
+      }
+      error.value = message
+    } finally {
+      if (current(request) && !indexing.value) loading.value = false
+    }
+  }
+  const refresh = () => { cursors.value = ['']; pageNumber.value = 1; return read('', 1) }
+  const next = () => { if (!loading.value && page.value?.hasMore) return read(page.value.nextCursor, pageNumber.value + 1) }
+  const previous = () => { if (canPrevious.value) return read(cursors.value[pageNumber.value - 2] ?? '', pageNumber.value - 1) }
+  watch(source, (options, before) => {
+    ++revision; clearTimers(); files.value = []; page.value = null; error.value = ''; indexing.value = false
+    const request = revision
+    cursors.value = ['']; pageNumber.value = 1; notice.value = ''
+    if (!options) { loading.value = false; return }
+    const changingQuery = !!before && options.identity === before.identity && options.space === before.space
+      && options.query.directory === before.query.directory && options.query.filter === before.query.filter
+      && options.query.kind === before.query.kind && options.query.sort === before.query.sort
+      && options.query.direction === before.query.direction && options.query.query !== before.query.query
+    loading.value = true
+    if (changingQuery) debounceTimer = setTimeout(() => { if (current(request)) void refresh() }, 180)
+    else queueMicrotask(() => { if (current(request)) void refresh() })
+  }, { immediate: true, flush: 'sync' })
+  onBeforeUnmount(() => { disposed = true; ++revision; clearTimers() })
+  return { files, page, loading, error, indexing, pageNumber, hasMore, canPrevious, notice, refresh, next, previous }
+}
 
 type DrivePreferences = { sidebar: 'auto' | 'expanded' | 'collapsed'; layout: 'list' | 'grid' }
 const drivePreferenceKey = 'easyshare.drive.preferences.v1'

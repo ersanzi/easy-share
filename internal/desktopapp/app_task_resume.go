@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -93,7 +94,7 @@ func (a *App) uploadResumableFileTracked(core *desktop.Client, client *drive.Cli
 	return true, a.runResumableTask(core.WithAccountToken(token), client, token, session, lease)
 }
 
-// startResumableDownload 始终从零写新临时文件；旧 partial 不冒充可续传区间。
+// startResumableDownload 创建稳定任务，之后只复用同一意图下已核验的下载片段。
 func (a *App) startResumableDownload(space, key, dir, name string) error {
 	return a.startResumableDownloadWithOpen(space, key, dir, name, false)
 }
@@ -170,10 +171,11 @@ func (a *App) startResumableDownloadWithOpen(space, key, dir, name string, openW
 		return err
 	}
 	go func() {
-		if err := a.runResumableTask(core, client, token, session, lease); err != nil {
+		finished, err := a.runResumableTaskResult(core, client, token, session, lease)
+		if err != nil {
 			return
 		}
-		if openWhenReady && a.taskSessionCurrent(session) && a.ctx.Err() == nil && !a.isQuitting() {
+		if openWhenReady && finished.Status == task.StatusCompleted && a.taskSessionCurrent(session) && a.ctx.Err() == nil && !a.isQuitting() {
 			_ = a.OpenFile(target)
 		}
 	}()
@@ -198,10 +200,17 @@ type resumeDrive interface {
 }
 
 func (a *App) runResumableTask(core *desktop.Client, client resumeDrive, token string, session *account.Session, lease task.AttemptLease) error {
+	_, err := a.runResumableTaskResult(core, client, token, session, lease)
+	return err
+}
+
+func (a *App) runResumableTaskResult(core *desktop.Client, client resumeDrive, token string, session *account.Session, lease task.AttemptLease) (task.Task, error) {
 	ctx, cancel := context.WithCancel(a.ctx)
 	defer cancel()
 	var progressMu sync.Mutex
 	var sent int64
+	var restored int64
+	var reported bool
 	var progressErr error
 	done := make(chan struct{})
 	stopped := make(chan struct{})
@@ -238,8 +247,9 @@ func (a *App) runResumableTask(core *desktop.Client, client resumeDrive, token s
 			case <-ticker.C:
 				progressMu.Lock()
 				amount := sent
+				base := restored
 				progressMu.Unlock()
-				err := core.UpdateTaskAttempt(ctx, lease.Task.ID, task.AttemptUpdate{Token: lease.Token, Status: task.StatusRunning, TransferredBytes: amount, Speed: float64(amount) / time.Since(started).Seconds()})
+				err := core.UpdateTaskAttempt(ctx, lease.Task.ID, task.AttemptUpdate{Token: lease.Token, Status: task.StatusRunning, TransferredBytes: amount, Speed: float64(amount-base) / time.Since(started).Seconds()})
 				if err != nil {
 					progressMu.Lock()
 					progressErr = err
@@ -253,6 +263,10 @@ func (a *App) runResumableTask(core *desktop.Client, client resumeDrive, token s
 	report := func(n, total int64) {
 		progressMu.Lock()
 		defer progressMu.Unlock()
+		if !reported && lease.Task.Kind == task.KindCloudDownload && n >= 0 && n <= lease.Task.TotalBytes {
+			// 第一条进度是本地已核验的前缀，不能把复用字节当成这轮网络速度。
+			restored, reported = n, true
+		}
 		if n > sent && n <= lease.Task.TotalBytes {
 			sent = n
 		}
@@ -306,6 +320,12 @@ func (a *App) runResumableTask(core *desktop.Client, client resumeDrive, token s
 		if errors.Is(err, task.ErrTargetChanged) {
 			update.ErrorCode = "TASK_TARGET_CHANGED"
 		}
+		if errors.Is(err, drive.ErrDownloadChanged) {
+			update.ErrorCode = "TASK_REMOTE_CHANGED"
+		}
+		if errors.Is(err, drive.ErrDownloadIntegrity) || errors.Is(err, task.ErrDownloadPartialChanged) {
+			update.ErrorCode = "TASK_DOWNLOAD_INTEGRITY"
+		}
 	}
 	// 完成信息与进度协程串行，避免较晚到达的进度覆盖终态。
 	finishCtx, finishCancel := context.WithTimeout(context.WithoutCancel(a.ctx), 10*time.Second)
@@ -317,16 +337,26 @@ func (a *App) runResumableTask(core *desktop.Client, client resumeDrive, token s
 		releaseCancel()
 	}
 	if finishErr == nil && (finished.Status == task.StatusPaused || finished.Status == task.StatusCancelled) {
-		return nil
+		if finished.Status == task.StatusCancelled && lease.Task.Kind == task.KindCloudDownload {
+			if cleanupErr := task.CleanupDownloadPartial(lease.Task); cleanupErr != nil {
+				log.Printf("清理已取消下载的片段失败（任务 %s）：%v", lease.Task.ID, cleanupErr)
+			}
+		}
+		return finished, nil
 	}
 	if err != nil {
-		return err
+		return finished, err
 	}
 	if finishErr == nil && lease.Task.Kind == task.KindCloudUpload && lease.Task.Resume != nil {
 		// 只有完成回执已落盘才释放宿主管理的正文，普通用户文件不会匹配这个目录。
 		a.cleanupPluginUploadSource(lease.Task.Resume.SourcePath)
 	}
-	return finishErr
+	if finishErr == nil && finished.Status == task.StatusCompleted && lease.Task.Kind == task.KindCloudDownload {
+		if cleanupErr := task.CleanupDownloadPartial(lease.Task); cleanupErr != nil {
+			log.Printf("清理已完成下载的检查点失败（任务 %s）：%v", lease.Task.ID, cleanupErr)
+		}
+	}
+	return finished, finishErr
 }
 
 func (a *App) resumeUpload(ctx context.Context, core *desktop.Client, client resumeDrive, token string, session *account.Session, lease task.AttemptLease, report drive.ProgressFunc) error {

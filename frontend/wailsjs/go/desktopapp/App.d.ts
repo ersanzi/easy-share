@@ -4,8 +4,8 @@ import {account} from '../models';
 import {knowledge} from '../models';
 import {desktopapp} from '../models';
 import {http} from '../models';
-import {cloud} from '../models';
 import {drive} from '../models';
+import {cloud} from '../models';
 import {desktop} from '../models';
 import {fsutil} from '../models';
 import {delivery} from '../models';
@@ -99,6 +99,8 @@ export function CloudDelete(arg1:string):Promise<void>;
 export function CloudDeleteInSpace(arg1:string,arg2:string):Promise<void>;
 
 export function CloudDeleteSelected(arg1:desktopapp.CloudSelectedMutation):Promise<void>;
+
+export function CloudDirectoryPage(arg1:string,arg2:drive.DirectoryQuery):Promise<desktopapp.DriveDirectoryPageVo>;
 
 export function CloudDownload(arg1:string):Promise<void>;
 

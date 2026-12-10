@@ -237,6 +237,17 @@
 .drive-filter-location { color: var(--text); font-size: var(--text-sm); font-weight: 500; white-space: nowrap; }
 .drive-grid-sort { flex: none; max-inline-size: 110px; padding: 5px 6px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--bg); color: var(--muted); font: var(--text-sm) var(--font-ui); cursor: pointer; }
 .cloud-statusbar { display: flex; flex: 0 0 auto; justify-content: space-between; align-items: center; gap: 10px; min-height: 38px; padding: 8px 18px; border-top: 1px solid var(--border); color: var(--muted); font-size: var(--text-xs); }
+/* 目录分页：行数与请求量有界，翻页和历史整理状态常驻在列表下方。 */
+.drive-pagination { display: flex; flex: 1 1 auto; align-items: center; justify-content: space-between; gap: 12px; min-width: 0; color: var(--muted); font-size: var(--text-sm); }
+.drive-page-status { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.drive-page-status small { color: var(--muted); font-size: var(--text-xs); }
+.drive-page-actions { display: flex; flex: 0 0 auto; align-items: center; gap: 6px; }
+.drive-page-actions button { white-space: nowrap; }
+.drive-page-size { flex: 0 0 auto; white-space: nowrap; }
+.move-directory-navigation { display: flex; align-items: center; gap: 12px; padding: 4px 8px; }
+.move-list .move-item { display: flex; justify-content: space-between; align-items: center; }
+.move-dialog > .drive-pagination { flex: 0 0 auto; padding: 8px 16px; border-top: 1px solid var(--border); }
+@container drive-browser (width < 720px) { .cloud-statusbar .drive-pagination { flex-wrap: wrap; gap: 6px; } .cloud-statusbar .drive-page-size { display: none; } }
 .cloud-readonly { margin-inline-start: 10px; color: var(--muted); }
 .collaboration-workspace > .cloud-browser { padding-bottom: 0; }
 .collaboration-workspace .cloud-batch-bar { flex: 0 0 auto; flex-wrap: wrap; min-height: 46px; margin: 0; padding: 0 18px 12px; background: transparent; border: 0; }

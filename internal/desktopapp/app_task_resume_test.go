@@ -186,8 +186,10 @@ func TestAppResumeDownloadCompleteAndFailureBoundaries(t *testing.T) {
 				}
 			}
 			matches, _ := filepath.Glob(filepath.Join(filepath.Dir(target), ".easyshare-download-*.part"))
-			if len(matches) != 0 {
-				t.Fatalf("失败partial未清理: %v", matches)
+			// 第三轮保留已登记任务的检查点；校验失败、未开始和已落位的正文不留 partial。
+			wantPartial := scenario == "short" || scenario == "long" || scenario == "switch-read" || scenario == "revoked-final" || scenario == "download-revoked" || scenario == "changed-final-version"
+			if (len(matches) == 1) != wantPartial || len(matches) > 1 {
+				t.Fatalf("检查点保留边界不符: %v", matches)
 			}
 		})
 	}

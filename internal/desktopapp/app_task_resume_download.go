@@ -4,12 +4,9 @@ package desktopapp
 
 import (
 	"context"
-	"crypto/md5"
-	"encoding/hex"
+	"errors"
 	"fmt"
-	"io"
-	"os"
-	"path/filepath"
+	"net/http"
 	"strings"
 
 	"easyshare/internal/account"
@@ -20,21 +17,20 @@ import (
 
 func (a *App) resumeDownload(ctx context.Context, core *desktop.Client, client resumeDrive, token string, session *account.Session, lease task.AttemptLease, report drive.ProgressFunc) error {
 	intent := lease.Task.Resume
-	objects, err := client.Objects(ctx, token, intent.Space)
-	if err != nil {
+	if err := checkDownloadRemote(ctx, client, token, intent); err != nil {
 		return err
 	}
-	remote, err := resumeRemote(objects, intent.ObjectKey)
-	if err != nil {
-		return err
-	}
-	if remote != intent.Remote {
-		return fmt.Errorf("云端文件已变化，请重新发起下载")
-	}
-	// 上轮落位后回执丢失，只在目标整文件摘要与原意图相同时认作完成。
-	if lease.Task.Attempt > 1 && intent.Remote.MD5 != "" {
-		fp, fpErr := task.Fingerprint(ctx, intent.TargetPath)
-		if fpErr == nil && fp.Exists && fp.Size == intent.Remote.Size && strings.EqualFold(fp.MD5, intent.Remote.MD5) {
+	// 落位后回执丢失，用完整检查点恢复；没有旧检查点时仍兼容整文件 MD5 判据。
+	if lease.Task.Attempt > 1 {
+		committed, err := task.DownloadCommitted(ctx, lease.Task)
+		if err != nil {
+			return err
+		}
+		if !committed && intent.Remote.MD5 != "" {
+			fp, fpErr := task.Fingerprint(ctx, intent.TargetPath)
+			committed = fpErr == nil && fp.Exists && fp.Size == intent.Remote.Size && strings.EqualFold(fp.MD5, intent.Remote.MD5)
+		}
+		if committed {
 			if _, err = client.PresignGet(ctx, token, intent.Space, intent.ObjectKey); err != nil {
 				return err
 			}
@@ -47,83 +43,43 @@ func (a *App) resumeDownload(ctx context.Context, core *desktop.Client, client r
 			return nil
 		}
 	}
-	if err = intent.CheckLocal(ctx, task.KindCloudDownload); err != nil {
+	if err := intent.CheckLocal(ctx, task.KindCloudDownload); err != nil {
 		return err
 	}
-	body, size, err := client.Open(ctx, token, intent.Space, intent.ObjectKey)
+	partial, err := task.OpenDownloadPartial(ctx, lease.Task)
 	if err != nil {
 		return err
 	}
-	defer body.Close()
-	if size >= 0 && size != intent.Remote.Size {
-		return fmt.Errorf("下载内容长度与云端记录不一致")
-	}
-	if !a.taskSessionCurrent(session) {
-		return staleProfileError()
-	}
-	temp, err := os.CreateTemp(filepath.Dir(intent.TargetPath), ".easyshare-download-*.part")
-	if err != nil {
-		return err
-	}
-	tempPath := temp.Name()
-	// 不保留可被误用的 partial；进程崩溃留下的旧文件不会被读取，新尝试明确从零开始。
-	defer func() { temp.Close(); os.Remove(tempPath) }()
-	hash := md5.New()
-	written := int64(0)
-	buffer := make([]byte, 256*1024)
-	for {
-		if err = ctx.Err(); err != nil {
-			return err
-		}
-		n, readErr := body.Read(buffer)
+	defer partial.Close()
+	current := func() error {
 		if !a.taskSessionCurrent(session) {
 			return staleProfileError()
 		}
-		if n > 0 {
-			if written+int64(n) > intent.Remote.Size {
-				return fmt.Errorf("下载内容超过预期长度")
-			}
-			count, writeErr := temp.Write(buffer[:n])
-			if writeErr != nil {
-				return writeErr
-			}
-			if count != n {
-				return io.ErrShortWrite
-			}
-			hash.Write(buffer[:n])
-			written += int64(n)
-			report(written, intent.Remote.Size)
+		return ctx.Err()
+	}
+	open := func(ctx context.Context, offset int64, etag string) (*http.Response, error) {
+		if ranged, ok := client.(interface {
+			OpenDownload(context.Context, string, string, string, int64, string) (*http.Response, error)
+		}); ok {
+			return ranged.OpenDownload(ctx, token, intent.Space, intent.ObjectKey, offset, etag)
 		}
-		if readErr == io.EOF {
-			break
+		// 兼容旧执行器接口，完整读取仍必须核验前缀，不能直接追加 200 正文。
+		body, size, err := client.Open(ctx, token, intent.Space, intent.ObjectKey)
+		if err != nil {
+			return nil, err
 		}
-		if readErr != nil {
-			return fmt.Errorf("下载中断：%w", readErr)
+		return &http.Response{StatusCode: http.StatusOK, ContentLength: size, Body: body, Header: make(http.Header)}, nil
+	}
+	if err = drive.DownloadToPartial(ctx, partial, intent.Remote.MD5, open, current, report); err != nil {
+		if errors.Is(err, drive.ErrDownloadIntegrity) || errors.Is(err, task.ErrDownloadPartialChanged) {
+			partial.Close()
+			_ = task.CleanupDownloadPartial(lease.Task)
 		}
-	}
-	if written != intent.Remote.Size {
-		return fmt.Errorf("下载内容不完整：收到 %d，预期 %d", written, intent.Remote.Size)
-	}
-	if intent.Remote.MD5 != "" && !strings.EqualFold(hex.EncodeToString(hash.Sum(nil)), intent.Remote.MD5) {
-		return fmt.Errorf("下载内容校验失败")
-	}
-	if err = temp.Sync(); err != nil {
-		return err
-	}
-	if err = temp.Close(); err != nil {
 		return err
 	}
 	// 重新读取版本和有效空间权限，避免旧预签名地址越过本次撤权或版本变化落盘。
-	objects, err = client.Objects(ctx, token, intent.Space)
-	if err != nil {
+	if err = checkDownloadRemote(ctx, client, token, intent); err != nil {
 		return err
-	}
-	remote, err = resumeRemote(objects, intent.ObjectKey)
-	if err != nil {
-		return err
-	}
-	if remote != intent.Remote {
-		return fmt.Errorf("下载期间云端文件已变化")
 	}
 	// 可列出(read)不等于可下载(download)，最终落位再次走原件授权闸。
 	if _, err = client.PresignGet(ctx, token, intent.Space, intent.ObjectKey); err != nil {
@@ -143,6 +99,20 @@ func (a *App) resumeDownload(ctx context.Context, core *desktop.Client, client r
 	if session == nil || a.accountSession != session {
 		return staleProfileError()
 	}
-	// 同目录原子替换，不先删除原件；替换失败时原文件仍完整保留。
-	return os.Rename(tempPath, intent.TargetPath)
+	return partial.Commit()
+}
+
+func checkDownloadRemote(ctx context.Context, client resumeDrive, token string, intent *task.ResumeIntent) error {
+	objects, err := client.Objects(ctx, token, intent.Space)
+	if err != nil {
+		return err
+	}
+	remote, err := resumeRemote(objects, intent.ObjectKey)
+	if err != nil {
+		return err
+	}
+	if remote != intent.Remote {
+		return fmt.Errorf("云端文件身份或版本已变化：%w", drive.ErrDownloadChanged)
+	}
+	return nil
 }

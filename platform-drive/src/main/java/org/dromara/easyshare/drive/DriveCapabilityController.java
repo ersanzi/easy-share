@@ -13,11 +13,16 @@ import org.springframework.web.bind.annotation.RestController;
 public class DriveCapabilityController {
     @GetMapping("/capabilities")
     public R<Capabilities> capabilities() {
-        return R.ok(new Capabilities(true, 1, true, true, true, true));
+        return R.ok(new Capabilities(true, 1, true, true, true, true, true));
     }
 
     public record Capabilities(boolean persistentDirectories, int protocolVersion,
                                boolean recycleSnapshots, boolean recycleBatches,
-                               boolean recycleOperations, boolean uploadCommitVerification) {
+                               boolean recycleOperations, boolean uploadCommitVerification, boolean pagedDirectoryListing) {
+        /** 旧构造器不声明分页能力，保持已有调用及协议用例兼容。 */
+        public Capabilities(boolean persistentDirectories, int protocolVersion, boolean recycleSnapshots,
+                            boolean recycleBatches, boolean recycleOperations, boolean uploadCommitVerification) {
+            this(persistentDirectories, protocolVersion, recycleSnapshots, recycleBatches, recycleOperations, uploadCommitVerification, false);
+        }
     }
 }

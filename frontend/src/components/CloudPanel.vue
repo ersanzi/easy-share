@@ -5,12 +5,14 @@ import type { CloudFile, CloudPreview as CloudPreviewData, ShareLink, VersionEnt
 import CollaborationMembersDialog from './CollaborationMembersDialog.vue'
 import DriveMenu from './DriveMenu.vue'
 import DriveBatchResults from './DriveBatchResults.vue'
+import DrivePagination from './DrivePagination.vue'
 import FileMemberEditor from './FileMemberEditor.vue'
 import { spaceSelector, spaceTypeLabel } from '../types/core'
 import CloudPreviewView from './CloudPreview.vue'
 import RecyclePanel from './RecyclePanel.vue'
-import { buildDriveView, relativeDir } from '../utils/driveFolder'
+import { breadcrumbsFor, relativeDir } from '../utils/driveFolder'
 import type { DriveSortDir, DriveSortKey } from '../utils/driveFolder'
+import { useDriveDirectoryPages } from '../composables/useEasyShare'
 import { core } from '../services/core'
 import { EventsOn } from '../../wailsjs/runtime/runtime'
 
@@ -34,7 +36,7 @@ const canManageSpace = computed(() => !!activeSpace.value && ['department', 'tea
 const managingSpace = ref<Space | null>(null)
 const fileMembersOpen = ref(false)
 const fileMembersBusy = ref(false)
-let spaceGeneration = 0, starsRequest = 0, recentRequest = 0
+let spaceGeneration = 0
 const currentSpaceRequest = (generation: number) => !disposed && generation === spaceGeneration
 const roleRank = (file: CloudFile) => personalSelected.value ? 4 : ({ manage: 4, edit: 3, download: 2, read: 1 }[file.effectiveRole ?? 'read'] ?? 0)
 const canDownload = (file: CloudFile) => spaceAccessible.value && roleRank(file) >= 2
@@ -53,11 +55,7 @@ const spaceApi = {
   restoreVersion: (key: string, version: number) => personalSelected.value ? core.cloudRestoreVersion(key, version) : core.cloudRestoreVersionInSpace(selectedSpace.value, key, version),
 }
 
-const files = ref<CloudFile[]>([])
-const loading = ref(false)
-const filesError = ref('')
 let disposed = false
-let filesRequest = 0
 let previewRequest = 0
 let versionsRequest = 0
 let sharesRequest = 0
@@ -133,37 +131,27 @@ const canGoBack = computed(() => directoryCursor.value > 0)
 const canGoForward = computed(() => directoryCursor.value < directoryHistory.value.length - 1)
 const searchQuery = ref('')
 const onlyRecent = ref(false)
-const recentKeys = ref<string[]>([])
+const onlyStarred = ref(false)
+const starredKeys = ref<Set<string>>(new Set())
 const sortKey = ref<DriveSortKey>('lastModified')
 const sortDir = ref<DriveSortDir>('desc')
 
-const view = computed(() =>
-  buildDriveView(files.value, {
-    path: onlyRecent.value || onlyStarred.value ? '' : currentPath.value,
-    query: searchQuery.value,
-    flat: onlyRecent.value || onlyStarred.value,
-    sortKey: sortKey.value,
-    sortDir: sortDir.value,
-  }),
-)
-
-const loadFiles = async () => {
-  if (disposed) return
-  const request = ++filesRequest
-  if (!spaceAccessible.value) { files.value = []; loading.value = false; filesError.value = props.spacesError || '此空间暂不可用，请选择可访问的空间或刷新重试'; return }
-  loading.value = true
-  filesError.value = ''
-  try {
-    const result = await core.cloudListInSpace(selectedSpace.value)
-    if (!disposed && request === filesRequest) files.value = result
-  } catch (e) {
-    if (disposed || request !== filesRequest) return
-    files.value = []; selectedFile.value = null; checkedKeys.value = new Set()
-    filesError.value = e instanceof Error ? e.message : '文件列表加载失败，请重试'
-  } finally {
-    if (!disposed && request === filesRequest) loading.value = false
-  }
-}
+const directoryIdentity = computed(() => `${props.user?.userId ?? ''}:${activeSpace.value?.permission ?? ''}`)
+const directoryPager = useDriveDirectoryPages(computed(() => spaceAccessible.value ? {
+  identity: directoryIdentity.value, space: selectedSpace.value,
+  query: { directory: currentPath.value, query: searchQuery.value, sort: sortKey.value, direction: sortDir.value,
+    filter: onlyStarred.value ? 'starred' as const : onlyRecent.value ? 'recent' as const : 'all' as const,
+    kind: 'all' as const, cursor: '', limit: 100 },
+} : null))
+const { files, loading, error: filesError } = directoryPager
+// 服务端已完成全局筛选和排序；客户端不把当前页重新排序或当成完整空间。
+const view = computed(() => ({
+  breadcrumbs: breadcrumbsFor(currentPath.value), searching: searchQuery.value.trim().length > 0,
+  folders: files.value.filter(file => file.key.endsWith('/')).map(file => ({ name: file.name, path: file.key.replace(/\/+$/, '') })),
+  files: files.value.filter(file => !file.key.endsWith('/')),
+}))
+const loadFiles = () => directoryPager.refresh()
+watch(() => directoryPager.page.value?.starredPaths, paths => { starredKeys.value = new Set(paths ?? []) })
 
 const formatSize = (value: number) => value < 1024
   ? `${value} B`
@@ -291,27 +279,13 @@ const commitRename = async () => {
 const moveOpen = ref(false)
 const moveTarget = ref('')
 
-const allDirs = computed(() => {
-  const set = new Set<string>()
-  for (const f of files.value) {
-    const parts = f.key.split('/')
-    parts.pop() // 末段是文件名
-    let acc = ''
-    for (const part of parts) {
-      if (!part) continue
-      acc = acc ? `${acc}/${part}` : part
-      set.add(acc)
-    }
-  }
-  return [...set].sort((a, b) => a.localeCompare(b, 'zh-Hans-CN'))
-})
-
-// 平铺 + 缩进，比可折叠树少一次点击；目录多时靠滚动
-const dirOptions = computed(() => allDirs.value.map(path => ({
-  path,
-  name: path.split('/').pop() ?? path,
-  depth: path.split('/').length - 1,
-})))
+const movePager = useDriveDirectoryPages(computed(() => moveOpen.value && spaceAccessible.value ? {
+  identity: directoryIdentity.value, space: selectedSpace.value,
+  query: { directory: moveTarget.value, query: '', sort: 'name' as const, direction: 'asc' as const,
+    filter: 'all' as const, kind: 'directories' as const, cursor: '', limit: 100 },
+} : null))
+const moveFolders = computed(() => movePager.files.value.map(file => ({ name: file.name, path: file.key.replace(/\/+$/, '') })))
+const moveParent = () => { const slash = moveTarget.value.lastIndexOf('/'); moveTarget.value = slash < 0 ? '' : moveTarget.value.slice(0, slash) }
 
 // 文件所在目录：从 key 推导，而不是用当前浏览路径。
 // 搜索结果里的文件可能在子目录，用面包屑会把「位置」指错，
@@ -366,20 +340,15 @@ const commitMkdir = async () => {
   }
 }
 
-// 删除文件夹：连同子树一起删（后端 recursive 语义）。
-// 确认框与真删在 App.vue，这里只把「里面有多少个文件、几个子文件夹」报给它——
-// 不报数量的确认框等于让用户猜自己删了什么。目录标记也在这份清单里
-// （cloudList 带目录），要按尾斜杠分开数，否则子文件夹会被说成文件。
+// 当前页不包含完整子树，删除确认不能用本页条目推断「空文件夹」或子项数量。
 const requestDeleteFolder = (folder: { path: string }) => {
   const prefix = `${folder.path}/`
   if (batchBusy.value) return
   const directory = files.value.find(file => file.key === prefix)
   if (!directory) { showNotice('无法确认文件夹信息，请刷新后重新选择'); return }
+  if (!/^[1-9]\d*$/.test(String(directory.fileId))) { showNotice('请进入文件夹处理其中的文件'); return }
   if (!canDelete(directory)) { showNotice('没有管理此文件夹的权限'); return }
-  // 排除自身标记：「photos/」也满足 startsWith('photos/')，不去掉会把子文件夹多数一个
-  const under = files.value.filter(f => f.key.startsWith(prefix) && f.key !== prefix)
-  const subDirs = under.filter(f => f.key.endsWith('/')).length
-  emit('delete', prefix, under.length - subDirs, subDirs, { ...directory })
+  emit('delete', prefix, undefined, undefined, { ...directory })
 }
 
 const requestDeleteFile = (file: CloudFile) => {
@@ -448,28 +417,13 @@ const doBatchDelete = () => {
 // ─── 星标 ───
 // 星标挂在「用户 × 路径」上（控制面 es_file_mark），不跟 fileId 走：
 // 同名文件删掉重建会换 fileId，但用户认知里星标的还是那个位置。
-const starredKeys = ref<Set<string>>(new Set())
-const onlyStarred = ref(false)
 const starBusy = ref<Set<string>>(new Set())
-
-const loadStars = async () => {
-  if (!spaceAccessible.value) return
-  const request = ++starsRequest
-  try {
-    const paths = await spaceApi.stars()
-    if (!disposed && request === starsRequest) starredKeys.value = new Set(paths)
-  } catch {
-    // 星标拉不到不该拖垮主列表：降级为空集合，星标功能暂时不可见
-    if (!disposed && request === starsRequest) starredKeys.value = new Set()
-  }
-}
 
 const isStarred = (key: string) => starredKeys.value.has(key)
 
 const toggleStar = async (file: CloudFile) => {
   if (!spaceAccessible.value || starBusy.value.has(file.key)) return
   const generation = spaceGeneration
-  ++starsRequest
   starBusy.value = new Set([...starBusy.value, file.key])
   const next = !isStarred(file.key)
   // 先改本地再发请求：星星是即时反馈，等一个往返会让点击显得迟钝
@@ -479,6 +433,7 @@ const toggleStar = async (file: CloudFile) => {
   starredKeys.value = optimistic
   try {
     await spaceApi.star(file.key, next)
+    if (currentSpaceRequest(generation) && onlyStarred.value) await loadFiles()
   } catch {
     if (!currentSpaceRequest(generation)) return
     // 写失败就回滚，不能让界面停在一个没存下来的状态
@@ -493,8 +448,7 @@ const toggleStar = async (file: CloudFile) => {
 }
 
 // 「只看星标」时文件夹一并隐藏：文件夹没有星标概念，留着会让筛选结果自相矛盾
-const displayedFiles = computed(() =>
-  onlyStarred.value ? view.value.files.filter(f => isStarred(f.key)) : onlyRecent.value ? view.value.files.filter(f => recentKeys.value.includes(f.key)) : view.value.files)
+const displayedFiles = computed(() => view.value.files)
 const displayedFolders = computed(() => (onlyStarred.value || onlyRecent.value ? [] : view.value.folders))
 const visibleCount = computed(() => displayedFolders.value.length + displayedFiles.value.length)
 const visibleSize = computed(() => displayedFiles.value.reduce((total, file) => total + file.size, 0))
@@ -505,20 +459,12 @@ watch(displayedFiles, list => {
   checkedKeys.value = new Set([...checkedKeys.value].filter(key => keys.has(key)))
   if (selectedFile.value) selectedFile.value = list.find(file => file.key === selectedFile.value?.key) ?? null
 })
-const loadRecents = async () => {
-  const request = ++recentRequest
-  try {
-    const paths = await (personalSelected.value ? core.cloudRecents(50) : core.cloudRecentsInSpace(selectedSpace.value, 50))
-    if (!disposed && request === recentRequest) recentKeys.value = paths ?? []
-  } catch (e) { if (!disposed && request === recentRequest) showNotice(e instanceof Error ? e.message : '最近访问读取失败') }
-}
 const setFileFilter = (filter: 'all' | 'recent' | 'starred') => {
   // 空间级快捷入口明确落在根目录，上传目标不会暗中指向之前浏览的子目录。
   if (filter !== 'all') enterFolder('')
   onlyStarred.value = filter === 'starred'
   onlyRecent.value = filter === 'recent'
   clearChecked(); closeDetail(); searchQuery.value = ''
-  if (onlyRecent.value) void loadRecents()
 }
 const canBatchEdit = computed(() => [...checkedKeys.value].every(key => { const file = files.value.find(file => file.key === key); return !!file && canEdit(file) }))
 const canBatchDelete = computed(() => [...checkedKeys.value].every(key => { const file = files.value.find(file => file.key === key); return !!file && canDelete(file) }))
@@ -764,7 +710,7 @@ const onGlobalKeydown = (event: KeyboardEvent) => {
 }
 
 const commitMove = () => {
-  if (batchBusy.value) return
+  if (batchBusy.value || movePager.loading.value || movePager.error.value) return
   const keys = moveMode.value === 'batch'
     ? [...checkedKeys.value]
     : (selectedFile.value ? [selectedFile.value.key] : [])
@@ -1016,25 +962,28 @@ const setSortOption = (event: Event) => {
 
 watch(currentPath, value => emit('directoryChange', value))
 watch(() => `${props.user?.userId ?? ''}:${selectedSpace.value}:${spaceAccessible.value}:${activeSpace.value?.permission ?? ''}`, () => {
-  ++spaceGeneration; ++filesRequest; ++previewRequest; ++versionsRequest; ++starsRequest; ++usageRequest; ++recentRequest
-  files.value = []; currentPath.value = ''; searchQuery.value = ''; selectedFile.value = null; checkedKeys.value = new Set(); starredKeys.value = new Set(); recentKeys.value = []; onlyStarred.value = false; onlyRecent.value = false
+  ++spaceGeneration; ++previewRequest; ++versionsRequest; ++usageRequest
+  files.value = []; currentPath.value = ''; searchQuery.value = ''; selectedFile.value = null; checkedKeys.value = new Set(); starredKeys.value = new Set(); onlyStarred.value = false; onlyRecent.value = false
   directoryHistory.value = ['']; directoryCursor.value = 0
   closeCtxMenu(); previewOpen.value = false; previewData.value = null; versionsOpen.value = false; recycleOpen.value = false; sharesOpen.value = false
   mkdirOpen.value = false; moveOpen.value = false; batchConfirmOpen.value = false; renaming.value = false; fileMembersOpen.value = false; fileMembersBusy.value = false
   managingSpace.value = null; cfapiPath.value = ''; notice.value = ''; shareUrl.value = ''; shareId.value = ''; spaceUsage.value = null
   renameBusy.value = false; mkdirBusy.value = false; knowledgeBusy.value = false; starBusy.value = new Set()
   emit('directoryChange', '')
-  if (spaceAccessible.value) { void loadFiles(); void loadStars(); void loadSpaceUsage(); void loadCfapiPath() }
+  if (spaceAccessible.value) { void loadSpaceUsage(); void loadCfapiPath() }
   else { loading.value = false; filesError.value = props.spacesError || '当前空间访问权限已变更，请选择其它空间或刷新重试' }
 })
 
 let stopCloudChanged: (() => void) | undefined
+let cloudRefreshTimer: ReturnType<typeof setTimeout> | undefined
 onMounted(() => {
-  stopCloudChanged = EventsOn('cloud:changed', () => { void loadFiles(); void loadSpaceUsage() })
-  loadFiles()
+  stopCloudChanged = EventsOn('cloud:changed', () => {
+    const generation = spaceGeneration
+    clearTimeout(cloudRefreshTimer)
+    cloudRefreshTimer = setTimeout(() => { if (currentSpaceRequest(generation)) { void loadFiles(); void loadSpaceUsage() } }, 150)
+  })
   loadCfapiPath()
   loadSpaceUsage()
-  loadStars()
   emit('directoryChange', '')
   document.addEventListener('keydown', onGlobalKeydown)
   document.addEventListener('click', closeCtxMenu)
@@ -1046,6 +995,7 @@ onBeforeUnmount(() => {
   disposed = true
   ++previewRequest
   window.clearTimeout(noticeTimer)
+  clearTimeout(cloudRefreshTimer)
   stopCloudChanged?.()
   document.removeEventListener('keydown', onGlobalKeydown)
   document.removeEventListener('click', closeCtxMenu)
@@ -1169,7 +1119,7 @@ defineExpose({ refresh: loadFiles, openRecycle: () => { if (spaceAccessible.valu
       </div>
 
       <div v-if="loading" class="empty-state compact-empty">
-        <strong>加载中…</strong>
+        <strong>{{ directoryPager.indexing.value ? '正在整理历史文件…' : '正在读取文件…' }}</strong>
       </div>
 
       <div v-else-if="filesError" class="empty-state compact-empty" role="alert">
@@ -1207,7 +1157,7 @@ defineExpose({ refresh: loadFiles, openRecycle: () => { if (spaceAccessible.valu
             <button class="file-more-button" type="button" :aria-label="'更多操作：' + file.name" @click.stop="openFileMenu($event, file)"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg></button>
           </li>
         </ul>
-        <div class="cloud-list-end">{{ view.searching ? '搜索完毕' : '已显示全部文件' }}</div>
+        <div class="cloud-list-end">{{ directoryPager.hasMore.value ? '本页已显示，继续翻页查看更多' : '已到最后一页' }}</div>
       </div>
       <div v-else class="collaboration-file-scroll" tabindex="0" role="region" :aria-label="spaceTitle + '文件列表'">
         <table class="collaboration-file-table">
@@ -1241,7 +1191,7 @@ defineExpose({ refresh: loadFiles, openRecycle: () => { if (spaceAccessible.valu
             </tr>
           </tbody>
         </table>
-        <div class="cloud-list-end">{{ view.searching ? '搜索完毕' : '已显示全部文件' }}</div>
+        <div class="cloud-list-end">{{ directoryPager.hasMore.value ? '本页已显示，继续翻页查看更多' : '已到最后一页' }}</div>
       </div>
       <Transition v-bind="presenceMotion" name="es-disclosure">
       <div v-if="shareUrl" class="share-bar">
@@ -1252,7 +1202,11 @@ defineExpose({ refresh: loadFiles, openRecycle: () => { if (spaceAccessible.valu
       </div>
       </Transition>
       <footer class="cloud-statusbar">
-        <span role="status">{{ loading ? '正在读取文件…' : filesError ? '文件未能读取' : visibleCount + ' 项' }}<template v-if="!loading && !filesError && visibleSize">，{{ formatSize(visibleSize) }}</template><span v-if="activeSpace && !canWrite && activeSpace.quotaBytes !== 0" class="cloud-readonly">只读</span></span>
+        <DrivePagination :page="directoryPager.pageNumber.value" :count="visibleCount" :loading="loading" :indexing="directoryPager.indexing.value"
+          :failed="!!filesError"
+          :previous="directoryPager.canPrevious.value" :next="directoryPager.hasMore.value" :legacy="directoryPager.page.value?.legacy" :notice="directoryPager.notice.value"
+          @first="loadFiles" @previous="directoryPager.previous" @next="directoryPager.next" />
+        <span v-if="visibleSize" class="drive-page-size">本页 {{ formatSize(visibleSize) }}<span v-if="activeSpace && !canWrite && activeSpace.quotaBytes !== 0" class="cloud-readonly">只读</span></span>
         <div v-if="spaceUsage" class="cloud-usage" :title="usageLabel"><span class="usage-text">{{ usageLabel }}</span><span v-if="usagePercent !== null" class="usage-bar"><i :style="{ transform: `scaleX(${Math.max(0, usagePercent) / 100})` }" :class="{ warn: usagePercent >= 90 }"></i></span></div>
       </footer>
     </template>
@@ -1456,30 +1410,23 @@ defineExpose({ refresh: loadFiles, openRecycle: () => { if (spaceAccessible.valu
       </div>
 
       <div class="move-list">
-        <button
-          class="move-item"
-          type="button"
-          :class="{ on: moveTarget === '' }"
-          @click="moveTarget = ''"
-        >根目录</button>
-        <button
-          v-for="dir in dirOptions"
-          :key="dir.path"
-          class="move-item"
-          type="button"
-          :class="{ on: moveTarget === dir.path }"
-          :style="{ paddingLeft: `${12 + dir.depth * 14}px` }"
-          @click="moveTarget = dir.path"
-        >{{ dir.name }}</button>
+        <div class="move-directory-navigation"><button class="text-button" type="button" :disabled="!moveTarget" @click="moveTarget = ''">根目录</button><button class="text-button" type="button" :disabled="!moveTarget" @click="moveParent">上一级</button></div>
+        <p v-if="movePager.loading.value" class="setting-hint">{{ movePager.indexing.value ? '正在整理历史文件…' : '正在读取文件夹…' }}</p>
+        <div v-else-if="movePager.error.value" class="setting-hint" role="alert">{{ movePager.error.value }}<button class="text-button" type="button" @click="movePager.refresh">重试</button></div>
+        <p v-else-if="!moveFolders.length" class="setting-hint">这里没有子文件夹，可以选择当前目录。</p>
+        <button v-for="dir in moveFolders" :key="dir.path" class="move-item" type="button" @click="moveTarget = dir.path">{{ dir.name }}<span aria-hidden="true">›</span></button>
       </div>
-
+      <DrivePagination :page="movePager.pageNumber.value" :count="moveFolders.length" :loading="movePager.loading.value" :indexing="movePager.indexing.value"
+        :failed="!!movePager.error.value"
+        :previous="movePager.canPrevious.value" :next="movePager.hasMore.value" :legacy="movePager.page.value?.legacy"
+        @first="movePager.refresh" @previous="movePager.previous" @next="movePager.next" />
 
       <footer class="move-foot">
         <button class="secondary-button compact" type="button" @click="moveOpen = false">取消</button>
         <button
           class="primary-button compact"
           type="button"
-          :disabled="batchBusy || (moveMode === 'single' && moveTarget === detailDir)"
+          :disabled="batchBusy || movePager.loading.value || !!movePager.error.value || (moveMode === 'single' && moveTarget === detailDir)"
           @click="commitMove"
         >{{ moveMode === 'single' && moveTarget === detailDir ? '已在目标目录' : '移动到这里' }}</button>
       </footer>

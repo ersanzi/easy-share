@@ -63,6 +63,39 @@ type transferTarget struct {
 	lan bool
 }
 
+// 内网正文断流也要暂避故障路由；主动暂停或账号切换不算链路故障。
+type lanDownloadBody struct {
+	io.ReadCloser
+	ctx      context.Context
+	fail     func()
+	expected int64
+	read     int64
+	once     sync.Once
+}
+
+func (b *lanDownloadBody) Read(buffer []byte) (int, error) {
+	n, err := b.ReadCloser.Read(buffer)
+	b.read += int64(n)
+	broken := err != nil && err != io.EOF || err == io.EOF && b.expected >= 0 && b.read < b.expected
+	if broken {
+		b.readFailed()
+	}
+	return n, err
+}
+
+func (b *lanDownloadBody) readFailed() {
+	if b.ctx.Err() == nil || errors.Is(context.Cause(b.ctx), io.ErrNoProgress) {
+		b.once.Do(b.fail)
+	}
+}
+
+// ReportReadFailure 由知道对象总长的调用方补报提前 EOF，兼容没有 Content-Length 的正文。
+func ReportReadFailure(body io.ReadCloser) {
+	if lan, ok := body.(*lanDownloadBody); ok {
+		lan.readFailed()
+	}
+}
+
 // 停止旧请求的读取后才能重建同一正文；避免早到的错误回执与 Seek 重放并发。
 type transferRequestBody struct {
 	sync.Mutex
@@ -280,6 +313,11 @@ func (c *Client) doTransfer(req *http.Request, target transferTarget, fallback b
 
 // Open 直接取正文；内网失败只回退同一签名对象，不重新调用授权或创建任务。
 func (c *Client) Open(ctx context.Context, data Ticket, byteRange string) (*http.Response, error) {
+	return c.OpenConditional(ctx, data, byteRange, "")
+}
+
+// OpenConditional 在所有同对象路由上保留 Range 与正文验证器，回退不能解除续传条件。
+func (c *Client) OpenConditional(ctx context.Context, data Ticket, byteRange, etag string) (*http.Response, error) {
 	for index, target := range c.transferTargets(data) {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -291,11 +329,15 @@ func (c *Client) Open(ctx context.Context, data Ticket, byteRange string) (*http
 		if byteRange != "" {
 			req.Header.Set("Range", byteRange)
 		}
+		if etag != "" {
+			req.Header.Set("If-Match", etag)
+		}
 		resp, err := c.doTransfer(req, target, index > 0)
 		if !target.lan {
 			return resp, err
 		}
 		if err == nil && (resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusPartialContent) {
+			resp.Body = &lanDownloadBody{ReadCloser: resp.Body, ctx: ctx, expected: resp.ContentLength, fail: func() { c.deferLAN(data) }}
 			return resp, nil
 		}
 		if resp != nil {

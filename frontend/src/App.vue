@@ -322,7 +322,9 @@ const handleCloudDelete = async (key: string, subCount?: number, subDirCount?: n
     message: isDir
       ? inner
         ? `确定删除文件夹「${name}」${inner}？整个文件夹及内容会进入回收站，可整批还原，保留 ${RECYCLE_RETENTION_DAYS} 天。`
-        : `确定删除空文件夹「${name}」？删除后可在回收站还原，保留 ${RECYCLE_RETENTION_DAYS} 天。`
+        : subCount === 0 && subDirCount === 0
+          ? `确定删除空文件夹「${name}」？删除后可在回收站还原，保留 ${RECYCLE_RETENTION_DAYS} 天。`
+          : `确定删除文件夹「${name}」及其中全部内容？整个文件夹及内容会进入回收站，可整批还原，保留 ${RECYCLE_RETENTION_DAYS} 天。`
       : `确定删除「${name}」？删除后可在回收站还原，回收站保留 ${RECYCLE_RETENTION_DAYS} 天。`,
     confirmText: '删除',
     danger: true,

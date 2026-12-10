@@ -123,6 +123,9 @@ type Client struct {
 	// 默认 false：不增加旧服务端/旧测试的请求，也不逐次 GET capabilities。
 	VerifyUploadCommit bool
 
+	// PagedDirectoryListing 来自已认证能力协商；旧控制面只走明确的兼容分页。
+	PagedDirectoryListing bool
+
 	// OnTransfer 是可选诊断回调，构造后、传输开始前设置；不包含签名 URL。
 	OnTransfer func(TransferRoute)
 }

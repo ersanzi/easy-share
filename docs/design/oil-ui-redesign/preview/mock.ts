@@ -171,6 +171,40 @@ if (storedCompanyDemo) {
 }
 const persistCompanyDemo = () => localStorage.setItem('company-demo', JSON.stringify({ spaces: demoSpaces, files: demoFiles, members: demoMembers, stars: demoStars, recycle: demoRecycle, nextId: String(demoFileId) }))
 const clone = <T>(value: T): T => structuredClone(value)
+// 可重复的大目录界面夹具；仅供本机预览，不是服务端性能结果。
+const largeDirectoryCount = Math.min(20000, Math.max(0, Number(new URLSearchParams(location.search).get('large')) || 0))
+if (largeDirectoryCount) {
+  demoFiles.personal = [...demoFiles.personal, demoFile('大目录/', 0, 0), ...Array.from({ length: largeDirectoryCount }, (_, index) =>
+    demoFile(`大目录/文件_${String(index + 1).padStart(5, '0')}.txt`, index % 50 + 1024, index % 50))]
+}
+const demoDirectoryPage = (space: string, query: any) => {
+  const prefix = query.directory ? query.directory + '/' : ''
+  const keyword = (query.query || '').trim().toLowerCase()
+  const flat = query.filter !== 'all'
+  const folders = new Map<string, any>()
+  const files: any[] = []
+  const stars = demoStars[space] ?? []
+  const recent = demoRecents[space] ?? []
+  const rows = demoFiles[space] ?? []
+  for (const file of rows) {
+    if (flat && (query.filter === 'starred' ? !stars.includes(file.key) : !recent.includes(file.key))) continue
+    if (!flat && !file.key.startsWith(prefix)) continue
+    const rest = file.key.slice(flat ? 0 : prefix.length)
+    if (!flat && !keyword && (file.key.endsWith('/') || rest.includes('/'))) {
+      const first = rest.split('/')[0]
+      if (first) { const key = prefix + first + '/'; folders.set(key, rows.find(row => row.key === key) ?? { ...file, key, name:first, fileId:'0' }) }
+    } else if (!file.key.endsWith('/') && file.name.toLowerCase().includes(keyword)) files.push(file)
+  }
+  const sign = query.direction === 'asc' ? 1 : -1
+  files.sort((a, b) => {
+    const order = query.sort === 'size' ? a.size - b.size : query.sort === 'name' ? a.name.toLowerCase().localeCompare(b.name.toLowerCase()) : Date.parse(a.lastModified) - Date.parse(b.lastModified)
+    return sign * (order || a.fileId.localeCompare(b.fileId))
+  })
+  const all = [...[...folders.values()].sort((a,b) => a.key.localeCompare(b.key)), ...(query.kind === 'directories' ? [] : files)]
+  const offset = Number(query.cursor || 0), limit = query.limit || 100, items = all.slice(offset, offset + limit)
+  return ok({ items:clone(items), nextCursor:offset + limit < all.length ? String(offset + limit) : '', hasMore:offset + limit < all.length,
+    indexing:false, legacy:false, starredPaths:items.filter(file => stars.includes(file.key)).map(file => file.key) })
+}
 const changed = () => { persistCompanyDemo(); runtimeListeners.get('cloud:changed')?.forEach(callback => callback()) }
 const demoDelete = (space: string, key: string) => {
   const rows = demoFiles[space] ?? []
@@ -269,6 +303,7 @@ const app: Record<string, (...args: any[]) => Promise<any>> = {
   RefreshAccountPermissions: () => ok(clone(user)),
   CloudList: () => ok(cloudFiles),
   CloudListInSpace: (space = 'personal') => ok(clone(demoFiles[space] ?? [])),
+  CloudDirectoryPage: demoDirectoryPage,
   CloudPreviewInSpace: (space, key) => ok({ key, name: key.split('/').pop(), kind: 'text', contentType: 'text/markdown', size: 12288, text: `# ${key.split('/').pop()}\n\n## 研发工作记录\n\n本周完成接口联调与交付清单核对。\n\n- 确认接口负责人\n- 记录变更与验收结果\n- 将可复用资料加入知识库` }),
   CloudUploadInSpace: (space, dir) => { const key = [dir, '隔离上传样本.txt'].filter(Boolean).join('/'); demoFiles[space].push(demoFile(key, 1024, 0)); changed(); return ok('隔离上传样本.txt') },
   CloudUploadFolderInSpace: (space, dir) => demoMkdir(space, dir, '隔离上传文件夹'),

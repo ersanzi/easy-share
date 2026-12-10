@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"net/http"
 	"path/filepath"
 
@@ -35,6 +36,11 @@ func (server *Server) controlTask(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		taskRetryError(w, err)
 		return
+	}
+	if value.Kind == task.KindCloudDownload && value.Status == task.StatusCancelled && value.ControlRequested == "" {
+		if cleanupErr := task.CleanupDownloadPartial(value); cleanupErr != nil {
+			log.Printf("清理已取消下载的片段失败（任务 %s）：%v", value.ID, cleanupErr)
+		}
 	}
 	server.Publish(Event{Type: "transfer.updated", Data: value.Public()})
 	writeJSON(w, http.StatusOK, value.Public())
