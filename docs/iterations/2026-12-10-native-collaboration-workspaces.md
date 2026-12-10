@@ -42,7 +42,7 @@
 
 ## 完成记录
 
-源码与本地核验完成。Windows 桌面/Core、Linux amd64 Core、Wails 模型和前端类型/生产构建通过；设计 token、474 条文档引用与空白检查通过。三个构建产物的大小与 SHA256 已记录，Windows 桌面 PE 的字符串版本为 0.5.9、固定数值版本为 0.5.9.0；正式版本仍为 0.5.9。第五轮源码随本次交付提交双仓 dev，未安装、部署或发布。
+源码与本地核验完成。Windows 桌面/Core、Linux amd64 Core、Wails 模型和前端类型/生产构建通过；设计 token、474 条文档引用与空白检查通过。三个构建产物的大小与 SHA256 已记录，Windows 桌面 PE 的字符串版本为 0.5.9、固定数值版本为 0.5.9.0；正式版本仍为 0.5.9。第五轮源码已同步双仓 dev 并通过 CI，未安装、部署或发布。
 
 本机证据在忽略目录 `build/diag/fifth-round/`。Go 临时入口已移除，保留探针存档、报告、前端/桌面构建日志与独立预览产物。
 
@@ -60,3 +60,5 @@
 上述浏览器使用独立 Wails 夹具，Go 使用本机临时文件、HTTP 替身和真实写回引擎；探针没有注册真实同步根或启动现用客户端。它们不代表公司活栈、已安装 Windows 客户端、真实 Explorer/Office 操作、断电或 macOS 运行验收。权限轮询存在 30 秒检测窗口；已经下载的字节不能远程撤回，未连接时只能打开已保留的本机内容。
 
 第三、第四轮提交 `79cd5fa` 与初始异步回归夹具修正 `8332b2d` 已同步双仓 dev；后者的 [Quality Gates](https://github.com/ersanzi/easy-share/actions/runs/48496603682) 与 [Backend regression](https://github.com/ersanzi/easy-share/actions/runs/48496603742) 均通过。第五轮沿用加速方式，没有新增仓库测试用例或运行全量本地测试套件，既有前端夹具同步新状态接口，CI 保持开启。
+
+2026-12-10 按用户要求提交推送：第五轮实现 `c227d547b11dd9f285f956e28371f09a25b6658d` 已推送 Gitee 与 GitHub 的 dev；实际查询两边远端分支均指向该提交。该提交的 [Quality Gates](https://github.com/ersanzi/easy-share/actions/runs/48528168999) 与 [Backend regression](https://github.com/ersanzi/easy-share/actions/runs/48528169086) 均为 success。本次只同步源码分支，正式版本仍为 0.5.9。
